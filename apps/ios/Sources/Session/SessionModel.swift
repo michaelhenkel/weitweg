@@ -74,7 +74,7 @@ final class SessionModel: DesktopDisplayHost {
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private let store: ProfileStore
   @ObservationIgnored private let logger = Logger(
-    subsystem: "com.communicator.remote", category: "Session")
+    subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Session")
 
   private let preferences: SessionPreferences
   init(store: ProfileStore, defaults: UserDefaults = .standard) {

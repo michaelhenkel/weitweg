@@ -72,7 +72,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 open apps/ios/Weitweg.xcodeproj
 ```
 
-Select the **Weitweg** scheme and your signing team. Use **Product → Archive** to build the Release configuration for distribution.
+The release bundle ID is `io.github.michaelhenkel.weitweg`. Select the **Weitweg** scheme and your signing team. Use **Product → Archive** to build the Release configuration for distribution.
 
 | Source | Responsibility |
 | --- | --- |

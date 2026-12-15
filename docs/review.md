@@ -1,5 +1,15 @@
 # Weitweg engineering review
 
+## Release bundle identifier
+
+| Changes reviewed | Rules | Verification |
+| --- | --- | --- |
+| XcodeGen project, README and AppBundleTests | R8, R11–12 | The release identifier is `io.github.michaelhenkel.weitweg`. The hosted test checks the bundle ID and display name. The signed archive and exported IPA both carry the requested ID. The distribution profile matches the IPA and its signature verifies. |
+| ProfileStore and ProfileStoreTests | R5, R10–11 | Passwords, imported certificates and Mac identity pins use the release app’s private Keychain service. The existing profile tests exercise writes, reads and legacy record decoding within that service. The new installation starts with an empty profile list. |
+| SessionModel and SessionDisplay | R1, R5, R12 | Session and display logs use the running app’s bundle identifier, following the audio logger’s convention. |
+
+The suite passed 59 tests on the physical Duo from a clean build and 58 on the simulator. The first hardware run ended before XCTest loaded its bundle. Rust formatting, Clippy, 80 Rust tests and strict Swift formatting passed. Two Rust tests were ignored. The dependency audit reported the existing unmaintained-package advisories for `basic-toml` and `pin-utils`. Xcode exported version 1.0 (29) for App Store Connect. The signed device build replaced the development installation on the Duo.
+
 ## Bonjour discovery in every build
 
 | Changes reviewed | Rules | Verification |

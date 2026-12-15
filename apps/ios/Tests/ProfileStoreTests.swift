@@ -71,7 +71,7 @@ final class ProfileStoreTests: XCTestCase {
     defaults.set(encoded, forKey: "remote.computers")
     let account: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.communicator.remote.credentials",
+      kSecAttrService as String: "io.github.michaelhenkel.weitweg.credentials",
       kSecAttrAccount as String: id.uuidString,
     ]
     defer { SecItemDelete(account as CFDictionary) }

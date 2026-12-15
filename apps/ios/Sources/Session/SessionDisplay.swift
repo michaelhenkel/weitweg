@@ -19,7 +19,8 @@ protocol DesktopDisplayHost: AnyObject {
 final class SessionDisplay {
   @ObservationIgnored weak var host: (any DesktopDisplayHost)?
   private let preferences: SessionPreferences
-  private let logger = Logger(subsystem: "com.communicator.remote", category: "Display")
+  private let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Display")
   private var renderer: DesktopRenderer? { host?.renderer }
   private var activity: DisplayActivity { host?.displayActivity ?? .inactive }
   private var viewerVisible: Bool { host?.viewerVisible ?? false }

@@ -3,6 +3,7 @@ import XCTest
 final class AppBundleTests: XCTestCase {
   func testInstalledNameIconAndLicenseResources() throws {
     let app = Bundle.main
+    XCTAssertEqual(app.bundleIdentifier, "io.github.michaelhenkel.weitweg")
     XCTAssertEqual(app.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "Weitweg")
 
     let icons = try XCTUnwrap(app.infoDictionary?["CFBundleIcons"] as? [String: Any])

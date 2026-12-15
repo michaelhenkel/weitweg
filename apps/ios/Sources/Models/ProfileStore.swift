@@ -22,7 +22,7 @@ actor ProfileStore {
   }
 
   private let metadataKey = "remote.computers"
-  private let service = "com.communicator.remote.credentials"
+  private let service = "io.github.michaelhenkel.weitweg.credentials"
 
   func load() throws -> [ComputerProfile] {
     guard let data = defaults.data(forKey: metadataKey) else { return [] }
