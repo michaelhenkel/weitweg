@@ -195,8 +195,8 @@ Checked the README’s links, section anchor, icon, tables and shell examples. T
 
 ## iPhone Duo README gallery
 
-Reviewed the gallery against rules 5, 8, 9, 11 and 12. The stills and edited recording show Weitweg build 35 connected to macOS Screen Sharing in the iPhone Duo simulator. The Mac was displaying this repository in Xcode. The three device views at the top are from Device Hub.
+Reviewed the gallery against rules 5, 8, 9, 11 and 12. The stills show Weitweg build 35 connected to macOS Screen Sharing in the iPhone Duo simulator. The Mac was displaying this repository in Xcode. The three device views at the top are from Device Hub.
 
-Checked the folded and unfolded displays in portrait and landscape, the vertical-hinge trackpad, the horizontal-hinge keyboard and trackpad, and the flat landscape keyboard. Switching the lower pane between keyboard and trackpad preserved the upper desktop size. Pauses are shortened in the recording. It illustrates layout and input changes and provides no hardware timing measurement.
+Checked the folded and unfolded displays in portrait and landscape, the vertical-hinge trackpad, the horizontal-hinge keyboard and trackpad, and the flat landscape keyboard. Switching the lower pane between keyboard and trackpad preserved the upper desktop size. The original video joined four excerpts from two simulator recordings and added timed rotation and scaling. Those transitions were created during editing. The video, GIF and playback links have been withdrawn.
 
 Reviewed the public images and recording for unrelated windows, saved computers and identifying information. Checked the README links, still image dimensions, animated preview and H.264 playback. Rust formatting and Clippy passed. The Rust suite passed 80 tests with two ignored, and all 62 iOS unit tests passed in the Duo simulator. Xcode reported its App Intents metadata notice and a simulator build-number parsing diagnostic. This change contains documentation and media only.

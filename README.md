@@ -8,18 +8,9 @@ Use your Mac from an iPhone or iPad with the Screen Sharing service built into m
 
 ## iPhone Duo
 
-[![The same Xcode project on the folded Duo, on the wide unfolded display, and above the keyboard in laptop posture.](docs/screenshots/duo-postures.jpg)](https://michaelhenkel.github.io/weitweg/screenshots/duo-walkthrough.mp4)
+![Three iPhone Duo simulator views of the same Mac in Xcode, on the cover display, unfolded, and in laptop posture.](docs/screenshots/duo-postures.jpg)
 
-**[Watch the Duo fold, rotate and switch input panes](https://michaelhenkel.github.io/weitweg/screenshots/duo-walkthrough.mp4)**
-
-The recording follows one Screen Sharing session between the iPhone Duo simulator and a Mac running Xcode. Turn the folded phone to work on the cover, then unfold it for the larger desktop. Fold it partway with the hinge upright to point with the right half. Turn the hinge horizontal to type below the desktop.
-
-<details>
-<summary>Play the orientation walkthrough here</summary>
-
-![A recorded Mac session moves from the cover to the unfolded desktop, rotates into book and laptop postures, and switches between the keyboard and trackpad.](docs/screenshots/duo-walkthrough.gif)
-
-</details>
+These screenshots show Weitweg connected to a Mac in the iPhone Duo simulator. The image above places three separate captures side by side. With the hinge upright, the right half becomes a trackpad. With the hinge horizontal, the keyboard opens below the desktop.
 
 Select a screenshot to see the desktop at a larger size.
 
