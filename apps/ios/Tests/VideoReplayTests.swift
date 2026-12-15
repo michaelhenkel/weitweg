@@ -12,9 +12,8 @@
       override var supportedInterfaceOrientations: UIInterfaceOrientationMask { orientations }
     }
 
-    private func makeDisplay() throws -> (UIWindow, DesktopRenderer) {
-      let scene = try XCTUnwrap(
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    private func makeDisplay() async throws -> (UIWindow, DesktopRenderer) {
+      let scene = try await foregroundTestScene()
       let window = UIWindow(windowScene: scene)
       let controller = UIViewController()
       let surface = DesktopSurface()
@@ -45,7 +44,7 @@
         trustedServerKey: try XCTUnwrap(identity), username: profile.username,
         password: try await store.password(for: profile), caPem: Data(),
         connectTimeoutMs: 10000, messageTimeoutMs: 15000)
-      let (window, renderer) = try makeDisplay()
+      let (window, renderer) = try await makeDisplay()
       defer {
         renderer.setActive(false)
         window.isHidden = true
@@ -177,8 +176,7 @@
       let session = SessionModel(store: store)
       let canvas = CanvasContainer(
         session: session, configuration: CanvasConfiguration(session: session))
-      let scene = try XCTUnwrap(
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let scene = try await foregroundTestScene()
       let window = UIWindow(windowScene: scene)
       let controller = MovieController()
       let landscape = env["REMOTE_MOVIE_LANDSCAPE"] == "1"
@@ -343,7 +341,7 @@
         let certificate = environment["REMOTE_VIDEO_CA"],
         let count = environment["REMOTE_VIDEO_FRAMES"].flatMap(Int.init), (2...3600).contains(count)
       else { throw XCTSkip("Start the loopback video replay fixture.") }
-      let (window, renderer) = try makeDisplay()
+      let (window, renderer) = try await makeDisplay()
       defer {
         renderer.setActive(false)
         window.isHidden = true

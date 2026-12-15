@@ -71,8 +71,8 @@ final class DesktopInteractionTests: XCTestCase {
     let close = app.buttons["Close menu"]
     let disconnect = app.buttons["Disconnect"]
     let top = close.frame.minY
-    XCTAssertGreaterThanOrEqual(close.frame.height, 44)
-    XCTAssertGreaterThanOrEqual(disconnect.frame.height, 44)
+    XCTAssertGreaterThanOrEqual(close.frame.height + 0.001, 44)
+    XCTAssertGreaterThanOrEqual(disconnect.frame.height + 0.001, 44)
     let zoom = app.sliders["desktop-zoom"]
     XCTAssertTrue(zoom.isHittable)
     XCTAssertTrue(app.buttons["Fit desktop"].isHittable)
@@ -266,6 +266,9 @@ final class DesktopInteractionTests: XCTestCase {
     try connectSavedMac(in: app, revealControls: false)
     let desktop = app.descendants(matching: .any)["remote-input-surface"]
     XCTAssertTrue(desktop.waitForExistence(timeout: 18))
+    // Screen Sharing can change the key window when it creates the virtual display.
+    let target = try marker(in: app, clicked: false)
+    target.coordinate.tap()
     let keyboard = app.keyboards.firstMatch
     let left = app.buttons["Left arrow"]
     var laptop = false
@@ -344,6 +347,10 @@ final class DesktopInteractionTests: XCTestCase {
     let original = try marker(in: app, clicked: false)
     let surface = app.descendants(matching: .any)["remote-input-surface"]
     let screenFactor = surface.frame.width / 640
+    let resolved = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value MATCHES %@", "[0-9]{2,5} × [0-9]{2,5}"), object: surface
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [resolved], timeout: 18), .completed)
     let desktopWidth = try XCTUnwrap(
       (surface.value as? String)?.components(separatedBy: " × ").first.flatMap(Double.init))
     XCTAssertGreaterThan(desktopWidth, 0)
@@ -412,6 +419,8 @@ final class DesktopInteractionTests: XCTestCase {
       print(
         "DUO_VIEWER_STATE surface=\(surface.exists) opening=\(app.staticTexts["Opening desktop…"].exists) reconnect=\(app.buttons["Reconnect"].exists) sidebar=\(app.buttons["Add computer"].exists)"
       )
+      let failure = app.staticTexts["session-error"]
+      if failure.exists { print("DUO_VIEWER_ERROR \(failure.label)") }
       throw MarkerError.missingSurface
     }
     let edge = surface.coordinate(
@@ -658,37 +667,47 @@ final class DesktopInteractionTests: XCTestCase {
       try checkMacCorners(on: surface)
       print("DUO_ORIENTATION desktop=\(resolution)")
     }
+    fit.tap()
+    let native = XCUIScreen.main.screenshot().image.scale
+    func settled(atZoom zoom: CGFloat) -> Bool {
+      let dimensions = fit.matchedResolution.components(separatedBy: " × ").compactMap(Double.init)
+      guard dimensions.count == 2 else { return false }
+      let pane = surface.frame.size
+      let scale =
+        min(
+          native, 4096 / max(pane.width, pane.height),
+          sqrt(8_912_896 / (pane.width * pane.height))) / zoom
+      return zip(dimensions, [pane.width * scale, pane.height * scale]).allSatisfy {
+        abs($0 - $1) <= 1 + 0.006 * $1
+      }
+    }
+    func waitForZoom(_ zoom: CGFloat) throws {
+      let expected = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in
+          MainActor.assumeIsolated { settled(atZoom: zoom) }
+        }, object: nil)
+      guard XCTWaiter.wait(for: [expected], timeout: 18) == .completed else {
+        XCTFail("The virtual desktop did not reach the selected zoom.")
+        throw MarkerError.missingResolution
+      }
+    }
+    try waitForZoom(1)
     let original = fit.matchedResolution
     try checkCorners()
     try revealControls(in: app)
-    let position = slider.normalizedSliderPosition
-    slider.adjust(toNormalizedSliderPosition: position < 0.5 ? 0.85 : 0.15)
-    let changed = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "value != %@ AND value != ''", original), object: fit)
-    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
+    slider.adjust(toNormalizedSliderPosition: 0.8)
+    let spoken = try XCTUnwrap(slider.value as? String)
+    let percent = try XCTUnwrap(Double(spoken.filter(\.isNumber)))
+    try waitForZoom(percent / 100)
+    XCTAssertNotEqual(fit.matchedResolution, original)
     try checkCorners()
     let target = try marker(in: app)
     target.coordinate.tap()
     _ = try marker(in: app, clicked: !target.clicked)
     try revealControls(in: app)
-    slider.adjust(toNormalizedSliderPosition: position)
-    if position >= 0.99 || position <= 0.01 {
-      let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5))
-      thumb.press(
-        forDuration: 0, thenDragTo: thumb.withOffset(CGVector(dx: position > 0.5 ? 32 : -32, dy: 0))
-      )
-    }
-    // XCTest places the slider thumb in whole screen points.
-    let initialPixels = original.components(separatedBy: " × ").compactMap(Double.init)
-    let matchesInitialScale = NSPredicate { _, _ in
-      MainActor.assumeIsolated {
-        let pixels = fit.matchedResolution.components(separatedBy: " × ").compactMap(Double.init)
-        return pixels.count == 2 && initialPixels.count == 2
-          && zip(pixels, initialPixels).allSatisfy { abs($0 - $1) <= max(2, $1 * 0.01) }
-      }
-    }
-    let restored = XCTNSPredicateExpectation(predicate: matchesInitialScale, object: fit)
-    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 15), .completed)
+    fit.tap()
+    try waitForZoom(1)
+    XCTAssertEqual(fit.matchedResolution, original)
     try checkCorners()
     try revealControls(in: app)
     tapDisconnect(in: app)
@@ -849,19 +868,26 @@ final class DesktopInteractionTests: XCTestCase {
 
   private func checkMacCorners(on surface: XCUIElement) throws {
     let pixels = try DesktopScreenshot(surface.screenshot().image)
-    var corners: [Int] = []
-    for y in [0.10, 0.90] {
-      for x in [0.14, 0.86] {
-        let pixel = try pixels.rgb(
-          at: CGPoint(x: pixels.size.width * x, y: pixels.size.height * y))
-        let mask = (pixel.x > 128 ? 4 : 0) | (pixel.y > 128 ? 2 : 0) | (pixel.z > 128 ? 1 : 0)
-        corners.append(mask)
+    // The system status capsule can obscure a single probe near the top-right corner.
+    // Each quadrant must have its own expected color at a majority of the sampled points.
+    for (top, bottom, left, right, expected) in [
+      (0.15, 0.18, 0.12, 0.16, 4), (0.15, 0.18, 0.82, 0.86, 2),
+      (0.82, 0.86, 0.12, 0.16, 1), (0.82, 0.86, 0.82, 0.86, 6),
+    ] {
+      var matches = 0
+      for y in [top, bottom] {
+        for x in [left, right] {
+          let pixel = try pixels.rgb(
+            at: CGPoint(x: pixels.size.width * x, y: pixels.size.height * y))
+          let mask = (pixel.x > 128 ? 4 : 0) | (pixel.y > 128 ? 2 : 0) | (pixel.z > 128 ? 1 : 0)
+          if mask == expected { matches += 1 }
+        }
       }
-    }
-    print("DUO_ORIENTATION corners=\(corners)")
-    guard corners == [4, 2, 1, 6] else {
-      XCTFail("Mac desktop corners are out of order: \(corners)")
-      throw MarkerError.orientation
+      guard matches >= 3 else {
+        XCTFail(
+          "Expected quadrant color \(expected) at three or more of four probes, found \(matches)")
+        throw MarkerError.orientation
+      }
     }
   }
 
@@ -987,7 +1013,14 @@ final class DesktopInteractionTests: XCTestCase {
 
     private func measurement(_ element: XCUIElement, sample: Int) throws -> String {
       let ready = XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "value BEGINSWITH %@", "\(sample) "), object: element)
+        predicate: NSPredicate { _, _ in
+          MainActor.assumeIsolated {
+            guard let text = element.value as? String else { return false }
+            let fields = text.split(separator: " ")
+            return fields.count == 10 && Int(fields[0]) == sample
+              && fields.dropFirst().allSatisfy { Double($0)?.isFinite == true }
+          }
+        }, object: nil)
       guard XCTWaiter.wait(for: [ready], timeout: 14) == .completed,
         let value = element.value as? String
       else {
@@ -1066,6 +1099,8 @@ final class DesktopInteractionTests: XCTestCase {
       print(
         "DUO_MARKER_MISSING connected=\(app.buttons["Close menu"].exists) disconnected=\(app.buttons["Reconnect"].exists)"
       )
+      let error = app.staticTexts["session-error"]
+      if error.exists { print("DUO_VIEWER_ERROR \(error.label)") }
       if pointerFixture {
         print(
           "DUO_POINTER_TARGET last=\(String(describing: lastCandidate)) rightOf=\(String(describing: rightOf)) leftOf=\(String(describing: leftOf))"

@@ -7,7 +7,7 @@ final class BonjourBrowser: NSObject, @MainActor NetServiceBrowserDelegate,
   @MainActor NetServiceDelegate
 {
   private(set) var computers: [ComputerProfile] = []
-  private(set) var error: String?
+  private(set) var error: SetupFailure?
   private let browser = NetServiceBrowser()
   private var services: [NetService] = []
   private var profiles: [String: ComputerProfile] = [:]
@@ -58,8 +58,7 @@ final class BonjourBrowser: NSObject, @MainActor NetServiceBrowserDelegate,
     isBrowsing = false
     error =
       errorDict[NetService.errorCode]?.intValue == Int(kDNSServiceErr_PolicyDenied)
-      ? "Allow local network access in Settings to find nearby computers."
-      : "The search for nearby computers stopped."
+      ? .localNetworkDenied : .bonjourStopped
   }
   private func publish() {
     computers = profiles.values.sorted {

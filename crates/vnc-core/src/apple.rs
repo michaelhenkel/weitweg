@@ -28,28 +28,111 @@ use tokio_util::{
 };
 use zeroize::Zeroizing;
 
-use crate::{config::Config, error::Error, protocol, transport::Transport};
+use crate::{
+    config::Config,
+    error::Error,
+    model::{POINTS_PER_WHEEL_TICK, ScrollPhase, Size},
+    protocol,
+    transport::Transport,
+};
 
-// Apple command 18 requests full stream encryption. Command 10 selects shared or absolute control.
-// RFB security type 33, RSA1 key agreement, version 1.
-const REQUEST_RSA_KEY: &[u8] = &[33, 0, 0, 0, 10, 1, 0, b'R', b'S', b'A', b'1', 0, 0, 0, 0];
-// SetEncryption phase 2 acknowledges the stream key before switching the codec.
-const ACCEPT_STREAM_KEY: &[u8] = &[18, 0, 0, 2, 0, 1, 0, 0];
-// SinkWriter submits each write as one encrypted record.
-const MAX_RECORD_WRITE_BYTES: usize = 1024 * 1024;
-pub(crate) const REQUEST_STREAM_ENCRYPTION: &[u8] = &[18, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1];
-pub(crate) const RELEASE_CONTROL: &[u8] = &[10, 0, 0, 1];
-pub(crate) const CLAIM_CONTROL: &[u8] = &[10, 0, 0, 2];
-
-/// Command numbers index the 128-bit, MSB-first bitmap in Apple ServerInit.
+/// Screen Sharing commands. Each number is both the client message type and
+/// the command's bit in the 128-bit, MSB-first bitmap of Apple ServerInit.
 #[derive(Clone, Copy)]
 #[repr(u8)]
-enum ServerCommand {
+pub(crate) enum AppleCommand {
+    /// Subscribes to change-driven framebuffer updates.
     AutomaticUpdates = 9,
+    /// Shares control with the Mac's local input or takes absolute control.
+    ControlMode = 10,
+    /// Carries one AES-128 encrypted key or pointer event.
     EncryptedInput = 16,
-    StreamEncryption = 18,
+    /// Requests stream encryption and later marks the viewer's input encrypted.
+    SetEncryption = 18,
+    /// Carries a phased, precise scroll-wheel event.
     PreciseScroll = 23,
+    /// Offers the native media receivers and their SRTP keys.
+    MediaConfiguration = 28,
+    /// Configures a virtual display.
     ConfigureDisplay = 29,
+    /// Describes the viewer and the server messages it accepts.
+    ViewerInfo = 33,
+}
+
+impl AppleCommand {
+    pub(crate) const fn id(self) -> u8 {
+        self as u8
+    }
+}
+
+/// RFB security type for Screen Sharing's RSA1 key agreement.
+const APPLE_SECURITY_TYPE: u8 = 33;
+// The selected security type, a 10-byte record length, then the RSA1 key
+// request, version 1.
+const REQUEST_RSA_KEY: &[u8] = &{
+    let kind = APPLE_SECURITY_TYPE;
+    [kind, 0, 0, 0, 10, 1, 0, b'R', b'S', b'A', b'1', 0, 0, 0, 0]
+};
+// SinkWriter submits each write as one encrypted record.
+const MAX_RECORD_WRITE_BYTES: usize = 1024 * 1024;
+
+// Command 18 subcommand 1 sets the encryption level and lists the offered
+// methods. Level 1 encrypts the whole stream after the update that carries its
+// key. Subcommand 2 uses the same layout with no methods and tells the Mac that
+// the viewer encrypts its following messages.
+const SET_ENCRYPTION_LEVEL: u8 = 1;
+const ENCRYPT_FOLLOWING_MESSAGES: u8 = 2;
+const STREAM_ENCRYPTION: u8 = 1;
+const AES_128: u8 = 1;
+
+/// Command 18 header: type, padding, then u16 subcommand, level and method
+/// count. One u32 follows for each offered method.
+const fn set_encryption(command: u8, methods: u8) -> [u8; 8] {
+    let id = AppleCommand::SetEncryption.id();
+    let level = STREAM_ENCRYPTION;
+    [id, 0, 0, command, 0, level, 0, methods]
+}
+pub(crate) const REQUEST_STREAM_ENCRYPTION: &[u8] = &{
+    let [a, b, c, d, e, f, g, h] = set_encryption(SET_ENCRYPTION_LEVEL, 1);
+    [a, b, c, d, e, f, g, h, 0, 0, 0, AES_128]
+};
+const ACCEPT_STREAM_KEY: &[u8] = &set_encryption(ENCRYPT_FOLLOWING_MESSAGES, 0);
+
+/// Command 10 modes. Shared control keeps the Mac's local input active and
+/// drops pointer moves briefly after a display change. Absolute control skips
+/// that pause and disables local input until released. The Mac sends no reply.
+#[derive(Clone, Copy)]
+#[repr(u16)]
+enum ControlMode {
+    Shared = 1,
+    Absolute = 2,
+}
+
+const fn control_mode(mode: ControlMode) -> [u8; 4] {
+    let [high, low] = (mode as u16).to_be_bytes();
+    [AppleCommand::ControlMode.id(), 0, high, low]
+}
+pub(crate) const RELEASE_CONTROL: &[u8] = &control_mode(ControlMode::Shared);
+pub(crate) const CLAIM_CONTROL: &[u8] = &control_mode(ControlMode::Absolute);
+
+/// Command 9 pacing. Zero lets the Mac deliver each change as it occurs. A
+/// positive interval caps delivery to one update per interval.
+pub(crate) const ADAPTIVE_PACING_MS: i32 = 0;
+/// Native HEVC can cover a 60 Hz desktop at this interval.
+pub(crate) const MEDIA_PACING_MS: i32 = 16;
+
+/// Command 9 registers the whole desktop for change-driven delivery.
+pub(crate) fn automatic_updates(extent: Size, interval_ms: i32) -> [u8; 16] {
+    // The reference encoder always writes 1 after the padding byte.
+    const HEADER_FIELD: u16 = 1;
+    let mut message = [0; 16];
+    message[0] = AppleCommand::AutomaticUpdates.id();
+    message[2..4].copy_from_slice(&HEADER_FIELD.to_be_bytes());
+    message[4..8].copy_from_slice(&interval_ms.to_be_bytes());
+    // The region origin at bytes 8..12 stays at zero.
+    message[12..14].copy_from_slice(&extent.width.to_be_bytes());
+    message[14..16].copy_from_slice(&extent.height.to_be_bytes());
+    message
 }
 
 struct ServerCapabilities<'a> {
@@ -69,8 +152,8 @@ impl<'a> ServerCapabilities<'a> {
         })
     }
 
-    fn supports(&self, command: ServerCommand) -> bool {
-        let bit = command as usize;
+    fn supports(&self, command: AppleCommand) -> bool {
+        let bit = usize::from(command.id());
         self.commands[bit / 8] & (0x80 >> (bit % 8)) != 0
     }
 
@@ -105,44 +188,82 @@ pub(crate) struct AppleCapabilities {
     pub(crate) absolute_control: bool,
 }
 
+/// Command 23 layout: type, padding and a 54-byte payload length, then the
+/// input-event version and scroll-wheel subtype. Each delta group holds the
+/// x, y and z axes. The z axis stays zero.
+mod scroll_event {
+    pub(super) const BYTES: usize = 58;
+    pub(super) const PAYLOAD_BYTES: u16 = 54;
+    pub(super) const VERSION: u16 = 1;
+    pub(super) const SCROLL_WHEEL: u16 = 11;
+    /// Whole wheel ticks, i16 per axis.
+    pub(super) const TICKS: usize = 8;
+    /// Wheel ticks in 16.16 fixed point, i32 per axis.
+    pub(super) const FIXED_TICKS: usize = 14;
+    /// Point deltas, i32 per axis.
+    pub(super) const POINTS: usize = 26;
+    /// Gesture phase bits, u32.
+    pub(super) const PHASE: usize = 38;
+    // The momentum phase at bytes 42..46 stays zero.
+    /// Scroll count, u32.
+    pub(super) const COUNT: usize = 46;
+    /// Event flags, u32. Bit 1 marks a continuous device such as a trackpad.
+    pub(super) const FLAGS: usize = 50;
+    pub(super) const CONTINUOUS: u32 = 1 << 1;
+    /// Pointer location in framebuffer pixels, u16 per axis.
+    pub(super) const LOCATION: usize = 54;
+}
+
 impl AppleCapabilities {
     pub(crate) fn scroll(
         &self,
         point: (u16, u16),
         delta: (i16, i16),
-        phase: crate::model::ScrollPhase,
-    ) -> Option<[u8; 58]> {
+        phase: ScrollPhase,
+    ) -> Option<[u8; scroll_event::BYTES]> {
+        use scroll_event::*;
         if !self.precise_scroll {
             return None;
         }
-        let mut message = [0; 58];
-        message[..8].copy_from_slice(&[23, 0, 0, 54, 0, 1, 0, 11]);
-        // Discrete wheel ticks, fixed-point deltas, then integral point deltas.
-        message[8..10].copy_from_slice(&(delta.0 / 16).to_be_bytes());
-        message[10..12].copy_from_slice(&(delta.1 / 16).to_be_bytes());
-        message[14..18].copy_from_slice(&(i32::from(delta.0) * 4096).to_be_bytes());
-        message[18..22].copy_from_slice(&(i32::from(delta.1) * 4096).to_be_bytes());
-        message[26..30].copy_from_slice(&i32::from(delta.0).to_be_bytes());
-        message[30..34].copy_from_slice(&i32::from(delta.1).to_be_bytes());
-        // Gesture phase, continuous-wheel flag, axis count and pointer location.
-        message[41] = match phase {
-            crate::model::ScrollPhase::Began => 1,
-            crate::model::ScrollPhase::Changed => 2,
-            crate::model::ScrollPhase::Ended => 4,
-            crate::model::ScrollPhase::Cancelled => 8,
+        const FIXED_POINT_ONE: i32 = 1 << 16;
+        let mut message = [0; BYTES];
+        message[0] = AppleCommand::PreciseScroll.id();
+        message[2..4].copy_from_slice(&PAYLOAD_BYTES.to_be_bytes());
+        message[4..6].copy_from_slice(&VERSION.to_be_bytes());
+        message[6..8].copy_from_slice(&SCROLL_WHEEL.to_be_bytes());
+        for (axis, delta) in [delta.0, delta.1].into_iter().enumerate() {
+            let ticks = delta / POINTS_PER_WHEEL_TICK;
+            let fixed = i32::from(delta) * (FIXED_POINT_ONE / i32::from(POINTS_PER_WHEEL_TICK));
+            message[TICKS + 2 * axis..][..2].copy_from_slice(&ticks.to_be_bytes());
+            message[FIXED_TICKS + 4 * axis..][..4].copy_from_slice(&fixed.to_be_bytes());
+            message[POINTS + 4 * axis..][..4].copy_from_slice(&i32::from(delta).to_be_bytes());
+        }
+        let phase: u32 = match phase {
+            ScrollPhase::Began => 1,
+            ScrollPhase::Changed => 2,
+            ScrollPhase::Ended => 4,
+            ScrollPhase::Cancelled => 8,
         };
-        message[49] = 1;
-        message[53] = 2;
-        message[54..56].copy_from_slice(&point.0.to_be_bytes());
-        message[56..58].copy_from_slice(&point.1.to_be_bytes());
+        message[PHASE..][..4].copy_from_slice(&phase.to_be_bytes());
+        message[COUNT..][..4].copy_from_slice(&1u32.to_be_bytes());
+        message[FLAGS..][..4].copy_from_slice(&CONTINUOUS.to_be_bytes());
+        message[LOCATION..][..2].copy_from_slice(&point.0.to_be_bytes());
+        message[LOCATION + 2..][..2].copy_from_slice(&point.1.to_be_bytes());
         Some(message)
     }
 }
 
+/// Command 16 carries a flags byte and one AES-128-ECB block. Flags 0 sends a
+/// keysym, which the Mac maps through its own keyboard layout, or a pointer
+/// event. Both blocks carry 0xff before their key or button state.
+const INPUT_EVENT_TAG: u8 = 0xff;
+
 impl InputCipher {
     pub(crate) fn key(&self, keysym: u32, pressed: bool) -> Option<[u8; 18]> {
+        // Tag, down flag and keysym. The time delta, keyboard type and key
+        // code that follow are unused for keysyms.
         let mut block = [0; 16];
-        block[0] = 255;
+        block[0] = INPUT_EVENT_TAG;
         block[1] = u8::from(pressed);
         block[2..6].copy_from_slice(&keysym.to_be_bytes());
         self.encode(block)
@@ -152,9 +273,11 @@ impl InputCipher {
         let micros = self.last_pointer.replace(now).map_or(0, |last| {
             u32::try_from(now.duration_since(last).as_micros()).unwrap_or(u32::MAX)
         });
+        // Six reserved bytes, microseconds since the previous pointer event,
+        // tag, Apple button mask and position in framebuffer pixels.
         let mut block = [0; 16];
         block[6..10].copy_from_slice(&micros.to_be_bytes());
-        block[10] = 255;
+        block[10] = INPUT_EVENT_TAG;
         block[11] = Self::button_mask(buttons);
         block[12..14].copy_from_slice(&point.0.to_be_bytes());
         block[14..16].copy_from_slice(&point.1.to_be_bytes());
@@ -166,9 +289,11 @@ impl InputCipher {
     }
 
     fn encode(&self, mut block: [u8; 16]) -> Option<[u8; 18]> {
+        const FLAGS: u8 = 0;
         self.cipher.as_ref()?.encrypt_block((&mut block).into());
         let mut message = [0; 18];
-        message[0] = 16;
+        message[0] = AppleCommand::EncryptedInput.id();
+        message[1] = FLAGS;
         message[2..].copy_from_slice(&block);
         Some(message)
     }
@@ -184,7 +309,7 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     let count = stream.read_u8().await?;
     let mut methods = vec![0; usize::from(count)];
     stream.read_exact(&mut methods).await?;
-    if !methods.contains(&33) {
+    if !methods.contains(&APPLE_SECURITY_TYPE) {
         return Err(Error::Security);
     }
     stream.write_all(REQUEST_RSA_KEY).await?;
@@ -263,7 +388,7 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
         capability_bytes = capabilities.len()
     );
     let capabilities = ServerCapabilities::parse(&capabilities)?;
-    if !capabilities.supports(ServerCommand::StreamEncryption) {
+    if !capabilities.supports(AppleCommand::SetEncryption) {
         return Err(Error::Security);
     }
     if capabilities.needs_console_selection() {
@@ -278,16 +403,15 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     // The Mac initializes capture for the first requested rectangle. Use the
     // advertised desktop extent even for the encryption-key update. Only key
     // and metadata records can pass the transition parser below.
-    let mut request = [3, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-    request[6..8].copy_from_slice(&size.width.to_be_bytes());
-    request[8..].copy_from_slice(&size.height.to_be_bytes());
-    stream.write_all(&request).await?;
+    stream
+        .write_all(&protocol::message::framebuffer_update_request(size, true))
+        .await?;
     let (stream_key, iv) = read_encryption_key(&mut stream, &session_key).await?;
     stream.write_all(ACCEPT_STREAM_KEY).await?;
     let apple = AppleSession {
         input: InputCipher {
             cipher: capabilities
-                .supports(ServerCommand::EncryptedInput)
+                .supports(AppleCommand::EncryptedInput)
                 .then(|| Aes128::new(stream_key.as_ref().into())),
             last_pointer: None,
         },
@@ -296,10 +420,10 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
                 .high_performance
                 .then(|| stream.peer_addr())
                 .transpose()?,
-            auto_updates: capabilities.supports(ServerCommand::AutomaticUpdates),
-            virtual_display: capabilities.supports(ServerCommand::ConfigureDisplay),
+            auto_updates: capabilities.supports(AppleCommand::AutomaticUpdates),
+            virtual_display: capabilities.supports(AppleCommand::ConfigureDisplay),
             absolute_control: capabilities.permits_absolute_control(),
-            precise_scroll: capabilities.supports(ServerCommand::PreciseScroll),
+            precise_scroll: capabilities.supports(AppleCommand::PreciseScroll),
         },
     };
     let codec = RecordCodec::new(&stream_key, &iv);
@@ -316,20 +440,29 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     })
 }
 
+/// The Mac's session question lists the actions it offers, one bit per action
+/// number. The 74-byte answer carries the chosen action and the viewer name.
+/// The reply holds the version and a status byte. Weitweg never selects
+/// action 2, which logs in a separate session as the authenticated user.
 async fn select_console(stream: &mut TcpStream) -> Result<(), Error> {
+    const VERSION: [u8; 2] = [0, 1];
+    const ASK_CONSOLE_USER: u8 = 0;
+    const SHARE_CONSOLE: u8 = 1;
+    const ANSWER_BYTES: usize = 74;
     let mut list = vec![0; usize::from(stream.read_u16().await?)];
     stream.read_exact(&mut list).await?;
-    if list.len() < 10 || list[..2] != [0, 1] {
+    if list.len() < 10 || list[..2] != VERSION {
         return Err(Error::InvalidMessage);
     }
     let actions = u32::from_be_bytes(list[2..6].try_into().map_err(|_| Error::InvalidMessage)?);
-    let mut request = [0; 74];
-    request[1] = 72;
-    request[3] = 1;
-    request[8] = if actions & 2 != 0 {
-        1
-    } else if actions & 1 != 0 {
-        0
+    let offered = |action: u8| actions & (1 << action) != 0;
+    let mut request = [0; ANSWER_BYTES];
+    request[..2].copy_from_slice(&(ANSWER_BYTES as u16 - 2).to_be_bytes());
+    request[2..4].copy_from_slice(&VERSION);
+    request[8] = if offered(SHARE_CONSOLE) {
+        SHARE_CONSOLE
+    } else if offered(ASK_CONSOLE_USER) {
+        ASK_CONSOLE_USER
     } else {
         return Err(Error::Unsupported);
     };
@@ -338,7 +471,8 @@ async fn select_console(stream: &mut TcpStream) -> Result<(), Error> {
     stream.write_all(&request).await?;
     let mut result = vec![0; usize::from(stream.read_u16().await?)];
     stream.read_exact(&mut result).await?;
-    if result.get(..3) != Some(&[0, 1, 0]) {
+    const SUCCESS: u8 = 0;
+    if result.get(..2) != Some(&VERSION) || result.get(2) != Some(&SUCCESS) {
         return Err(Error::Authentication);
     }
     Ok(())
@@ -533,6 +667,45 @@ mod handshake_tests;
 mod tests {
     use super::*;
 
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn named_command_fields_keep_the_reference_wire_bytes() -> Result<(), Error> {
+        let capabilities = AppleCapabilities {
+            precise_scroll: true,
+            ..Default::default()
+        };
+        let scroll = capabilities
+            .scroll((100, 200), (37, -53), ScrollPhase::Ended)
+            .ok_or(Error::Unsupported)?;
+        // Ticks 2 and -3, the same distance in 16.16 fixed point, then points,
+        // phase 4, scroll count 1, the continuous flag and the location.
+        assert_eq!(
+            hex(&scroll),
+            "170000360001000b0002fffd000000025000fffcb0000000000000000025ffffffcb00000000\
+             00000004000000000000000100000002006400c8"
+        );
+        let size = Size {
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(
+            hex(&automatic_updates(size, ADAPTIVE_PACING_MS)),
+            "09000001000000000000000007800438"
+        );
+        assert_eq!(
+            hex(&automatic_updates(size, MEDIA_PACING_MS)),
+            "09000001000000100000000007800438"
+        );
+        assert_eq!(hex(CLAIM_CONTROL), "0a000002");
+        assert_eq!(hex(RELEASE_CONTROL), "0a000001");
+        assert_eq!(hex(REQUEST_STREAM_ENCRYPTION), "120000010001000100000001");
+        assert_eq!(hex(ACCEPT_STREAM_KEY), "1200000200010000");
+        Ok(())
+    }
+
     #[test]
     fn server_capabilities_use_big_endian_flags_and_msb_first_command_bits() -> Result<(), Error> {
         let mut prefix = [0; 22];
@@ -542,11 +715,11 @@ mod tests {
         let capabilities = ServerCapabilities::parse(&prefix)?;
         assert!(capabilities.needs_console_selection());
         assert!(capabilities.permits_absolute_control());
-        assert!(capabilities.supports(ServerCommand::AutomaticUpdates));
-        assert!(capabilities.supports(ServerCommand::StreamEncryption));
-        assert!(capabilities.supports(ServerCommand::PreciseScroll));
-        assert!(!capabilities.supports(ServerCommand::ConfigureDisplay));
-        assert!(!capabilities.supports(ServerCommand::EncryptedInput));
+        assert!(capabilities.supports(AppleCommand::AutomaticUpdates));
+        assert!(capabilities.supports(AppleCommand::SetEncryption));
+        assert!(capabilities.supports(AppleCommand::PreciseScroll));
+        assert!(!capabilities.supports(AppleCommand::ConfigureDisplay));
+        assert!(!capabilities.supports(AppleCommand::EncryptedInput));
         prefix[5] |= 1;
         assert!(!ServerCapabilities::parse(&prefix)?.permits_absolute_control());
         assert!(matches!(

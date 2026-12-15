@@ -1,5 +1,7 @@
 //! One consumer owns the RFB read stream and its per-connection framebuffer.
-use super::{MessageDeadline, Viewer, WriteCommand, deadline::PeerBudget, encoding};
+use super::{
+    MessageDeadline, Viewer, WriteCommand, deadline::PeerBudget, encoding, message::server,
+};
 use crate::{
     coverage::Coverage,
     decode::{Decoder, Encoded},
@@ -70,9 +72,9 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
             budget: deadline.budget(),
         };
         match kind {
-            0 => updates.framebuffer_update(&mut message).await?,
-            2 => updates.publish(Event::Bell).await?,
-            3 => {
+            server::FRAMEBUFFER_UPDATE => updates.framebuffer_update(&mut message).await?,
+            server::BELL => updates.publish(Event::Bell).await?,
+            server::SERVER_CUT_TEXT => {
                 updates
                     .publish(Event::Clipboard(message.clipboard().await?))
                     .await?

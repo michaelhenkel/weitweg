@@ -36,30 +36,66 @@ pub(crate) fn retina_configuration(logical: Size) -> Result<Vec<u8>, Error> {
     display_mode(logical.retina_pixels()?, logical)
 }
 
+/// Command 29 header: type, padding, length after the first four bytes,
+/// version, display count and four reserved bytes. Each display record
+/// starts with its own length and holds a 120-byte name, flags, attributes,
+/// physical size, maximum framebuffer size, origin, identifier and modes.
+/// Each mode lists framebuffer pixels, logical points, refresh rate and flags.
+mod layout {
+    pub(super) const HEADER_BYTES: usize = 12;
+    pub(super) const VERSION: u16 = 1;
+    pub(super) const DISPLAY_COUNT: u16 = 1;
+    pub(super) const NAME_BYTES: usize = 120;
+    pub(super) const RECORD_FIXED_BYTES: usize = 156;
+    pub(super) const MODE_BYTES: usize = 28;
+    pub(super) const MODE_COUNT: u16 = 1;
+    /// The display follows later configuration commands.
+    pub(super) const DYNAMIC_RESOLUTION: u32 = 1;
+    pub(super) const ATTRIBUTES: u32 = 0;
+    /// Physical size reported for a logical-point dimension.
+    pub(super) const MILLIMETERS_PER_POINT: f32 = 25.4 / 110.0;
+    pub(super) const MAXIMUM_PIXELS: u32 = 8192;
+    pub(super) const DISPLAY_IDENTIFIER: u32 = 7;
+    pub(super) const REFRESH_HZ: f64 = 60.0;
+    /// Standard dynamic range.
+    pub(super) const MODE_FLAGS: u32 = 0;
+}
+
 fn display_mode(size: Size, logical: Size) -> Result<Vec<u8>, Error> {
+    use layout::*;
     size.pixel_count()?;
     size.validate_apple_display()?;
+    let record_bytes = RECORD_FIXED_BYTES + usize::from(MODE_COUNT) * MODE_BYTES;
+    let total = HEADER_BYTES + record_bytes;
+    let length = |bytes: usize| u16::try_from(bytes).map_err(|_| Error::Limit);
     let points = [logical.width, logical.height];
-    let mut data = Vec::with_capacity(196);
-    // Header length excludes its first four bytes; display record includes its own length.
-    data.extend_from_slice(&[29, 0, 0, 192, 0, 1, 0, 1, 0, 0, 0, 0, 0, 184]);
+    let mut data = Vec::with_capacity(total);
+    data.extend_from_slice(&[crate::apple::AppleCommand::ConfigureDisplay.id(), 0]);
+    data.extend_from_slice(&length(total - 4)?.to_be_bytes());
+    data.extend_from_slice(&VERSION.to_be_bytes());
+    data.extend_from_slice(&DISPLAY_COUNT.to_be_bytes());
+    data.resize(HEADER_BYTES, 0);
+    data.extend_from_slice(&length(record_bytes)?.to_be_bytes());
+    let name_start = data.len();
     data.extend_from_slice(b"Weitweg Display");
-    data.resize(134, 0);
-    data.extend_from_slice(&1u32.to_be_bytes()); // dynamic resolution
-    data.extend_from_slice(&0u32.to_be_bytes()); // attributes
+    data.resize(name_start + NAME_BYTES, 0);
+    data.extend_from_slice(&DYNAMIC_RESOLUTION.to_be_bytes());
+    data.extend_from_slice(&ATTRIBUTES.to_be_bytes());
     for value in points {
-        data.extend_from_slice(&(f32::from(value) * (25.4 / 110.0)).to_be_bytes());
+        data.extend_from_slice(&(f32::from(value) * MILLIMETERS_PER_POINT).to_be_bytes());
     }
-    for value in [8192u32, 8192, 0, 7] {
-        // maximum dimensions, origin, display identifier
-        data.extend_from_slice(&value.to_be_bytes());
-    }
-    data.extend_from_slice(&1u16.to_be_bytes());
+    data.extend_from_slice(&MAXIMUM_PIXELS.to_be_bytes());
+    data.extend_from_slice(&MAXIMUM_PIXELS.to_be_bytes());
+    // The x and y origin, two u16 fields, stay zero.
+    data.extend_from_slice(&[0; 4]);
+    data.extend_from_slice(&DISPLAY_IDENTIFIER.to_be_bytes());
+    data.extend_from_slice(&MODE_COUNT.to_be_bytes());
     for value in [size.width, size.height, points[0], points[1]] {
         data.extend_from_slice(&u32::from(value).to_be_bytes());
     }
-    data.extend_from_slice(&60f64.to_be_bytes());
-    data.extend_from_slice(&0u32.to_be_bytes());
+    data.extend_from_slice(&REFRESH_HZ.to_be_bytes());
+    data.extend_from_slice(&MODE_FLAGS.to_be_bytes());
+    debug_assert_eq!(data.len(), total);
     Ok(data)
 }
 
@@ -113,6 +149,15 @@ mod tests {
             height: 1200,
         })?;
         assert_eq!(mode.len(), 196);
+        // Command, length after four bytes, version 1, one display, then the
+        // 184-byte record length, dynamic resolution and one mode.
+        assert_eq!(
+            &mode[..14],
+            &[29, 0, 0, 192, 0, 1, 0, 1, 0, 0, 0, 0, 0, 184]
+        );
+        assert_eq!(&mode[134..138], &[0, 0, 0, 1]);
+        assert_eq!(&mode[166..168], &[0, 1]);
+        assert_eq!(&mode[184..192], &60f64.to_be_bytes());
         assert_eq!(
             &mode[168..184],
             &[0, 0, 6, 64, 0, 0, 4, 176, 0, 0, 6, 64, 0, 0, 4, 176]

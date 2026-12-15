@@ -59,10 +59,16 @@ impl Offer {
         let video = StreamKeys::generate()?;
         let audio_blob = serialize(audio.ssrc, None)?;
         let video_blob = serialize(video.ssrc, Some((tiles, mode)))?;
+        // Command 28: type, padding, length, a format field the reference always
+        // sets to 3, receiver flags, the audio and video offer lengths and an
+        // unused second video length, then a session UUID at bytes 20..36.
+        const FORMAT: u16 = 3;
+        // 60 Hz video with the cursor composited into the picture.
+        const RECEIVER_FLAGS: u32 = 1;
         let mut message = Zeroizing::new(vec![0; 36]);
-        message[0] = 28;
-        message[4..6].copy_from_slice(&3u16.to_be_bytes());
-        message[6..10].copy_from_slice(&1u32.to_be_bytes()); // 60 Hz, composited cursor
+        message[0] = crate::apple::AppleCommand::MediaConfiguration.id();
+        message[4..6].copy_from_slice(&FORMAT.to_be_bytes());
+        message[6..10].copy_from_slice(&RECEIVER_FLAGS.to_be_bytes());
         message[10..12].copy_from_slice(
             &u16::try_from(audio_blob.len())
                 .map_err(|_| Error::Limit)?

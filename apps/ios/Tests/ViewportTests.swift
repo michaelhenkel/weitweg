@@ -288,6 +288,17 @@ final class ViewportTests: XCTestCase {
     XCTAssertEqual(SessionModel(store: store, defaults: defaults).display.effectiveZoom, 5)
     session.display.previewZoom(2)
     XCTAssertEqual(session.display.displayZoom, 5)
+
+    let control = DesktopZoomSlider.TrackingSlider(frame: .zero)
+    control.maximumValue = 5
+    control.session = session
+    session.display.beginZoomTracking()
+    session.display.previewZoom(2)
+    control.cancelTracking(with: nil)
+    control.value = 2
+    control.valueChanged()
+    XCTAssertNil(session.display.trackingZoom)
+    XCTAssertEqual(session.display.displayZoom, 5)
   }
 
   @MainActor func testTwoFingerControlsAndVoiceOverPreserveTheDesktop() throws {

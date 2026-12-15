@@ -39,7 +39,7 @@ Swipe in from the right edge to open the session drawer. In VoiceOver, choose th
 
 Tap an arrow key to move one step or hold it to repeat. In laptop posture the arrows and **Return** sit together in the drawer. On an undivided screen the arrows appear above the keyboard. A connected keyboard sends Command, Option, Control and Shift. A mouse can right-click, drag and scroll. Compatible Macs accept precise scroll events.
 
-**Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. It also lets you send plain text to the remote clipboard or copy remote text to the Duo. Clipboard transfers use the VNC Latin-1 character set.
+**Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. On servers that support the standard VNC clipboard messages, you can send plain text to the remote clipboard or copy it to the Duo. Text transfers use Latin-1. macOS Screen Sharing did not publish clipboard changes in the physical-device test.
 
 ## Display and zoom
 

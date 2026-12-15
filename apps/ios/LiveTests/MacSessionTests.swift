@@ -53,6 +53,44 @@ final class MacSessionTests: XCTestCase {
     }
   }
 
+  /// The fixture publishes a one-use challenge and checks the Mac pasteboard for the reply.
+  @MainActor
+  func testMacClipboardRoundTrip() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let value = environment["REMOTE_TEST_CLIPBOARD"], let nonce = UUID(uuidString: value)
+    else { throw XCTSkip("Start the clipboard fixture on the selected Mac.") }
+    let configuration = try await savedMac()
+    let connection = try await Task.detached { try Connection(configuration: configuration) }.value
+    defer { connection.disconnect() }
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(30))
+      connection.disconnect()
+    }
+    defer { deadline.cancel() }
+    var ready = false
+    var sent = false
+    while true {
+      switch try await connection.nextEvent() {
+      case .frame(let frame) where !ready && !frame.patches.isEmpty:
+        ready = true
+        print("DUO_CLIPBOARD_READY")
+      case .clipboard(let text) where ready:
+        if !sent, text == "Mac-ä-\(nonce.uuidString)" {
+          try connection.send(command: .clipboard(text: "Duo-é-\(nonce.uuidString)"))
+          sent = true
+        } else if sent, text == "Received-\(nonce.uuidString)" {
+          return
+        }
+      case .failed(let failure): throw failure
+      case .state(.disconnected):
+        XCTFail(
+          sent ? "Mac did not acknowledge ClientCutText" : "No Mac clipboard challenge arrived")
+        return
+      default: continue
+      }
+    }
+  }
+
   /// Exercise the viewer's resize path while the Mac is streaming sound.
   @MainActor
   func testNativeDesktopSurvivesResizeAndReconnect() async throws {
@@ -64,8 +102,7 @@ final class MacSessionTests: XCTestCase {
     let model = SessionModel(store: store)
     let defaults = UserDefaults.standard
     let savedZoom = defaults.object(forKey: "remote.displayZoom")
-    let scene = try XCTUnwrap(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let scene = try await foregroundTestScene()
     let window = UIWindow(windowScene: scene)
     let previousWindow = scene.keyWindow
     let controller = UIViewController()
@@ -170,8 +207,7 @@ final class MacSessionTests: XCTestCase {
     let session = SessionModel(store: store)
     defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
     XCTAssertEqual(session.display.displayZoom, 4)
-    let scene = try XCTUnwrap(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let scene = try await foregroundTestScene()
     let previousWindow = scene.keyWindow
     let window = UIWindow(windowScene: scene)
     let controller = UIViewController()
@@ -277,8 +313,7 @@ final class MacSessionTests: XCTestCase {
     let profiles = try await store.load()
     let profile = try XCTUnwrap(profiles.first { $0.host == config.host && $0.security == .apple })
     let session = SessionModel(store: store)
-    let scene = try XCTUnwrap(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let scene = try await foregroundTestScene()
     let previousWindow = scene.keyWindow
     let window = UIWindow(windowScene: scene)
     window.rootViewController = UIHostingController(rootView: Viewer(session: session))

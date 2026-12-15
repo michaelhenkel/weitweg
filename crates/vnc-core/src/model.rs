@@ -206,6 +206,9 @@ pub enum Command {
     },
 }
 
+/// Scroll deltas are in points. One discrete wheel tick spans this many points.
+pub(crate) const POINTS_PER_WHEEL_TICK: i16 = 16;
+
 #[derive(Clone, Copy, Debug)]
 pub enum ScrollPhase {
     Began,

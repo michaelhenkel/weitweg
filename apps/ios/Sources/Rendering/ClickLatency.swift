@@ -6,6 +6,9 @@
   /// fixture's corner. Only marker color classes and timing leave the renderer.
   @MainActor
   final class ClickLatency {
+    nonisolated static let enabled =
+      ProcessInfo.processInfo.arguments.contains("--measure-taps")
+      || ProcessInfo.processInfo.arguments.contains("--measure-first-presentation")
     var report: ((String) -> Void)?
     var firstMarker: ((CGPoint) -> Void)?
     private let pitch = 8

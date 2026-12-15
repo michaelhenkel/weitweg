@@ -39,9 +39,11 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     super.init(frame: frame)
     isMultipleTouchEnabled = true
     isAccessibilityElement = true
-    accessibilityLabel = "Remote desktop"
-    accessibilityHint =
-      "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu."
+    accessibilityLabel = String(localized: "Remote desktop")
+    accessibilityHint = String(
+      localized:
+        "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu."
+    )
     let touch = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     let mouse = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
     let tap = DesktopTapRecognizer(target: self, action: #selector(tap(_:)))
@@ -81,12 +83,13 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       addGestureRecognizer(recognizer)
     }
     let click = UIAccessibilityCustomAction(
-      name: "Click", target: self, selector: #selector(accessibleClick))
+      name: String(localized: "Click"), target: self, selector: #selector(accessibleClick))
     let context = UIAccessibilityCustomAction(
-      name: "Right-click", target: self, selector: #selector(accessibleRightClick))
+      name: String(localized: "Right-click"), target: self,
+      selector: #selector(accessibleRightClick))
     accessibilityCustomActions = [
       click, context,
-      UIAccessibilityCustomAction(name: "Session controls") { [weak self] _ in
+      UIAccessibilityCustomAction(name: String(localized: "Session controls")) { [weak self] _ in
         self?.toggleControls() ?? false
       },
     ]

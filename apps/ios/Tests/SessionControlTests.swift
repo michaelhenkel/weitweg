@@ -64,7 +64,12 @@ final class SessionControlTests: XCTestCase {
   func testCommandRejectionAndFatalFailuresKeepTheirCategory() {
     let command = Command.clipboard(text: "界")
     XCTAssertNotNil(Failure.InvalidCommand.notice(for: command))
-    XCTAssertNotNil(Failure.Limit.notice(for: command))
+    XCTAssertEqual(
+      Failure.Limit.notice(for: .resize(width: 4000, height: 2000)), Failure.Limit.message)
+    XCTAssertEqual(
+      Failure.Limit.notice(for: .resizeRetina(logicalSize: .init(width: 4000, height: 2000))),
+      Failure.Limit.message)
+    XCTAssertNotEqual(Failure.Limit.notice(for: .clipboard(text: "sample")), Failure.Limit.message)
     XCTAssertNotNil(Failure.Backpressure.notice(for: command))
     XCTAssertNil(Failure.Network.notice(for: command))
     XCTAssertNil(Failure.Certificate.notice(for: command))

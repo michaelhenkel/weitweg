@@ -119,3 +119,9 @@ VNC_TEST_HOST="$MAC_HOST" VNC_TEST_PORT="$MAC_PORT" cargo test --locked -p vnc-c
   reads_identity_from_builtin_screen_sharing_without_authenticating -- --ignored
 cargo test --locked --release -p vnc-core measure_4k_decode -- --ignored --nocapture
 ```
+
+### Mac clipboard round trip
+
+Use a dedicated test desktop. Build the Mac helper with `swiftc -warnings-as-errors apps/ios/MacTestSupport/ClipboardFixture.swift -o build/ClipboardFixture`. Set `TEST_RUNNER_REMOTE_TEST_CLIPBOARD` to a new UUID and run `WeitwegLiveTests/MacSessionTests/testMacClipboardRoundTrip` against the selected Mac. When the phone prints `DUO_CLIPBOARD_READY`, run `build/ClipboardFixture "$TEST_RUNNER_REMOTE_TEST_CLIPBOARD"` on that Mac. The phone receives a Latin-1 challenge, sends a different reply and waits for the Mac to acknowledge it. Press Return in the helper after XCTest finishes.
+
+The helper restores an empty clipboard or a supported text item. It keeps the original representations in memory and yields to concurrent copies. It exits before exchanging text if the current contents cannot be restored.

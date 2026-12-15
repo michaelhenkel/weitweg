@@ -23,10 +23,42 @@ extension StoreError: LocalizedError {
   }
 }
 
+/// Problems found before a session starts: form validation, certificate
+/// import and computer discovery.
+enum SetupFailure: Error, Equatable {
+  case invalidPort
+  case vncPassword
+  case credentials
+  case certificateImport
+  case discoveryTimedOut
+  case discoveryFailed
+  case localNetworkDenied
+  case bonjourStopped
+}
+
+extension SetupFailure: LocalizedError {
+  var errorDescription: String? {
+    switch self {
+    case .invalidPort: String(localized: "Enter a port from 1 to 65535.")
+    case .vncPassword: String(localized: "Use a VNC password of up to eight ASCII characters.")
+    case .credentials: String(localized: "Check the username and password for this connection.")
+    case .certificateImport:
+      String(localized: "The certificate could not be imported. Choose a PEM certificate file.")
+    case .discoveryTimedOut: String(localized: "The search timed out.")
+    case .discoveryFailed: String(localized: "The network search could not finish.")
+    case .localNetworkDenied:
+      String(localized: "Allow local network access in Settings to find nearby computers.")
+    case .bonjourStopped: String(localized: "The search for nearby computers stopped.")
+    }
+  }
+}
+
+/// Every failure the app shows. Views keep the category until they need text.
 enum SessionFailure: Equatable {
   case connection(Failure)
   case rendering(RenderError)
   case storage(StoreError)
+  case setup(SetupFailure)
   case unexpected
 
   init(_ error: any Error) {
@@ -34,15 +66,19 @@ enum SessionFailure: Equatable {
     case let failure as Failure: self = .connection(failure)
     case let failure as RenderError: self = .rendering(failure)
     case let failure as StoreError: self = .storage(failure)
+    case let failure as SetupFailure: self = .setup(failure)
     default: self = .unexpected
     }
   }
 
+  /// The generated bridge describes a `Failure` by its Swift name, so views
+  /// never show `localizedDescription` directly.
   var message: String {
     switch self {
     case .connection(let failure): failure.message
     case .rendering(let failure): failure.localizedDescription
     case .storage(let failure): failure.localizedDescription
+    case .setup(let failure): failure.localizedDescription
     case .unexpected: String(localized: "The session could not continue. Reconnect to try again.")
     }
   }
@@ -87,7 +123,11 @@ extension Failure {
           localized: "This connection’s clipboard cannot send some of these characters.")
       }
       return message
-    case .Limit: return String(localized: "The input is too large to send.")
+    case .Limit:
+      switch command {
+      case .resize, .resizeRetina: return message
+      default: return String(localized: "The input is too large to send.")
+      }
     case .Backpressure: return message
     default: return nil
     }

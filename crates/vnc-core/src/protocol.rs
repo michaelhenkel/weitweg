@@ -1,6 +1,7 @@
 //! RFB session initialization and the ordered reader and writer.
 mod deadline;
 pub(crate) mod encoding;
+pub(crate) mod message;
 mod reader;
 mod writer;
 
@@ -18,13 +19,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(crate) fn set_encodings(encodings: &[i32]) -> Result<Vec<u8>, Error> {
     let count = u16::try_from(encodings.len()).map_err(|_| Error::Limit)?;
-    let mut message = Vec::with_capacity(4 + encodings.len() * 4);
-    message.extend_from_slice(&[2, 0]);
-    message.extend_from_slice(&count.to_be_bytes());
+    let mut data = Vec::with_capacity(4 + encodings.len() * 4);
+    data.extend_from_slice(&[message::client::SET_ENCODINGS, 0]);
+    data.extend_from_slice(&count.to_be_bytes());
     for encoding in encodings {
-        message.extend_from_slice(&encoding.to_be_bytes());
+        data.extend_from_slice(&encoding.to_be_bytes());
     }
-    Ok(message)
+    Ok(data)
 }
 
 /// Negotiated desktop features and completion of a native display release.
@@ -128,10 +129,9 @@ async fn request<W: AsyncWrite + Unpin>(
     size: Size,
     incremental: bool,
 ) -> Result<(), Error> {
-    let mut data = vec![3, u8::from(incremental), 0, 0, 0, 0];
-    data.extend_from_slice(&size.width.to_be_bytes());
-    data.extend_from_slice(&size.height.to_be_bytes());
-    writer.write_all(&data).await?;
+    writer
+        .write_all(&message::framebuffer_update_request(size, incremental))
+        .await?;
     Ok(())
 }
 

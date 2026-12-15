@@ -12,7 +12,7 @@ struct RootView: View {
   @State private var editing: ComputerProfile?
   @State private var searching = false
   @State private var searchTask: Task<Void, Never>?
-  @State private var error: String?
+  @State private var error: SessionFailure?
   private let store: ProfileStore
 
   init() {
@@ -48,7 +48,9 @@ struct RootView: View {
             Label("Looking for computers…", systemImage: "network")
               .foregroundStyle(.secondary)
           }
-          if let message = browser.error { Text(message).foregroundStyle(.secondary) }
+          if let failure = browser.error {
+            Text(SessionFailure.setup(failure).message).foregroundStyle(.secondary)
+          }
           if BuildConfiguration.supportsUPnP {
             Button {
               searchUPnP()
@@ -92,7 +94,7 @@ struct RootView: View {
     ) {
       Button("OK", role: .cancel) { error = nil }
     } message: {
-      Text(error ?? "")
+      Text(error?.message ?? "")
     }
     .task {
       do {
@@ -103,7 +105,7 @@ struct RootView: View {
             selection = nil
           }
         }
-      } catch { self.error = error.localizedDescription }
+      } catch { self.error = SessionFailure(error) }
     }
     .onReceive(
       NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
@@ -172,7 +174,7 @@ struct RootView: View {
           session.forgetComputer()
           selection = nil
         }
-      } catch { self.error = error.localizedDescription }
+      } catch { self.error = SessionFailure(error) }
     }
   }
 
@@ -196,9 +198,9 @@ struct RootView: View {
       } catch {
         if !Task.isCancelled {
           if case Failure.Timeout = error {
-            self.error = "The search timed out."
+            self.error = .setup(.discoveryTimedOut)
           } else {
-            self.error = "The network search could not finish."
+            self.error = .setup(.discoveryFailed)
           }
         }
       }
@@ -209,7 +211,6 @@ struct RootView: View {
 private struct SessionView: View {
   @Bindable var session: SessionModel
   @Binding var columns: NavigationSplitViewVisibility
-  @State private var previousColumns: NavigationSplitViewVisibility?
   let edit: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.layoutDirection) private var layoutDirection
@@ -281,13 +282,9 @@ private struct SessionView: View {
     .persistentSystemOverlays(viewing ? .hidden : .automatic)
     .defersSystemGestures(on: viewing ? .trailing : [])
     .onChange(of: viewing, initial: true) { _, entered in
-      if entered {
-        if previousColumns == nil { previousColumns = columns }
-        columns = .detailOnly
-      } else if let previousColumns {
-        columns = previousColumns
-        self.previousColumns = nil
-      }
+      // Keep the reconnect action in the current pane when the session ends.
+      // Restoring the sidebar here animates a list over the newly visible button.
+      if entered { columns = .detailOnly }
     }
     .navigationBarTitleDisplayMode(.inline)
     .overlay {
@@ -323,8 +320,8 @@ private struct SessionView: View {
       Button("Cancel", role: .cancel) { session.trustFingerprint = nil }
     } message: { fingerprint in
       Text(
-        "The first connection needs your approval. Confirm that this is your Mac on a trusted network. Its identity will be checked on later connections.\n\nSHA-256\n"
-          + fingerprint)
+        "The first connection needs your approval. Confirm that this is your Mac on a trusted network. Its identity will be checked on later connections.\n\nSHA-256\n\(fingerprint)"
+      )
     }
 
   }

@@ -42,7 +42,9 @@ final class SessionDisplay {
     guard let confirmedMode, confirmedMode.pixels == remoteSize else { return remoteSize }
     return confirmedMode.logical
   }
-  var desktopAccessibilityValue: String { pendingMode == nil ? resolutionText : "Resizing desktop" }
+  var desktopAccessibilityValue: String {
+    pendingMode == nil ? resolutionText : String(localized: "Resizing desktop")
+  }
   var resolutionText: String { "\(Int(logicalSize.width)) × \(Int(logicalSize.height))" }
   private(set) var fitGeneration = 0
   private(set) var resizeToWindow = true

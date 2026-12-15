@@ -7,11 +7,17 @@ struct SessionDrawer: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @AccessibilityFocusState private var titleFocused: Bool
 
-  private enum Page: String {
-    case session = "Session"
-    case display = "Display"
-    case shortcuts = "Shortcuts"
-    case gestures = "Gestures"
+  private enum Page {
+    case session, display, shortcuts, gestures
+
+    var name: String {
+      switch self {
+      case .session: String(localized: "Session")
+      case .display: String(localized: "Display")
+      case .shortcuts: String(localized: "Shortcuts")
+      case .gestures: String(localized: "Gestures")
+      }
+    }
   }
 
   static func frame(in region: CGRect, division: CGRect?, typeSize: DynamicTypeSize) -> CGRect {
@@ -23,7 +29,7 @@ struct SessionDrawer: View {
   }
 
   private var title: String {
-    guard page == .session, let profile = session.profile else { return page.rawValue }
+    guard page == .session, let profile = session.profile else { return page.name }
     return profile.name.isEmpty ? profile.host : profile.name
   }
 
@@ -112,18 +118,17 @@ struct SessionDrawer: View {
     .onAppear { titleFocused = true }
     .onChange(of: page) { titleFocused = true }
     .onDisappear { session.display.cancelZoomTracking() }
-    .simultaneousGesture(
-      DragGesture(minimumDistance: 28, coordinateSpace: .named("session-drawer"))
-        .onEnded { drag in
-          // Leave horizontal tracking to the zoom slider throughout its entire row.
-          if drag.startLocation.x < 20 && drag.translation.width > 48
-            && drag.translation.width > abs(drag.translation.height)
-          {
-            session.controlsVisible = false
-          }
-        }
-    )
-    .coordinateSpace(name: "session-drawer")
+    .overlay(alignment: .leading) {
+      Color.clear.frame(width: 16)
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+        .gesture(
+          DragGesture(minimumDistance: 28).onEnded { drag in
+            if drag.translation.width > max(48, abs(drag.translation.height)) {
+              session.controlsVisible = false
+            }
+          })
+    }
   }
 
   private var computersButton: some View {
@@ -253,7 +258,7 @@ struct SessionDrawer: View {
       page = destination
     } label: {
       HStack {
-        Label(destination.rawValue, systemImage: symbol)
+        Label(destination.name, systemImage: symbol)
         Spacer()
         Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
           .foregroundStyle(.tertiary).accessibilityHidden(true)
@@ -287,7 +292,7 @@ struct SessionDrawer: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
           let milliseconds = session.renderer?.frameRate.medianRenderMilliseconds(
             at: CACurrentMediaTime())
-          let value = milliseconds.map { "\(Int($0.rounded())) ms" } ?? "—"
+          let value = milliseconds.map { String(localized: "\(Int($0.rounded())) ms") } ?? "—"
           LabeledContent("Frame to screen", value: value)
             .accessibilityElement(children: .ignore).accessibilityLabel("Frame to screen")
             .accessibilityValue(value).accessibilityIdentifier("desktop-render-time")
@@ -327,7 +332,7 @@ struct SessionDrawer: View {
     let escape: UInt32 = 0xff1b
     let tab: UInt32 = 0xff09
     let modifier = mac ? command : control
-    var keys: [(String, [UInt32])] = [
+    var keys: [(LocalizedStringResource, [UInt32])] = [
       ("Escape", [escape]), ("Tab", [tab]), ("Return", [0xff0d]),
       ("Copy", [modifier, 0x63]), ("Paste", [modifier, 0x76]), ("Undo", [modifier, 0x7a]),
       ("Switch app", [mac ? command : alt, tab]),
@@ -336,25 +341,29 @@ struct SessionDrawer: View {
       keys += [("Spotlight", [command, 0x20]), ("Force Quit", [command, alt, escape])]
     }
     keys.append(("Control-Alt-Delete", [control, alt, 0xffff]))
-    return keys
+    return keys.map { (String(localized: $0.0), $0.1) }
   }
 
   @ViewBuilder private var gestures: some View {
     Section("Desktop") {
-      LabeledContent("Click", value: "Tap")
-      LabeledContent("Scroll", value: "Swipe with two fingers")
-      LabeledContent("Move a window", value: "Hold its title bar, then drag")
-      LabeledContent("Right-click", value: "Hold still, then lift")
-      LabeledContent("Zoom", value: "Pinch")
-      LabeledContent("Pan while zoomed", value: "Drag with one finger")
-      LabeledContent("Open controls", value: "Swipe in from the right edge")
+      gesture("Click", "Tap")
+      gesture("Scroll", "Swipe with two fingers")
+      gesture("Move a window", "Hold its title bar, then drag")
+      gesture("Right-click", "Hold still, then lift")
+      gesture("Zoom", "Pinch")
+      gesture("Pan while zoomed", "Drag with one finger")
+      gesture("Open controls", "Swipe in from the right edge")
     }
     Section("Trackpad") {
-      LabeledContent("Move the pointer", value: "Slide one finger")
-      LabeledContent("Scroll", value: "Slide two fingers")
-      LabeledContent("Right-click", value: "Hold still, then lift")
-      LabeledContent("Drag", value: "Hold, then slide")
+      gesture("Move the pointer", "Slide one finger")
+      gesture("Scroll", "Slide two fingers")
+      gesture("Right-click", "Hold still, then lift")
+      gesture("Drag", "Hold, then slide")
     }
+  }
+
+  private func gesture(_ action: LocalizedStringKey, _ how: LocalizedStringResource) -> some View {
+    LabeledContent(action, value: String(localized: how))
   }
 }
 

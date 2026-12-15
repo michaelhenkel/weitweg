@@ -10,7 +10,7 @@ struct DesktopZoomSlider: UIViewRepresentable {
     slider.isContinuous = true
     slider.minimumValueImage = UIImage(systemName: "minus.magnifyingglass")
     slider.maximumValueImage = UIImage(systemName: "plus.magnifyingglass")
-    slider.accessibilityLabel = "Desktop zoom"
+    slider.accessibilityLabel = String(localized: "Desktop zoom")
     slider.accessibilityIdentifier = "desktop-zoom"
     slider.addTarget(slider, action: #selector(TrackingSlider.valueChanged), for: .valueChanged)
     return slider
@@ -28,7 +28,8 @@ struct DesktopZoomSlider: UIViewRepresentable {
 
   final class TrackingSlider: UISlider {
     weak var session: SessionModel?
-    private var trackingTouch = false
+    private enum TouchState { case idle, dragging, cancelled }
+    private var touchState = TouchState.idle
     #if REMOTE_MEASUREMENT
       override var accessibilityValue: String? {
         get {
@@ -45,33 +46,44 @@ struct DesktopZoomSlider: UIViewRepresentable {
     #endif
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-      trackingTouch = true
+      touchState = .dragging
       session?.display.beginZoomTracking()
       let accepted = super.beginTracking(touch, with: event)
       if !accepted {
-        trackingTouch = false
+        touchState = .cancelled
         session?.display.cancelZoomTracking()
       }
       return accepted
     }
 
     @objc func valueChanged() {
-      if trackingTouch {
-        session?.display.previewZoom(CGFloat(value))
-      } else {
-        session?.display.commitZoom(CGFloat(value))
+      switch touchState {
+      case .dragging: session?.display.previewZoom(CGFloat(value))
+      case .idle: session?.display.commitZoom(CGFloat(value))
+      case .cancelled: break
       }
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
       super.endTracking(touch, with: event)
-      trackingTouch = false
+      guard touchState == .dragging else { return }
+      touchState = .idle
       guard session?.display.trackingZoom != nil else { return }
       session?.display.commitZoom(CGFloat(value))
     }
 
+    override func accessibilityIncrement() {
+      touchState = .idle
+      super.accessibilityIncrement()
+    }
+
+    override func accessibilityDecrement() {
+      touchState = .idle
+      super.accessibilityDecrement()
+    }
+
     override func cancelTracking(with event: UIEvent?) {
-      trackingTouch = false
+      touchState = .cancelled
       super.cancelTracking(with: event)
       session?.display.cancelZoomTracking()
     }

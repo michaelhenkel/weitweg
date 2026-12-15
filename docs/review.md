@@ -1,5 +1,37 @@
 # Weitweg engineering review
 
+## Physical validation of the December 14 changes
+
+| Files reviewed | Rules | Finding or correction |
+| --- | --- | --- |
+| Rust protocol messages, Apple control/display and media constants, transport, pixel format and writer | R1–6, R11, R13 | Compared message IDs, padding, integer widths, byte order, accepted server messages and clipboard bounds with the parent revision. Added independent expected bytes for each standard packet builder and a two-way Latin-1 test through a real TLS socket. |
+| iOS setup, discovery, saved profiles, session errors, both string catalogs, Info.plist and XcodeGen | R1, R5, R8–9, R11–13 | Checked English source keys, the compiled local-network permission text, typed failure mapping and stored values. Size rejection for both resize commands now uses the desktop-size message. Text input retains its own size notice. |
+| DesktopRenderer, VideoPictureQueue, DrawSchedule and RenderSchedulingTests | R1, R3–4, R7, R10–11, R14 | Reviewed texture ownership, frame pacing, presentation confirmation, generation changes and first-picture behavior. Exercised the Metal path on the physical Duo and in simulator replay. |
+| TestWindowScene, MacSessionTests, VideoReplayTests, DesktopInteractionTests and scripts/check.sh | R5, R7–12, R14 | Test windows select or activate a foreground scene. Timing tests require a sample number and nine numeric timings. A transient resolution label cannot pass as a tap sample. Swift-format also covers TestSupport. ClickLatency and VideoTextureConverter share the launch flag that enables tap instrumentation, so ordinary Metal frames cannot replace the accessibility resolution with a timing phase. |
+| SessionDrawer, DesktopZoomSlider, SessionControlTests and ViewportTests | R1, R7–11 | The drawer recognizer starts at its edge. Slider preview, release and cancellation have explicit states. A regression assertion covers UIKit delivering a value change after cancellation. Hardware counters distinguish local presentations from remote resize commands. |
+| RootView and DesktopInteractionTests | R8–11 | The disconnect screen keeps its detail pane. On the physical phone, the first tap reached the Mac on five connections and ten timed taps changed Mac pixels across a reconnect. The sound setting survived a separate native reconnect. |
+| Mac test fixtures, playback instructions and change report | R5, R8–12 | Caret input explicitly focuses the fixture, and the orientation target keeps its clickable marker between the corner samples. The clipboard fixture uses a fresh challenge, bounds saved text formats, restores the original clipboard and leaves a concurrent copy alone. No clipboard text is logged. |
+
+Hardware conditions, measurements and unresolved cases are recorded in the [validation report](changes-2026-12-14.md#independent-validation).
+
+## December 14 assessment: remaining items
+
+| Changed area | Coding rules | Review |
+| --- | --- | --- |
+| RFB and Apple wire messages | R1–2, R6, R11, R13 | Client and server message types, the ClientInit sharing flag, command 9, 10, 16, 18, 23, 28, 29 and 33 layouts, console selection and wheel buttons use named constants and builders. A temporary snapshot of 25 encoded messages was byte-identical before and after the change. A permanent test pins the scroll, update, control and encryption bytes. |
+| Swift error presentation | R1, R9, R13 | Setup failures (port, password, certificate import, discovery and local network) join `SessionFailure`. Views show its message and never `localizedDescription`. |
+| String catalog | R9, R12 | English `Localizable` and `InfoPlist` catalogs. Accessibility labels, drawer pages, key and gesture names and readouts are localized. The catalog sync left no stale keys. Keychain account keys and numeric dimensions stay verbatim. |
+| Renderer state | R1, R7, R10–11 | `VideoPictureQueue` owns waiting pictures, recycled textures, pacing and new-mode tracking. `DrawSchedule` owns draw requests, the draw in flight, the unconfirmed revision and the surface generation. The renderer keeps the same transitions in the same order. Unit tests cover both types. |
+
+Validation:
+- Workspace formatting, Clippy with warnings denied, the Rust tests (82 passed, 2 ignored) and the RustSec audit.
+- `swift-format --strict`.
+- iOS unit tests: 51 passed in the iPhone Duo simulator.
+- Simulator builds of the live, interaction and measurement schemes, and the unit tests in the Measurement configuration.
+- An unsigned generic-device build, and the signed Bonjour configuration built for and installed on the physical Duo.
+
+The application suite passed 52 tests on the physical Duo in the Bonjour configuration. The view-only live case also passed from the Duo over two saved routes to one Mac, with three connections each. Live input, display resizing, native media, touch and hinge cases did not run in this pass. The catalog has no translations yet.
+
 ## December 14 assessment follow-up
 
 | Changed area | Coding rules | Review |

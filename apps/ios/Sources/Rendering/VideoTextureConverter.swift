@@ -20,9 +20,6 @@ final class VideoTextureConverter {
   private lazy var videoContext = CIContext(
     mtlCommandQueue: queue, options: [.cacheIntermediates: false])
   #if REMOTE_MEASUREMENT
-    private let samplesTaps =
-      ProcessInfo.processInfo.arguments.contains("--measure-taps")
-      || ProcessInfo.processInfo.arguments.contains("--measure-first-presentation")
     private let markerPipeline: (any MTLComputePipelineState)?
     private var nextVideoSequence: UInt64 = 0
   #endif
@@ -30,7 +27,7 @@ final class VideoTextureConverter {
     self.queue = queue
     self.videoColorSpace = colorSpace
     #if REMOTE_MEASUREMENT
-      if samplesTaps {
+      if ClickLatency.enabled {
         guard let shader = library.makeFunction(name: "classifyClickTarget") else {
           throw RenderError.unavailable
         }
@@ -55,7 +52,7 @@ final class VideoTextureConverter {
     #if REMOTE_MEASUREMENT
       nextVideoSequence &+= 1
       picture.sequence = nextVideoSequence
-      if samplesTaps, let markerPipeline,
+      if let markerPipeline,
         let grid = queue.device.makeBuffer(length: 128 * 128, options: .storageModeShared),
         let encoder = command.makeComputeCommandEncoder()
       {

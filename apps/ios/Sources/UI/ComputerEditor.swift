@@ -10,7 +10,7 @@ struct ComputerEditor: View {
   @State private var port = ""
   @State private var saving = false
   @State private var credentialsLoaded = false
-  @State private var error: String?
+  @State private var error: SessionFailure?
   @State private var importingCertificate = false
 
   init(
@@ -64,7 +64,7 @@ struct ComputerEditor: View {
             }
           }
         }
-        if let error { Section { Text(error).foregroundStyle(.red) } }
+        if let error { Section { Text(error.message).foregroundStyle(.red) } }
       }
       .navigationTitle("Computer")
       .toolbar {
@@ -84,7 +84,7 @@ struct ComputerEditor: View {
           password = try await store.password(for: profile)
           credentialsLoaded = true
         } catch {
-          self.error = error.localizedDescription
+          self.error = SessionFailure(error)
         }
       }
       .fileImporter(isPresented: $importingCertificate, allowedContentTypes: [.data]) { result in
@@ -101,7 +101,7 @@ struct ComputerEditor: View {
               return data
             }.value
           } catch {
-            self.error = "The certificate could not be imported. Choose a PEM certificate file."
+            self.error = .setup(.certificateImport)
           }
         }
       }
@@ -110,7 +110,7 @@ struct ComputerEditor: View {
 
   private func save() {
     guard let port = UInt16(port), port > 0 else {
-      error = "Enter a port from 1 to 65535."
+      error = .setup(.invalidPort)
       return
     }
     profile.port = port
@@ -120,10 +120,7 @@ struct ComputerEditor: View {
         security: profile.security.connectionSecurity, username: profile.username,
         password: password)
     } catch {
-      self.error =
-        profile.security == .tls
-        ? "Use a VNC password of up to eight ASCII characters."
-        : "Check the username and password for this connection."
+      self.error = .setup(profile.security == .tls ? .vncPassword : .credentials)
       return
     }
     if profile.name.isEmpty { profile.name = profile.host }
@@ -135,7 +132,7 @@ struct ComputerEditor: View {
         onSave(profile)
         password = ""
         dismiss()
-      } catch { self.error = error.localizedDescription }
+      } catch { self.error = SessionFailure(error) }
     }
   }
 }

@@ -147,6 +147,14 @@ final class ArrowTarget: NSView {
   }
   required init?(coder: NSCoder) { nil }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func mouseDown(with event: NSEvent) {
+    window?.makeKeyAndOrderFront(nil)
+    window?.makeFirstResponder(editor)
+    resetCaret()
+  }
+
   func resetCaret() {
     editor.setSelectedRange(NSRange(location: 2 * (Self.line.count + 1) + 7, length: 0))
     needsDisplay = true
@@ -180,6 +188,7 @@ guard let screen = NSScreen.main else { exit(1) }
 // changes out of the timing workload. Both windows close with this process.
 let arrowTest = CommandLine.arguments.contains("--arrows")
 let edgesTest = CommandLine.arguments.contains("--edges")
+let orientationTest = CommandLine.arguments.contains("--orientation")
 let windowType: NSWindow.Type = arrowTest ? KeyboardTestWindow.self : NSWindow.self
 let backdrop = windowType.init(
   contentRect: screen.frame, styleMask: .borderless,
@@ -199,9 +208,19 @@ if arrowTest {
 } else if pointerTest {
   backdrop.acceptsMouseMovedEvents = true
   backdrop.contentView = PointerTarget(frame: screen.frame)
-} else if edgesTest || CommandLine.arguments.contains("--orientation") {
+} else if edgesTest || orientationTest {
   let target = OrientationTarget(frame: screen.frame)
   target.cornersOnly = edgesTest
+  if orientationTest {
+    // Keep the click target inside the center of even the smallest virtual desktop.
+    let size = target.bounds.size
+    let marker = ClickTarget(
+      frame: NSRect(
+        x: size.width * 0.4, y: size.height * 0.4,
+        width: size.width * 0.2, height: size.height * 0.2))
+    marker.autoresizingMask = [.minXMargin, .maxXMargin, .width, .minYMargin, .maxYMargin, .height]
+    target.addSubview(marker)
+  }
   backdrop.contentView = target
 } else if CommandLine.arguments.contains("--animate") {
   let canvas = NSView(frame: screen.frame)
@@ -236,7 +255,7 @@ if CommandLine.arguments.contains("--gestures") {
 } else {
   panel.contentView = ClickTarget(frame: NSRect(origin: .zero, size: rectangle.size))
 }
-let showsPanel = !pointerTest && !arrowTest && !edgesTest
+let showsPanel = !pointerTest && !arrowTest && !edgesTest && !orientationTest
 if showsPanel { panel.makeKeyAndOrderFront(nil) }
 let displayObserver = NotificationCenter.default.addObserver(
   forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main

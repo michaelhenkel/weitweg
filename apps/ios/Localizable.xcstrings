@@ -1,0 +1,462 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%lld FPS" : {
+
+    },
+    "%lld ms" : {
+
+    },
+    "Add computer" : {
+
+    },
+    "Advanced" : {
+
+    },
+    "Allow local network access in Settings to find nearby computers." : {
+
+    },
+    "Another session is using High Performance on this Mac. Disconnect that session or use Standard mode." : {
+
+    },
+    "Back" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Check the computer’s connection settings." : {
+
+    },
+    "Check the username and password for this connection." : {
+
+    },
+    "Choose High Performance to connect to this Mac’s console." : {
+
+    },
+    "Choose a computer" : {
+
+    },
+    "Click" : {
+
+    },
+    "Clipboard" : {
+
+    },
+    "Close menu" : {
+
+    },
+    "Computer" : {
+
+    },
+    "Computer address" : {
+
+    },
+    "Computer discovery failed." : {
+
+    },
+    "Computers" : {
+
+    },
+    "Connect" : {
+
+    },
+    "Connect to a saved or nearby computer." : {
+
+    },
+    "Connecting…" : {
+
+    },
+    "Connection" : {
+
+    },
+    "Connection stopped" : {
+
+    },
+    "Control-Alt-Delete" : {
+
+    },
+    "Copy" : {
+
+    },
+    "Copy remote text" : {
+
+    },
+    "Could not complete the request" : {
+
+    },
+    "Desktop" : {
+
+    },
+    "Desktop size" : {
+
+    },
+    "Desktop zoom" : {
+
+    },
+    "Disconnect" : {
+
+    },
+    "Disconnected" : {
+
+    },
+    "Disconnecting…" : {
+
+    },
+    "Display" : {
+
+    },
+    "Down arrow" : {
+
+    },
+    "Drag" : {
+
+    },
+    "Drag with one finger" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit computer" : {
+
+    },
+    "Enter a port from 1 to 65535." : {
+
+    },
+    "Escape" : {
+
+    },
+    "Find more computers" : {
+
+    },
+    "Fit" : {
+
+    },
+    "Fit desktop" : {
+
+    },
+    "Force Quit" : {
+
+    },
+    "Frame to screen" : {
+
+    },
+    "Gestures" : {
+
+    },
+    "Hide computers" : {
+
+    },
+    "Hide keyboard" : {
+
+    },
+    "High Performance audio and video" : {
+
+    },
+    "Hold its title bar, then drag" : {
+
+    },
+    "Hold still, then lift" : {
+
+    },
+    "Hold, then slide" : {
+
+    },
+    "Import trusted certificate" : {
+
+    },
+    "Keyboard" : {
+
+    },
+    "Keys and shortcuts" : {
+
+    },
+    "Left arrow" : {
+
+    },
+    "Looking for computers…" : {
+
+    },
+    "Mac Screen Sharing" : {
+
+    },
+    "Mac audio" : {
+
+    },
+    "Mac audio and video could not start. Reconnect or use Standard mode." : {
+
+    },
+    "Match screen size" : {
+
+    },
+    "Median time from a decoded frame to the display in the past second." : {
+
+    },
+    "Metal rendering is unavailable." : {
+
+    },
+    "Move a window" : {
+
+    },
+    "Move the pointer" : {
+
+    },
+    "Name" : {
+
+    },
+    "Nearby" : {
+
+    },
+    "OK" : {
+
+    },
+    "Open controls" : {
+
+    },
+    "Opening desktop…" : {
+
+    },
+    "Pan while zoomed" : {
+
+    },
+    "Password" : {
+
+    },
+    "Paste" : {
+
+    },
+    "Pinch" : {
+
+    },
+    "Port" : {
+
+    },
+    "Reconnect" : {
+
+    },
+    "Reconnecting…" : {
+
+    },
+    "Refresh desktop" : {
+
+    },
+    "Remote computer alert" : {
+
+    },
+    "Remote desktop" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove imported certificate" : {
+
+    },
+    "Replace trusted certificate" : {
+
+    },
+    "Resizing desktop" : {
+
+    },
+    "Return" : {
+
+    },
+    "Right arrow" : {
+
+    },
+    "Right-click" : {
+
+    },
+    "Saved" : {
+
+    },
+    "Scroll" : {
+
+    },
+    "Searching…" : {
+
+    },
+    "Session" : {
+
+    },
+    "Session controls" : {
+
+    },
+    "Shortcuts" : {
+
+    },
+    "Show FPS" : {
+
+    },
+    "Show computers" : {
+
+    },
+    "Sign in" : {
+
+    },
+    "Slide one finger" : {
+
+    },
+    "Slide to move the pointer. Hold and drag to grab. Swipe with two fingers to scroll." : {
+
+    },
+    "Slide two fingers" : {
+
+    },
+    "Spotlight" : {
+
+    },
+    "Swipe in from the right edge" : {
+
+    },
+    "Swipe with two fingers" : {
+
+    },
+    "Switch app" : {
+
+    },
+    "Tab" : {
+
+    },
+    "Tap" : {
+
+    },
+    "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu." : {
+
+    },
+    "The Mac is still serving another session. Weitweg will retry automatically." : {
+
+    },
+    "The certificate could not be imported. Choose a PEM certificate file." : {
+
+    },
+    "The computer did not respond in time." : {
+
+    },
+    "The computer is catching up. Repeat the last input." : {
+
+    },
+    "The computer rejected your username or password." : {
+
+    },
+    "The computer requested an unsupported remote desktop feature." : {
+
+    },
+    "The computer sent an invalid message." : {
+
+    },
+    "The computer’s certificate could not be verified. Check its name and certificate." : {
+
+    },
+    "The computer’s saved identity has changed." : {
+
+    },
+    "The connection could not continue. Reconnect to try again." : {
+
+    },
+    "The connection was lost. Check your network and reconnect." : {
+
+    },
+    "The desktop could not be rendered." : {
+
+    },
+    "The first connection needs your approval. Confirm that this is your Mac on a trusted network. Its identity will be checked on later connections.\n\nSHA-256\n%@" : {
+
+    },
+    "The input is too large to send." : {
+
+    },
+    "The network search could not finish." : {
+
+    },
+    "The remote desktop exceeds the supported size." : {
+
+    },
+    "The remote desktop frame is invalid." : {
+
+    },
+    "The saved computer could not be read." : {
+
+    },
+    "The saved computer’s Keychain items could not be accessed." : {
+
+    },
+    "The search for nearby computers stopped." : {
+
+    },
+    "The search timed out." : {
+
+    },
+    "The session could not continue. Reconnect to try again." : {
+
+    },
+    "There is not enough memory to display this desktop." : {
+
+    },
+    "This computer cannot apply that input or display setting." : {
+
+    },
+    "This computer does not offer a supported encrypted connection." : {
+
+    },
+    "This computer kept its current display size." : {
+
+    },
+    "This computer’s identity has changed. Verify it before removing and adding the saved computer again." : {
+
+    },
+    "This connection’s clipboard cannot send some of these characters." : {
+
+    },
+    "This desktop size cannot be requested." : {
+
+    },
+    "Trackpad" : {
+
+    },
+    "Trust and connect" : {
+
+    },
+    "Trust this computer?" : {
+
+    },
+    "Undo" : {
+
+    },
+    "Up arrow" : {
+
+    },
+    "Use Standard mode" : {
+
+    },
+    "Use a VNC password of up to eight ASCII characters." : {
+
+    },
+    "Use fewer colors" : {
+
+    },
+    "Username" : {
+
+    },
+    "VNC with TLS" : {
+
+    },
+    "VNC with VeNCrypt" : {
+
+    },
+    "Verify this computer’s identity before connecting." : {
+
+    },
+    "Video pixels" : {
+
+    },
+    "Waiting for High Performance…" : {
+
+    },
+    "Zoom" : {
+
+    }
+  },
+  "version" : "1.0"
+}

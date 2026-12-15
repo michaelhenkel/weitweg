@@ -113,6 +113,40 @@ async fn next_frame(
 }
 
 #[tokio::test]
+async fn exchanges_latin1_clipboard_text_over_tls() -> TestResult {
+    timeout(Duration::from_secs(5), async {
+        let (listener, acceptor, config) = fixture(true).await?;
+        let server = tokio::spawn(async move {
+            let mut stream = initialize(listener, acceptor).await?;
+            stream
+                .write_all(&[3, 0, 0, 0, 0, 0, 0, 2, b'A', 0xe4])
+                .await?;
+            let mut reply = [0; 10];
+            stream.read_exact(&mut reply).await?;
+            assert_eq!(reply, [6, 0, 0, 0, 0, 0, 0, 2, 0xe9, b'B']);
+            TestResult::Ok(())
+        });
+        let (session, mut events) = Session::start(config)?;
+        loop {
+            match events.recv().await {
+                Some(Event::Clipboard(text)) => {
+                    assert_eq!(text, "Aä");
+                    break;
+                }
+                Some(Event::Failed(error)) => return Err(error.into()),
+                None => return Err("connection ended before ServerCutText".into()),
+                _ => {}
+            }
+        }
+        session.send(Command::Clipboard("éB".into()))?;
+        server.await??;
+        session.disconnect();
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn reduced_color_raw_rectangle_keeps_the_next_message_aligned() -> TestResult {
     timeout(Duration::from_secs(5), async {
         let (listener, acceptor, mut config) = fixture(true).await?;

@@ -8,13 +8,24 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{MessageDeadline, WriteCommand, request};
+use super::{MessageDeadline, WriteCommand, message, request};
 use crate::{
-    apple::{AppleCapabilities, AppleSession, InputCipher},
+    apple::{self, AppleCapabilities, AppleSession, InputCipher},
     error::Error,
     input::InputQueue,
-    model::{Command, MAX_TEXT_BYTES, PointerButton, PointerButtons, ScrollPhase, Size},
+    model::{
+        Command, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons, ScrollPhase,
+        Size,
+    },
 };
+
+/// RFB wheel buttons for the plain pointer fallback.
+const WHEEL_UP: u8 = 8;
+const WHEEL_DOWN: u8 = 16;
+const WHEEL_LEFT: u8 = 32;
+const WHEEL_RIGHT: u8 = 64;
+/// Bound the undelivered wheel distance to eight ticks per axis.
+const MAX_WHEEL_BACKLOG: i32 = 8 * POINTS_PER_WHEEL_TICK as i32;
 #[derive(Default, PartialEq)]
 enum PointerControl {
     #[default]
@@ -124,18 +135,14 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
     async fn write(&mut self, command: WriteCommand) -> Result<(), Error> {
         match command {
             WriteCommand::Subscribe(extent) => {
-                // Apple command 9 registers the entire current desktop for
-                // change-driven delivery. Zero selects adaptive pacing.
-                let mut message = [0; 16];
-                message[0] = 9;
-                message[3] = 1;
-                if self.capabilities.media_peer.is_some() {
-                    // Native HEVC can cover a 60 Hz desktop at this interval.
-                    message[7] = 16;
-                }
-                message[12..14].copy_from_slice(&extent.width.to_be_bytes());
-                message[14..16].copy_from_slice(&extent.height.to_be_bytes());
-                self.writer.write_all(&message).await?;
+                let interval = if self.capabilities.media_peer.is_some() {
+                    apple::MEDIA_PACING_MS
+                } else {
+                    apple::ADAPTIVE_PACING_MS
+                };
+                self.writer
+                    .write_all(&apple::automatic_updates(extent, interval))
+                    .await?;
                 self.subscribed = true;
                 self.renewal.reset();
             }
@@ -219,19 +226,20 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         {
             self.writer.write_all(&message).await?;
         } else {
-            self.scroll_remainder.0 =
-                (self.scroll_remainder.0 + i32::from(delta_x)).clamp(-128, 128);
-            self.scroll_remainder.1 =
-                (self.scroll_remainder.1 + i32::from(delta_y)).clamp(-128, 128);
+            let tick = i32::from(POINTS_PER_WHEEL_TICK);
+            self.scroll_remainder.0 = (self.scroll_remainder.0 + i32::from(delta_x))
+                .clamp(-MAX_WHEEL_BACKLOG, MAX_WHEEL_BACKLOG);
+            self.scroll_remainder.1 = (self.scroll_remainder.1 + i32::from(delta_y))
+                .clamp(-MAX_WHEEL_BACKLOG, MAX_WHEEL_BACKLOG);
             for (remainder, positive, negative) in [
-                (&mut self.scroll_remainder.0, 32, 64),
-                (&mut self.scroll_remainder.1, 8, 16),
+                (&mut self.scroll_remainder.0, WHEEL_LEFT, WHEEL_RIGHT),
+                (&mut self.scroll_remainder.1, WHEEL_UP, WHEEL_DOWN),
             ] {
-                while remainder.abs() >= 16 {
+                while remainder.abs() >= tick {
                     let button = if *remainder > 0 { positive } else { negative };
                     write_pointer(&mut self.writer, self.held.pointer, button, None).await?;
                     write_pointer(&mut self.writer, self.held.pointer, 0, None).await?;
-                    *remainder -= remainder.signum() * 16;
+                    *remainder -= remainder.signum() * tick;
                 }
             }
         }
@@ -367,8 +375,10 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             .chars()
             .map(|c| u8::try_from(u32::from(c)).map_err(|_| Error::Unsupported))
             .collect::<Result<Vec<_>, _>>()?;
-        self.writer.write_all(&[6, 0, 0, 0]).await?;
-        self.writer.write_u32(bytes.len() as u32).await?;
+        let length = u32::try_from(bytes.len()).map_err(|_| Error::Limit)?;
+        self.writer
+            .write_all(&message::client_cut_text_header(length))
+            .await?;
         self.writer.write_all(&bytes).await?;
         Ok(())
     }
@@ -380,16 +390,9 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
                 .write_all(&crate::apple_display::configuration(requested)?)
                 .await?;
         } else if let Some((id, flags)) = self.screen {
-            let mut data = vec![251, 0];
-            data.extend_from_slice(&requested.width.to_be_bytes());
-            data.extend_from_slice(&requested.height.to_be_bytes());
-            data.extend_from_slice(&[1, 0]);
-            data.extend_from_slice(&id.to_be_bytes());
-            data.extend_from_slice(&[0, 0, 0, 0]);
-            data.extend_from_slice(&requested.width.to_be_bytes());
-            data.extend_from_slice(&requested.height.to_be_bytes());
-            data.extend_from_slice(&flags.to_be_bytes());
-            self.writer.write_all(&data).await?;
+            self.writer
+                .write_all(&message::set_desktop_size(requested, id, flags))
+                .await?;
         }
         Ok(())
     }
@@ -417,9 +420,7 @@ async fn write_key<W: AsyncWrite + Unpin>(
         writer.write_all(&message).await?;
         return Ok(());
     }
-    let mut data = vec![4, u8::from(pressed), 0, 0];
-    data.extend_from_slice(&key.to_be_bytes());
-    writer.write_all(&data).await?;
+    writer.write_all(&message::key_event(key, pressed)).await?;
     Ok(())
 }
 
@@ -439,10 +440,9 @@ async fn write_pointer<W: AsyncWrite + Unpin>(
         }
         buttons = crate::apple::InputCipher::button_mask(buttons);
     }
-    let mut data = vec![5, buttons];
-    data.extend_from_slice(&point.0.to_be_bytes());
-    data.extend_from_slice(&point.1.to_be_bytes());
-    writer.write_all(&data).await?;
+    writer
+        .write_all(&message::pointer_event(point, buttons))
+        .await?;
     Ok(())
 }
 

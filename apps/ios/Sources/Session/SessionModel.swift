@@ -338,7 +338,8 @@ final class SessionModel: DesktopDisplayHost {
       try await receive(frame, generation: generation)
     case .clipboard(let text): remoteClipboard = text
     case .bell:
-      UIAccessibility.post(notification: .announcement, argument: "Remote computer alert")
+      UIAccessibility.post(
+        notification: .announcement, argument: String(localized: "Remote computer alert"))
     case .resizeRejected:
       if status == .disconnecting {
         disconnect()

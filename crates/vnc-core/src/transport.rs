@@ -131,7 +131,9 @@ async fn handshake(config: &Config) -> Result<Transport, Error> {
     if stream.read_u32().await? != 0 {
         return Err(Error::Authentication);
     }
-    stream.write_u8(1).await?;
+    // ClientInit: share the desktop with other connected viewers.
+    const SHARED_SESSION: u8 = 1;
+    stream.write_u8(SHARED_SESSION).await?;
     Ok(Transport {
         stream,
         initial_size: None,

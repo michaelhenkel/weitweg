@@ -9,19 +9,18 @@ final class DesktopRenderer: NSObject {
   private let converter: VideoTextureConverter
   private var uploader: FramebufferUploader
   private var texture: (any MTLTexture)?
-  private var pendingVideo: [VideoPicture] = []
-  private var spareVideoTextures: [any MTLTexture] = []
-  private var videoActiveUntil: TimeInterval = 0
-  private var videoCadence = VideoDisplayCadence()
-  private var lastVideoTick: TimeInterval?
-  var hasContent: Bool { texture != nil || !pendingVideo.isEmpty }
+  private var video = VideoPictureQueue()
+  private var drawing = DrawSchedule()
+  var hasContent: Bool { texture != nil || !video.isEmpty }
   private weak var view: DesktopSurface?
-  private var drawInFlight = false
-  private var active = false
+  /// Drawing needs a visible scene and a canvas that is in a window and rendering.
+  /// App switches change the scene. Layout and session changes affect the canvas.
   private var viewerVisible = true
+  private var canvasActive = false
+  private var canDraw: Bool { viewerVisible && canvasActive }
   let frameRate = FrameRate()
   var videoSizeChanged: ((CGSize) -> Void)?
-  private(set) var awaitingNewModePicture = false
+  var awaitingNewModePicture: Bool { video.awaitingNewMode }
   var layoutPresented: ((Viewport, TimeInterval) -> Void)?
   private(set) var presentedViewport: Viewport?
   private var lastPresentationTime: TimeInterval = 0
@@ -32,7 +31,9 @@ final class DesktopRenderer: NSObject {
   private var displayedPlayback: Playback?
   private var lastConfirmedPicture: UInt64 = 0
   private var pictureID: UInt64 = 0
+  /// Remote input keeps video on the next refresh until this deadline.
   private var interactiveUntil: TimeInterval = 0
+  /// When the displayed picture arrived, if frame-rate measurement or video recorded it.
   private var frameReceived: TimeInterval?
   private var revision: UInt64 = 0
   #if REMOTE_MEASUREMENT
@@ -49,11 +50,6 @@ final class DesktopRenderer: NSObject {
     let latency = ClickLatency()
     let zoomMeasurement = ZoomMeasurement()
   #endif
-  private var redrawPending = false
-  private var awaitingPresentation: UInt64?
-  private var expectedPresentation: TimeInterval = 0
-  private var queuedAt: TimeInterval = 0
-  private var surfaceGeneration: UInt64 = 0
   var viewport = Viewport() {
     didSet {
       guard viewport != oldValue else { return }
@@ -87,29 +83,26 @@ final class DesktopRenderer: NSObject {
   func attach(to view: DesktopSurface) {
     self.view?.setDisplayActive(false)
     self.view?.displayUpdate = nil
-    surfaceGeneration &+= 1
-    awaitingPresentation = nil
-    active = false
+    drawing.startGeneration()
+    canvasActive = false
     let previous = self.view
     self.view = view
     view.displayUpdate = { [weak self] update in self?.display(update) }
     view.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
     view.installDrawableLayer(device: device, retaining: previous)
     view.isOpaque = true
-    view.accessibilityLabel = "Remote desktop"
+    view.accessibilityLabel = String(localized: "Remote desktop")
     redraw()
   }
 
   /// A Retina switch can change the Mac layout without changing the pixel extent.
-  /// Pictures already queued when the layout arrived belong to the old mode.
   func awaitNewModePicture() {
-    pendingVideo.removeAll()
-    awaitingNewModePicture = true
+    video.awaitNewMode()
     updateDisplayLink()
   }
 
   func setActive(_ active: Bool) {
-    self.active = active
+    canvasActive = active
     updateDisplayLink()
   }
 
@@ -122,26 +115,18 @@ final class DesktopRenderer: NSObject {
         pictureAtResume = pictureID
       }
     #endif
-    surfaceGeneration &+= 1
-    awaitingPresentation = nil
-    pendingVideo.removeAll()
-    lastVideoTick = nil
-    videoCadence = VideoDisplayCadence()
+    drawing.startGeneration()
+    video.restart()
     redraw()
   }
 
   func prioritizeRemoteInput() {
     interactiveUntil = CACurrentMediaTime() + 0.25
-    videoActiveUntil = max(videoActiveUntil, interactiveUntil)
-    videoCadence = VideoDisplayCadence()
-    while pendingVideo.count > 1 {
-      spareVideoTextures.append(pendingVideo.removeFirst().texture)
-    }
+    video.prioritizeInput(until: interactiveUntil)
     updateDisplayLink()
   }
 
   func clear() {
-    awaitingNewModePicture = false
     // A different authenticated session must never inherit the previous desktop.
     if hasContent || presentedViewport != nil { view?.installDrawableLayer(device: device) }
     presentedViewport = nil
@@ -150,17 +135,12 @@ final class DesktopRenderer: NSObject {
     frameRate.reset()
     frameReceived = nil
     displayedPlayback = nil
-    surfaceGeneration &+= 1
-    awaitingPresentation = nil
+    drawing.startGeneration()
     #if REMOTE_MEASUREMENT
       latency.reset()
     #endif
     uploader = FramebufferUploader(queue: queue)
-    pendingVideo.removeAll()
-    spareVideoTextures.removeAll()
-    videoActiveUntil = 0
-    videoCadence = VideoDisplayCadence()
-    lastVideoTick = nil
+    video = VideoPictureQueue()
     texture = nil
     redraw()
   }
@@ -187,42 +167,19 @@ final class DesktopRenderer: NSObject {
     guard width > 0, height > 0, width <= 16_777_216 / height,
       let command = queue.makeCommandBuffer()
     else { throw RenderError.invalidFrame }
-    let priorTexture = pendingVideo.last?.texture ?? texture
-    if priorTexture?.width != width || priorTexture?.height != height {
-      pendingVideo.removeAll()
-      spareVideoTextures.removeAll()
-      videoCadence = VideoDisplayCadence()
-    }
+    video.matchSize(width: width, height: height, displayed: texture)
     // Keep the visible texture's transform until its replacement is drawable.
     if texture == nil && viewport.remoteSize != desktopSize {
       viewport.resize(view: viewport.viewSize, remote: desktopSize)
     }
-    // Two waiting pictures absorb a burst. On overload discard the oldest
-    // undisplayed picture so input and video never build up a long backlog.
-    let target: any MTLTexture
-    if pendingVideo.count == 2 {
-      target = pendingVideo.removeFirst().texture
-    } else if let recycled = spareVideoTextures.popLast() {
-      target = recycled
-    } else {
-      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-      descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
-      descriptor.storageMode = .private
-      guard let allocated = device.makeTexture(descriptor: descriptor) else {
-        throw RenderError.unavailable
-      }
-      target = allocated
-    }
+    let target = try video.texture(width: width, height: height, device: device)
     let picture = try converter.encode(
       image, pixels: pixels, content: content,
       desktopSize: desktopSize, received: received, target: target, command: command)
     #if REMOTE_MEASUREMENT
       sampleVideoTexture?(picture.sequence, target, command)
     #endif
-    pendingVideo.append(picture)
-    videoActiveUntil = max(interactiveUntil, received + 0.10)
-    videoCadence.useSourcePeriod(received < interactiveUntil ? nil : image.period)
+    video.enqueue(picture, sourcePeriod: image.period, interactiveUntil: interactiveUntil)
     updateDisplayLink()
     // Keep at most one conversion in flight. While Metal works, the decoder
     // replaces any waiting picture with its newest output.
@@ -264,59 +221,41 @@ final class DesktopRenderer: NSObject {
   }
 
   private func redraw() {
-    queuedAt = CACurrentMediaTime()
-    redrawPending = true
+    drawing.request(queuedAt: CACurrentMediaTime())
     updateDisplayLink()
   }
 
   private func updateDisplayLink() {
     let pending =
-      !pendingVideo.isEmpty || redrawPending || awaitingPresentation != nil
-      || CACurrentMediaTime() < videoActiveUntil
-    view?.setDisplayActive(
-      viewerVisible && active && hasContent && pending)
+      !video.isEmpty || drawing.hasWork || video.isActive(at: CACurrentMediaTime())
+    view?.setDisplayActive(canDraw && hasContent && pending)
   }
 
   private func display(_ update: CAMetalDisplayLink.Update) {
-    guard viewerVisible, active, !drawInFlight, let view, view.window != nil, !view.bounds.isEmpty
+    guard canDraw, !drawing.inFlight, let view, view.window != nil, !view.bounds.isEmpty
     else { return }
     let now = CACurrentMediaTime()
     let target = update.targetPresentationTimestamp
-    let refresh = lastVideoTick.map { target - $0 } ?? 0
-    lastVideoTick = target
-    if let oldest = pendingVideo.first,
-      videoCadence.shouldPresent(
-        at: target, refreshInterval: refresh, oldestWait: now - oldest.received,
-        bufferedPictures: pendingVideo.count)
-    {
-      let next = pendingVideo.removeFirst()
-      if let texture, texture.width == next.texture.width, texture.height == next.texture.height,
-        texture.usage.contains(.shaderWrite)
-      {
-        spareVideoTextures.append(texture)
-      }
+    if case (let next, let startsMode)? = video.next(at: target, now: now) {
+      if let texture { video.recycle(texture, replacedBy: next.texture) }
       texture = next.texture
-      if viewport.remoteSize != next.desktopSize || awaitingNewModePicture {
-        awaitingNewModePicture = false
+      if viewport.remoteSize != next.desktopSize || startsMode {
         viewport.resize(view: viewport.viewSize, remote: next.desktopSize)
         videoSizeChanged?(next.desktopSize)
       }
       pictureID &+= 1
       displayedPlayback = next.playback
-      queuedAt = next.received
       frameReceived = next.received
       revision &+= 1
-      redrawPending = true
+      drawing.request(queuedAt: next.received)
       #if REMOTE_MEASUREMENT
         displayedGrid = next.markerGrid
         contentSequence = next.sequence
-        movieTick?(
-          next.sequence, next.received, target, videoCadence.period ?? 0, pendingVideo.count)
+        movieTick?(next.sequence, next.received, target, video.period ?? 0, video.count)
       #endif
     }
-    guard let texture, redrawPending || (awaitingPresentation != nil && now >= expectedPresentation)
-    else {
-      if now >= videoActiveUntil { updateDisplayLink() }
+    guard let texture, drawing.isDue(at: now) else {
+      if !video.isActive(at: now) { updateDisplayLink() }
       return
     }
     // A display-link update can still supply a drawable from before rotation.
@@ -326,14 +265,12 @@ final class DesktopRenderer: NSObject {
     guard viewport.viewSize == view.bounds.size, drawable.texture.width == Int(pixels.width),
       drawable.texture.height == Int(pixels.height)
     else { return }
-    expectedPresentation = update.targetPresentationTimestamp
-    drawInFlight = true
-    draw(drawable, texture: texture, queued: queuedAt, acquired: now)
+    draw(drawable, texture: texture, target: target, acquired: now)
   }
 
   private func draw(
     _ drawable: any CAMetalDrawable, texture: any MTLTexture,
-    queued: TimeInterval, acquired: TimeInterval
+    target: TimeInterval, acquired: TimeInterval
   ) {
     let geometry: SIMD4<Float>
     if viewport.drawsFullSource {
@@ -349,11 +286,13 @@ final class DesktopRenderer: NSObject {
     let draw = DesktopDraw(
       queue: queue, pipeline: pipeline, texture: texture, geometry: geometry
     )
-    #if !targetEnvironment(simulator)
-      awaitingPresentation = revision
+    let presented = presentationHandler(queued: drawing.queuedAt)
+    #if targetEnvironment(simulator)
+      // The simulator reports no presentation time. Completion confirms the draw.
+      drawing.submit(revision: revision, expected: nil)
+    #else
+      drawing.submit(revision: revision, expected: target)
     #endif
-    let presented = presentationHandler(queued: queued)
-    redrawPending = false
     #if REMOTE_MEASUREMENT
       let sequence = contentSequence
       let submittedRevision = revision
@@ -363,7 +302,7 @@ final class DesktopRenderer: NSObject {
       let completedPlayback = displayedPlayback
       let completedPicture = pictureID
       let layout = viewport
-      let generation = surfaceGeneration
+      let generation = drawing.generation
     #endif
     let completed: @Sendable (Bool) -> Void = { [weak self] success in
       #if REMOTE_MEASUREMENT
@@ -376,7 +315,7 @@ final class DesktopRenderer: NSObject {
           self.latency.submission(revision: submittedRevision, phase: "render-completed")
         #endif
         #if targetEnvironment(simulator)
-          if success, self.surfaceGeneration == generation {
+          if success, self.drawing.generation == generation {
             self.confirmPresentation(layout, at: CACurrentMediaTime())
           }
           if success, completedPicture > self.lastConfirmedPicture {
@@ -384,8 +323,7 @@ final class DesktopRenderer: NSObject {
             completedPlayback?.presented()
           }
         #endif
-        self.drawInFlight = false
-        if !success { self.redrawPending = true }
+        self.drawing.complete(success: success)
         self.updateDisplayLink()
       }
     }
@@ -418,15 +356,14 @@ final class DesktopRenderer: NSObject {
       let picture = self.pictureID
       let playback = self.displayedPlayback
       let received = frameReceived
-      let generation = surfaceGeneration
+      let generation = drawing.generation
       let layout = viewport
       let mediaClock = self.mediaClock
       return { [weak self] time, acquired, encoded in
         Task { @MainActor in
-          guard let self, self.surfaceGeneration == generation else { return }
+          guard let self, self.drawing.generation == generation else { return }
           self.confirmPresentation(layout, at: time)
-          if time > 0, self.awaitingPresentation == revision {
-            self.awaitingPresentation = nil
+          if time > 0, self.drawing.confirm(revision: revision) {
             self.updateDisplayLink()
           }
           if time > 0, picture > self.lastConfirmedPicture {

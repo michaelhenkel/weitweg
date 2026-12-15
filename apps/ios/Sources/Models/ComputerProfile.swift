@@ -2,7 +2,7 @@ import Foundation
 
 enum SavedSecurity: String, Codable, CaseIterable {
   case apple, veNCrypt, tls
-  var label: String {
+  var label: LocalizedStringResource {
     switch self {
     case .apple: "Mac Screen Sharing"
     case .veNCrypt: "VNC with VeNCrypt"

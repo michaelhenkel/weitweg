@@ -77,9 +77,10 @@ final class CanvasContainer: UIView {
     trackpad.accessibilityIdentifier = "remote-trackpad"
     trackpad.backgroundColor = .secondarySystemBackground
     trackpad.relative = true
-    trackpad.accessibilityLabel = "Trackpad"
-    trackpad.accessibilityHint =
-      "Slide to move the pointer. Hold and drag to grab. Swipe with two fingers to scroll."
+    trackpad.accessibilityLabel = String(localized: "Trackpad")
+    trackpad.accessibilityHint = String(
+      localized:
+        "Slide to move the pointer. Hold and drag to grab. Swipe with two fingers to scroll.")
     input.accessibilityIdentifier = "remote-input-surface"
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
@@ -89,7 +90,9 @@ final class CanvasContainer: UIView {
       self.renderer = renderer
       fitGeneration = configuration.fitGeneration
       #if REMOTE_MEASUREMENT
-        renderer.latency.report = { [weak input] result in input?.accessibilityValue = result }
+        if ClickLatency.enabled {
+          renderer.latency.report = { [weak input] result in input?.accessibilityValue = result }
+        }
         if ProcessInfo.processInfo.arguments.contains("--measure-first-presentation") {
           renderer.latency.firstMarker = { [weak input] point in input?.measureFirstClick(at: point)
           }
@@ -99,7 +102,7 @@ final class CanvasContainer: UIView {
       trackpad.renderer = renderer
     } catch {
       let label = UILabel()
-      label.text = error.localizedDescription
+      label.text = SessionFailure(error).message
       label.textColor = .white
       label.numberOfLines = 0
       label.translatesAutoresizingMaskIntoConstraints = false
@@ -185,7 +188,11 @@ final class CanvasContainer: UIView {
       || configuration.showKeyboard != self.configuration.showKeyboard
       || configuration.menuOpen != self.configuration.menuOpen
     if self.configuration.desktopDescription != configuration.desktopDescription {
-      input.accessibilityValue = configuration.desktopDescription
+      #if REMOTE_MEASUREMENT
+        if !ClickLatency.enabled { input.accessibilityValue = configuration.desktopDescription }
+      #else
+        input.accessibilityValue = configuration.desktopDescription
+      #endif
     }
     self.configuration = configuration
     desktop.isHidden = !configuration.rendering

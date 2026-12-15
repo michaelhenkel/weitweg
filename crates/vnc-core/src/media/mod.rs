@@ -26,18 +26,29 @@ pub(crate) const ENCODING: i32 = 1010;
 // Empty RTCP Receiver Report (version 2, PT 201, length one, SSRC zero).
 const KEEPALIVE: [u8; 8] = [128, 201, 0, 1, 0, 0, 0, 0];
 
+/// Command 33: type, padding, payload length and version, then seven u32
+/// fields (application ID, application version and OS version, each as major,
+/// minor and patch) and a 256-bit, MSB-first map of accepted server messages.
 pub(crate) fn viewer_info() -> [u8; 66] {
+    const PAYLOAD_BYTES: u16 = 62;
+    const VERSION: u16 = 1;
+    const APPLICATION_ID: u32 = 2;
+    const APPLICATION_VERSION: [u32; 3] = [1, 0, 0];
+    const OS_VERSION: [u32; 3] = [27, 0, 0];
+    const ACCEPTED_MESSAGES: usize = 34;
     let mut data = [0; 66];
-    // ViewerInfo header: command, payload byte count and version (network byte order).
-    data[0] = 33;
-    data[3] = 62;
-    data[5] = 1;
-    data[9] = 2; // viewer application identifier
-    data[13] = 1; // application version
-    data[25] = 27; // iOS viewer protocol generation
-    // Viewer message bitmap: FramebufferUpdate, Bell and ServerCutText (MSB first).
-    for message in [0u8, 2, 3] {
-        data[34 + usize::from(message / 8)] |= 128 >> (message % 8);
+    data[0] = crate::apple::AppleCommand::ViewerInfo.id();
+    data[2..4].copy_from_slice(&PAYLOAD_BYTES.to_be_bytes());
+    data[4..6].copy_from_slice(&VERSION.to_be_bytes());
+    let fields = [APPLICATION_ID]
+        .into_iter()
+        .chain(APPLICATION_VERSION)
+        .chain(OS_VERSION);
+    for (index, value) in fields.enumerate() {
+        data[6 + 4 * index..][..4].copy_from_slice(&value.to_be_bytes());
+    }
+    for message in crate::protocol::message::server::ACCEPTED {
+        data[ACCEPTED_MESSAGES + usize::from(message / 8)] |= 0x80 >> (message % 8);
     }
     data
 }
