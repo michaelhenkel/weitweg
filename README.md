@@ -8,9 +8,13 @@ Use your Mac from an iPhone or iPad with the Screen Sharing service built into m
 
 ## iPhone Duo
 
-![Three iPhone Duo simulator views of the same Mac in Xcode, on the cover display, unfolded, and in laptop posture.](docs/screenshots/duo-postures.jpg)
+[Watch the Duo fold and rotate during a Mac session (41 seconds)](https://michaelhenkel.github.io/weitweg/screenshots/duo-simulator.mp4)
 
-These screenshots show Weitweg connected to a Mac in the iPhone Duo simulator. The image above places three separate captures side by side. With the hinge upright, the right half becomes a trackpad. With the hinge horizontal, the keyboard opens below the desktop.
+The uncut recording follows one connection to Xcode on a Mac. Apple’s Device Hub controls stay visible as the simulator rotates, folds into laptop and book postures, and switches to the cover display.
+
+[![Three iPhone Duo simulator stills showing the same Mac on the cover display, unfolded, and in laptop posture. Play the recording.](docs/screenshots/duo-postures.jpg)](https://michaelhenkel.github.io/weitweg/screenshots/duo-simulator.mp4)
+
+With the hinge upright, the right half becomes a trackpad. With the hinge horizontal, the keyboard opens below the desktop.
 
 Select a screenshot to see the desktop at a larger size.
 

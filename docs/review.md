@@ -200,3 +200,9 @@ Reviewed the gallery against rules 5, 8, 9, 11 and 12. The stills show Weitweg b
 Checked the folded and unfolded displays in portrait and landscape, the vertical-hinge trackpad, the horizontal-hinge keyboard and trackpad, and the flat landscape keyboard. Switching the lower pane between keyboard and trackpad preserved the upper desktop size. The original video joined four excerpts from two simulator recordings and added timed rotation and scaling. Those transitions were created during editing. The video, GIF and playback links have been withdrawn.
 
 Reviewed the public images and recording for unrelated windows, saved computers and identifying information. Checked the README links, still image dimensions, animated preview and H.264 playback. Rust formatting and Clippy passed. The Rust suite passed 80 tests with two ignored, and all 62 iOS unit tests passed in the Duo simulator. Xcode reported its App Intents metadata notice and a simulator build-number parsing diagnostic. This change contains documentation and media only.
+
+## Continuous Duo recording
+
+Reviewed the README and `docs/screenshots/duo-simulator.mp4` against rules 5, 8, 9, 11 and 12. ScreenCaptureKit recorded the iPhone Duo window in Apple’s Device Hub. Weitweg opened a saved connection to macOS Screen Sharing and displayed this repository in Xcode throughout the take. The pose controls, device bezel and changes in simulator magnification are part of the original recording.
+
+Checked unfolded landscape and portrait, the laptop keyboard, the book trackpad, and both cover orientations. Decoded the full 41-second H.264 recording at 892 × 800, visually reviewed the transitions, and screened 164 frames for personal identifiers. The published file is a byte-for-byte copy of the recorder output.
