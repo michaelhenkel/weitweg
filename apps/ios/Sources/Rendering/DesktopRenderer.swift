@@ -1,87 +1,14 @@
 import CoreImage
 import MetalKit
 
-enum RenderError: Error, LocalizedError {
-  case unavailable, allocation, invalidFrame, commandFailed
-  var errorDescription: String? {
-    switch self {
-    case .unavailable: "Metal rendering is unavailable."
-    case .allocation: "There is not enough memory to display this desktop."
-    case .invalidFrame: "The remote desktop frame is invalid."
-    case .commandFailed: "The desktop could not be rendered."
-    }
-  }
-}
-
-/// MTLDevice supports buffer allocation on the staging worker.
-private struct DeviceFactory: @unchecked Sendable { let device: any MTLDevice }
-
-/// UIKit supplies the exact pixel dimensions of the current pane.
-private struct DesktopDraw {
-  let queue: any MTLCommandQueue
-  let pipeline: any MTLRenderPipelineState
-  let texture: any MTLTexture
-  let geometry: SIMD4<Float>
-
-  func submit(
-    drawable: any CAMetalDrawable, acquired: TimeInterval,
-    presented: (@Sendable (TimeInterval, TimeInterval, TimeInterval) -> Void)?,
-    completed: @escaping @Sendable (Bool) -> Void
-  ) {
-    guard let command = queue.makeCommandBuffer() else {
-      completed(false)
-      return
-    }
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = drawable.texture
-    pass.colorAttachments[0].loadAction = .dontCare
-    pass.colorAttachments[0].storeAction = .store
-    guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
-      completed(false)
-      return
-    }
-    var rect = geometry
-    encoder.setRenderPipelineState(pipeline)
-    encoder.setVertexBytes(&rect, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
-    encoder.setFragmentTexture(texture, index: 0)
-    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-    encoder.endEncoding()
-    #if !targetEnvironment(simulator)
-      let encoded = CACurrentMediaTime()
-      if let presented {
-        drawable.addPresentedHandler { frame in
-          presented(frame.presentedTime, acquired, encoded)
-        }
-      }
-    #endif
-    command.present(drawable)
-    command.addCompletedHandler { result in completed(result.status == .completed) }
-    command.commit()
-  }
-}
-
 @MainActor
 final class DesktopRenderer: NSObject {
   let device: any MTLDevice
   private let queue: any MTLCommandQueue
   private let pipeline: any MTLRenderPipelineState
-  private let videoColorSpace: CGColorSpace
-  private lazy var videoContext = CIContext(
-    mtlCommandQueue: queue, options: [.cacheIntermediates: false])
-  private var reusableStaging: StagingBuffer?
+  private let converter: VideoTextureConverter
+  private var uploader: FramebufferUploader
   private var texture: (any MTLTexture)?
-  // All conversion and display commands share one Metal queue. A texture can
-  // be reused once its previous draw has been submitted to that queue.
-  private struct VideoPicture {
-    let texture: any MTLTexture
-    let received: TimeInterval
-    let desktopSize: CGSize
-    let playback: Playback?
-    #if REMOTE_MEASUREMENT
-      var sequence: UInt64 = 0
-      var markerGrid: StagingBuffer?
-    #endif
-  }
   private var pendingVideo: [VideoPicture] = []
   private var spareVideoTextures: [any MTLTexture] = []
   private var videoActiveUntil: TimeInterval = 0
@@ -118,12 +45,7 @@ final class DesktopRenderer: NSObject {
     var movieTick: ((UInt64, TimeInterval, TimeInterval, TimeInterval, Int) -> Void)?
     var sampleVideoTexture: ((UInt64, any MTLTexture, any MTLCommandBuffer) -> Void)?
     private var displayedGrid: StagingBuffer?
-    private let samplesTaps =
-      ProcessInfo.processInfo.arguments.contains("--measure-taps")
-      || ProcessInfo.processInfo.arguments.contains("--measure-first-presentation")
-    private let markerPipeline: (any MTLComputePipelineState)?
     private var contentSequence: UInt64 = 0
-    private var nextVideoSequence: UInt64 = 0
     let latency = ClickLatency()
     let zoomMeasurement = ZoomMeasurement()
   #endif
@@ -151,19 +73,11 @@ final class DesktopRenderer: NSObject {
     descriptor.fragmentFunction = library.makeFunction(name: "desktopFragment")
     descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
     self.device = device
-    self.videoColorSpace = colorSpace
+    self.converter = try VideoTextureConverter(
+      queue: queue, colorSpace: colorSpace, library: library)
     self.queue = queue
+    self.uploader = FramebufferUploader(queue: queue)
     self.pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-    #if REMOTE_MEASUREMENT
-      if samplesTaps {
-        guard let shader = library.makeFunction(name: "classifyClickTarget") else {
-          throw RenderError.unavailable
-        }
-        markerPipeline = try device.makeComputePipelineState(function: shader)
-      } else {
-        markerPipeline = nil
-      }
-    #endif
     super.init()
     attach(to: view)
   }
@@ -241,7 +155,7 @@ final class DesktopRenderer: NSObject {
     #if REMOTE_MEASUREMENT
       latency.reset()
     #endif
-    reusableStaging = nil
+    uploader = FramebufferUploader(queue: queue)
     pendingVideo.removeAll()
     spareVideoTextures.removeAll()
     videoActiveUntil = 0
@@ -263,10 +177,10 @@ final class DesktopRenderer: NSObject {
     let pixels = CIImage(cvPixelBuffer: buffer)
     let aperture = CVImageBufferGetCleanRect(buffer).intersection(pixels.extent)
     guard
-      let desktopSize = Self.pictureExtent(
+      let desktopSize = VideoGeometry.pictureExtent(
         aperture: aperture, announced: announced, pending: pendingSize, previous: previousSize)
     else { return nil }
-    let content = Self.videoContentRect(aperture: aperture, desktopSize: desktopSize)
+    let content = VideoGeometry.videoContentRect(aperture: aperture, desktopSize: desktopSize)
     guard !content.isEmpty else { throw RenderError.invalidFrame }
     let width = Int(content.width)
     let height = Int(content.height)
@@ -300,31 +214,10 @@ final class DesktopRenderer: NSObject {
       }
       target = allocated
     }
-    let destination = CIRenderDestination(mtlTexture: target, commandBuffer: command)
-    // Both RFB rectangles and UIKit input address the top row as row zero.
-    destination.isFlipped = true
-    destination.colorSpace = videoColorSpace
-    _ = try videoContext.startTask(toRender: pixels, from: content, to: destination, at: .zero)
-    var picture = VideoPicture(
-      texture: target, received: received, desktopSize: desktopSize, playback: image.playback)
+    let picture = try converter.encode(
+      image, pixels: pixels, content: content,
+      desktopSize: desktopSize, received: received, target: target, command: command)
     #if REMOTE_MEASUREMENT
-      nextVideoSequence &+= 1
-      picture.sequence = nextVideoSequence
-      if samplesTaps, let markerPipeline,
-        let grid = device.makeBuffer(length: 128 * 128, options: .storageModeShared),
-        let encoder = command.makeComputeCommandEncoder()
-      {
-        var extent = SIMD2<UInt32>(UInt32(desktopSize.width), UInt32(desktopSize.height))
-        encoder.setComputePipelineState(markerPipeline)
-        encoder.setTexture(target, index: 0)
-        encoder.setBuffer(grid, offset: 0, index: 0)
-        encoder.setBytes(&extent, length: MemoryLayout.size(ofValue: extent), index: 1)
-        encoder.dispatchThreads(
-          MTLSize(width: 128, height: 128, depth: 1),
-          threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-        encoder.endEncoding()
-        picture.markerGrid = StagingBuffer(metal: grid)
-      }
       sampleVideoTexture?(picture.sequence, target, command)
     #endif
     pendingVideo.append(picture)
@@ -344,146 +237,30 @@ final class DesktopRenderer: NSObject {
     return content.size
   }
 
-  /// The first UDP picture at the new size can precede the TCP layout event.
-  /// Prefer the requested mode only when its coded aperture identifies it.
-  static func pictureExtent(
-    aperture: CGRect, announced: CGSize, pending: CGSize?, previous: CGSize? = nil
-  ) -> CGSize? {
-    func nativeMatch(_ mode: CGSize) -> Bool {
-      let dx = aperture.width - mode.width
-      let dy = aperture.height - mode.height
-      return (0..<32).contains(dx) && (0..<32).contains(dy)
-    }
-    func fitsScaledPicture(_ mode: CGSize) -> Bool {
-      let content = videoContentRect(aperture: aperture, desktopSize: mode)
-      return aperture.width - content.width < 16 && aperture.height - content.height < 16
-    }
-    guard !aperture.isEmpty else { return announced }
-    if nativeMatch(announced) { return announced }
-    guard let pending, pending != announced else {
-      // TCP can announce the new orientation while UDP still carries a picture
-      // of the old one. Keep scaled pictures with the new aspect ratio.
-      if let previous, previous != announced, !fitsScaledPicture(announced),
-        nativeMatch(previous) || fitsScaledPicture(previous)
-      {
-        return nil
-      }
-      return announced
-    }
-    if nativeMatch(pending) { return pending }
-    if let previous, previous != announced, previous != pending,
-      !fitsScaledPicture(announced), !fitsScaledPicture(pending),
-      nativeMatch(previous) || fitsScaledPicture(previous)
-    {
-      return nil
-    }
-    return !fitsScaledPicture(announced) && fitsScaledPicture(pending) ? pending : announced
-  }
-
-  /// Apple's low-bandwidth encoder centers the desktop in a block-aligned
-  /// picture. Both the clean aperture and Core Image use a lower-left origin.
-  static func videoContentRect(aperture: CGRect, desktopSize: CGSize) -> CGRect {
-    guard !aperture.isEmpty, desktopSize.width > 0, desktopSize.height > 0 else { return .zero }
-    let padded =
-      (0..<32).contains(aperture.width - desktopSize.width)
-      && (0..<32).contains(aperture.height - desktopSize.height)
-    let scale =
-      padded ? 1 : min(aperture.width / desktopSize.width, aperture.height / desktopSize.height)
-    let width = (desktopSize.width * scale).rounded()
-    let height = (desktopSize.height * scale).rounded()
-    return CGRect(
-      x: (aperture.midX - width / 2).rounded(), y: (aperture.midY - height / 2).rounded(),
-      width: width, height: height)
-  }
-
   func upload(_ frame: Frame) async throws {
-    guard viewerVisible else { return }
-    guard !frame.patches.isEmpty else { return }
+    guard viewerVisible, !frame.patches.isEmpty else { return }
     let received = frameRate.enabled ? CACurrentMediaTime() : nil
-    let factory = DeviceFactory(device: device)
-    let staging = reusableStaging
-    reusableStaging = nil
-    var returned = staging
-    defer {
-      // Every path after GPU submission awaits its completion before reaching here.
-      if let returned, returned.metal.length > (reusableStaging?.metal.length ?? 0) {
-        reusableStaging = returned
-      }
-    }
-    let batch = try await Task.detached(priority: .userInitiated) {
-      try UploadBatch(frame: frame, device: factory.device, reusing: staging)
-    }.value
-    returned = batch.staging
-    try Task.checkCancellation()
-    let target: any MTLTexture
-    if let texture, texture.width == Int(frame.width), texture.height == Int(frame.height) {
-      target = texture
-    } else {
-      guard frame.width > 0, frame.height > 0 else { throw RenderError.invalidFrame }
-      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .bgra8Unorm,
-        width: Int(frame.width), height: Int(frame.height), mipmapped: false)
-      descriptor.storageMode = .private
-      descriptor.usage = [.shaderRead, .renderTarget]
-      guard let created = device.makeTexture(descriptor: descriptor) else {
-        throw RenderError.allocation
-      }
-      target = created
-    }
-    guard viewerVisible else { return }
-    guard let command = queue.makeCommandBuffer() else { throw RenderError.allocation }
-    if target !== texture,
-      !batch.regions.contains(where: {
-        $0.rect.size.width == target.width && $0.rect.size.height == target.height
-      })
-    {
-      let pass = MTLRenderPassDescriptor()
-      pass.colorAttachments[0].texture = target
-      pass.colorAttachments[0].loadAction = .clear
-      pass.colorAttachments[0].storeAction = .store
-      pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
-      guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
-        throw RenderError.allocation
-      }
-      encoder.endEncoding()
-    }
-    guard let blit = command.makeBlitCommandEncoder() else { throw RenderError.allocation }
-    for upload in batch.regions {
-      blit.copy(
-        from: batch.staging.metal, sourceOffset: upload.offset, sourceBytesPerRow: upload.rowBytes,
-        sourceBytesPerImage: upload.rowBytes * upload.rect.size.height,
-        sourceSize: upload.rect.size, to: target, destinationSlice: 0,
-        destinationLevel: 0, destinationOrigin: upload.rect.origin)
-    }
-    blit.endEncoding()
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      command.addCompletedHandler { command in
-        if command.status == .completed {
-          continuation.resume()
-        } else {
-          continuation.resume(throwing: RenderError.commandFailed)
+    let uploader = self.uploader
+    try await uploader.upload(
+      frame, currentTexture: { self.texture },
+      isCurrent: { self.viewerVisible && self.uploader === uploader },
+      committed: { target in
+        texture = target
+        pictureID &+= 1
+        displayedPlayback = nil
+        frameReceived = received
+        let remoteSize = CGSize(width: Int(frame.width), height: Int(frame.height))
+        if viewport.remoteSize != remoteSize {
+          viewport.resize(view: viewport.viewSize, remote: remoteSize)
         }
-      }
-      command.commit()
-      // The display link can submit the new texture on this queue as soon
-      // as the upload is committed. Completion only gates staging reuse.
-      texture = target
-      pictureID &+= 1
-      displayedPlayback = nil
-      frameReceived = received
-      let remoteSize = CGSize(width: Int(frame.width), height: Int(frame.height))
-      if viewport.remoteSize != remoteSize {
-        viewport.resize(view: viewport.viewSize, remote: remoteSize)
-      }
-      revision &+= 1
-      #if REMOTE_MEASUREMENT
-        displayedGrid = nil
-        contentSequence &+= 1
-        latency.uploadCommitted(frame, revision: revision)
-      #endif
-      redraw()
-    }
-    try Task.checkCancellation()
+        revision &+= 1
+        #if REMOTE_MEASUREMENT
+          displayedGrid = nil
+          contentSequence &+= 1
+          latency.uploadCommitted(frame, revision: revision)
+        #endif
+        redraw()
+      })
   }
 
   private func redraw() {

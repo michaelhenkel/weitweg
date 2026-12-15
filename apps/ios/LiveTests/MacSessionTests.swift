@@ -89,62 +89,62 @@ final class MacSessionTests: XCTestCase {
         predicate: NSPredicate { _, _ in
           MainActor.assumeIsolated {
             if case .failed = model.status { return true }
-            return model.desktopReady && model.logicalSize == expected
-              && model.desktopAccessibilityValue == model.resolutionText
+            return model.desktopReady && model.display.logicalSize == expected
+              && model.display.desktopAccessibilityValue == model.display.resolutionText
               && model.renderer?.hasContent == true
-              && model.renderer?.viewport.remoteSize == model.remoteSize
+              && model.renderer?.viewport.remoteSize == model.display.remoteSize
           }
         }, object: nil)
       let result = await XCTWaiter.fulfillment(of: [shown], timeout: 18)
       if result != .completed {
         print(
-          "DUO_RESIZE_TIMEOUT ready=\(model.desktopReady) visible=\(model.viewerVisible) scene=\(scene.activationState.rawValue) expected=\(expected) announced=\(model.remoteSize) selected=\(String(describing: model.renderer?.viewport.remoteSize)) shown=\(String(describing: model.renderer?.presentedViewport?.remoteSize))"
+          "DUO_RESIZE_TIMEOUT ready=\(model.desktopReady) visible=\(model.viewerVisible) scene=\(scene.activationState.rawValue) expected=\(expected) announced=\(model.display.remoteSize) selected=\(String(describing: model.renderer?.viewport.remoteSize)) shown=\(String(describing: model.renderer?.presentedViewport?.remoteSize))"
         )
         throw Failure.Timeout
       }
       XCTAssertEqual(model.status, .connected)
       XCTAssertTrue(model.desktopReady)
-      XCTAssertEqual(model.logicalSize, expected)
+      XCTAssertEqual(model.display.logicalSize, expected)
     }
-    model.commitZoom(1)
+    model.display.commitZoom(1)
     for connection in 0..<2 {
       model.connect(profile)
       container.frame = controller.view.bounds
       container.setNeedsLayout()
       container.layoutIfNeeded()
-      let pane = try XCTUnwrap(model.pane)
-      let expected = pane.pixels(at: model.displayZoom)
+      let pane = try XCTUnwrap(model.display.pane)
+      let expected = pane.pixels(at: model.display.displayZoom)
       try await waitForDesktop(expected)
       if connection == 0 {
         var previous = expected
         for zoom: CGFloat in [2, 3, 4, 5] {
-          model.beginZoomTracking()
-          model.previewZoom(zoom)
-          XCTAssertEqual(model.logicalSize, previous)
-          model.commitZoom(zoom)
+          model.display.beginZoomTracking()
+          model.display.previewZoom(zoom)
+          XCTAssertEqual(model.display.logicalSize, previous)
+          model.display.commitZoom(zoom)
           let target = pane.pixels(at: zoom)
           XCTAssertLessThan(target.width, previous.width)
           XCTAssertLessThan(target.height, previous.height)
           try await waitForDesktop(target)
-          print("DUO_COMMITTED_ZOOM \(zoom) confirmed=\(model.resolutionText)")
+          print("DUO_COMMITTED_ZOOM \(zoom) confirmed=\(model.display.resolutionText)")
           previous = target
         }
       }
       let viewport = try XCTUnwrap(model.renderer?.viewport)
-      XCTAssertEqual(model.effectiveZoom, 5)
+      XCTAssertEqual(model.display.effectiveZoom, 5)
       XCTAssertEqual(viewport.desktopRect.width, pane.size.width, accuracy: 4)
       XCTAssertEqual(viewport.desktopRect.height, pane.size.height, accuracy: 4)
       if connection == 1 {
         container.frame.size.width = controller.view.bounds.width / 2
         container.setNeedsLayout()
         container.layoutIfNeeded()
-        let narrow = try XCTUnwrap(model.pane)
+        let narrow = try XCTUnwrap(model.display.pane)
         XCTAssertLessThan(narrow.size.width, pane.size.width)
         try await waitForDesktop(narrow.pixels(at: 5))
         let rect = try XCTUnwrap(model.renderer?.viewport.desktopRect)
         XCTAssertEqual(rect.width, narrow.size.width, accuracy: 4)
         XCTAssertEqual(rect.height, narrow.size.height, accuracy: 4)
-        print("DUO_NARROW_ZOOM_500 confirmed=\(model.resolutionText)")
+        print("DUO_NARROW_ZOOM_500 confirmed=\(model.display.resolutionText)")
       }
       model.finishSession()
       let closed = XCTNSPredicateExpectation(
@@ -169,7 +169,7 @@ final class MacSessionTests: XCTestCase {
       forName: UserDefaults.argumentDomain)
     let session = SessionModel(store: store)
     defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-    XCTAssertEqual(session.displayZoom, 4)
+    XCTAssertEqual(session.display.displayZoom, 4)
     let scene = try XCTUnwrap(
       UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previousWindow = scene.keyWindow
@@ -202,22 +202,24 @@ final class MacSessionTests: XCTestCase {
       let result = await XCTWaiter.fulfillment(of: [condition], timeout: 30)
       if result != .completed {
         print(
-          "DUO_REFLOW_TIMEOUT ready=\(session.desktopReady) visible=\(session.viewerVisible) scene=\(scene.activationState.rawValue) pane=\(String(describing: session.pane?.size)) announced=\(session.remoteSize) logical=\(session.logicalSize) texture=\(renderer.viewport.remoteSize) presented=\(String(describing: renderer.presentedViewport?.remoteSize)) samples=\(presentations.count)"
+          "DUO_REFLOW_TIMEOUT ready=\(session.desktopReady) visible=\(session.viewerVisible) scene=\(scene.activationState.rawValue) pane=\(String(describing: session.display.pane?.size)) announced=\(session.display.remoteSize) logical=\(session.display.logicalSize) texture=\(renderer.viewport.remoteSize) presented=\(String(describing: renderer.presentedViewport?.remoteSize)) samples=\(presentations.count)"
         )
       }
       XCTAssertEqual(result, .completed)
       if result != .completed { throw Failure.Timeout }
     }
     func settled() -> Bool {
-      guard let pane = session.pane, let shown = renderer.presentedViewport else { return false }
-      return session.desktopReady && session.logicalSize == pane.pixels(at: 4)
-        && shown.viewSize == pane.size && shown.remoteSize == session.remoteSize
-        && session.desktopAccessibilityValue == session.resolutionText
+      guard let pane = session.display.pane, let shown = renderer.presentedViewport else {
+        return false
+      }
+      return session.desktopReady && session.display.logicalSize == pane.pixels(at: 4)
+        && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
+        && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
     session.connect(profile)
     try await wait { settled() }
     let generation = session.connectionGeneration
-    let firstPane = try XCTUnwrap(session.pane).size
+    let firstPane = try XCTUnwrap(session.display.pane).size
     func checkTransition(_ label: String, expected: @escaping (CGSize) -> Bool, change: () -> Void)
       async throws
     {
@@ -227,10 +229,10 @@ final class MacSessionTests: XCTestCase {
       XCTAssertTrue(session.desktopReady)
       XCTAssertNotNil(renderer.presentedViewport)
       try await wait { presentations.dropFirst(index).contains { expected($0.layout.viewSize) } }
-      try await wait { settled() && expected(session.pane?.size ?? .zero) }
+      try await wait { settled() && expected(session.display.pane?.size ?? .zero) }
       let matches = presentations.dropFirst(index).filter { expected($0.layout.viewSize) }
       let first = try XCTUnwrap(matches.first)
-      let final = try XCTUnwrap(matches.last { $0.layout.remoteSize == session.remoteSize })
+      let final = try XCTUnwrap(matches.last { $0.layout.remoteSize == session.display.remoteSize })
       for sample in matches {
         let viewport = sample.layout
         let rect = viewport.desktopRect

@@ -39,7 +39,8 @@ impl InputQueue {
         if state.native_display
             && let Command::Resize(size) = &command
         {
-            size.validate_apple_display()?;
+            size.validate_apple_display()
+                .map_err(|_| Error::InvalidCommand)?;
         }
         let InputState {
             pending, held_keys, ..
@@ -188,7 +189,7 @@ mod tests {
         assert!(queue.begin_connection(true)?);
         assert!(matches!(
             queue.push(Command::Resize(requested)),
-            Err(Error::Configuration)
+            Err(Error::InvalidCommand)
         ));
         queue.push(Command::Finish)?;
         assert!(!queue.begin_connection(true)?);

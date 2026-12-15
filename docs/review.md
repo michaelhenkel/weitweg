@@ -1,5 +1,18 @@
 # Weitweg engineering review
 
+## December 14 assessment follow-up
+
+| Changed area | Coding rules | Review |
+| --- | --- | --- |
+| Rust RFB reader, writer, deadline and encoding registry | R1–4, R6–8, R10–13 | One task owns each socket half. Decoder and coverage state travel together to the blocking worker. Input order, flushes, peer budgets and queue bounds are covered by authenticated loopback tests. |
+| Apple session, display and media negotiation | R1–6, R10–14 | Verified capability bytes and encoding aliases against the pinned source, preserved native message order, kept re-offer and presentation state independent, and ran the identity probe against Screen Sharing. |
+| Core validation, FFI and Swift error handling | R1–2, R4–6, R9–13 | Appended the command rejection category to the bridge, regenerated bindings, centralized localized session errors and tested recovery on the original connection. |
+| Session, display, media, views and input | R1, R3, R7–11, R13–14 | Reviewed cancellation at suspension points, display restore acknowledgements, settings persistence, keyboard/viewport ownership, pointer coordinates and gesture routing. Simulator tests cover restoration and routing. |
+| Renderer, geometry, uploads and measurement hooks | R1, R3, R6–8, R10–14 | One Metal queue orders conversion, blits and draws. Uploads check session ownership after asynchronous staging. GPU completion gates storage reuse. Verified the measurement configurations compile and exercised Metal with synthetic TLS replay. |
+| Packaging, tests and documentation | R5, R11–13 | Checked the locked dependency graph, bundled notices, fixture compiler invocation, runner switches and relative links. The assessment records exact results and device coverage. |
+
+The [item-by-item response](code-review-2026-12-14-assessment.md#maintainer-response-and-verification) records the implementation and evidence for each point in the assessment.
+
 ## December 14 code review follow-up
 
 | Changed area | Rules | What was checked |

@@ -9,6 +9,8 @@ pub enum Error {
     HostKeyChanged,
     #[error("The connection settings are invalid.")]
     Configuration,
+    #[error("The command cannot be applied.")]
+    InvalidCommand,
     #[error("This computer does not offer supported authenticated encryption.")]
     Security,
     #[error("The computer's certificate could not be verified.")]
@@ -61,6 +63,7 @@ impl Error {
             Self::Timeout | Self::Closed => true,
             Self::TrustRequired { .. }
             | Self::HostKeyChanged
+            | Self::InvalidCommand
             | Self::Configuration
             | Self::Security
             | Self::Certificate

@@ -179,6 +179,11 @@ async fn tls_frame_input_order_and_cancellation() -> TestResult {
         let (session, mut events) = Session::start(config)?;
         let frame = next_frame(&mut events).await?;
         assert_eq!(frame.patches[0].pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+        // Local validation cannot consume bytes or tear down the authenticated stream.
+        assert!(matches!(
+            session.send(Command::Clipboard("界".into())),
+            Err(Error::InvalidCommand)
+        ));
         session.send(Command::Key {
             keysym: 0xffe7,
             pressed: true,
@@ -376,6 +381,47 @@ async fn pipelines_requests_and_batches_dirty_rectangles() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_full_local_frame_queue_does_not_interrupt_the_authenticated_stream() -> TestResult {
+    timeout(Duration::from_secs(5), async {
+        let (listener, acceptor, mut config) = fixture(true).await?;
+        let budget = Duration::from_millis(150);
+        config.message_timeout = budget;
+        let (session, mut events) = Session::start(config)?;
+        let (finished, stop) = tokio::sync::oneshot::channel();
+        const RECTANGLES: u16 = 321;
+        let peer = tokio::spawn(async move {
+            let mut stream = initialize(listener, acceptor).await?;
+            let mut update = vec![0, 0];
+            update.extend_from_slice(&RECTANGLES.to_be_bytes());
+            for index in 0..RECTANGLES {
+                update.extend_from_slice(&[0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0]);
+                update.extend_from_slice(&[index as u8, 0, 0, 0]);
+            }
+            stream.write_all(&update).await?;
+            stream.write_u8(2).await?; // Bell follows the last rectangle.
+            let _ = stop.await;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        });
+        let mut count = next_frame(&mut events).await?.patches.len();
+        // Leave the bounded presentation queue full for longer than the peer budget.
+        tokio::time::sleep(budget * 3).await;
+        while count < usize::from(RECTANGLES) {
+            let frame = next_frame(&mut events).await?;
+            for patch in frame.patches {
+                assert_eq!(patch.pixels[0], count as u8);
+                count += 1;
+            }
+        }
+        assert!(matches!(events.recv().await, Some(Event::Bell)));
+        session.disconnect();
+        let _ = finished.send(());
+        peer.await??;
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> TestResult {
     timeout(Duration::from_secs(5), async {
         let (listener, acceptor, config) = fixture(true).await?;
@@ -457,12 +503,14 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
 
 #[tokio::test]
 async fn vencrypt_authenticates_the_transport_before_sending_credentials() -> TestResult {
-    for (offers, user, password, selected) in [
-        (vec![260, 261], "", "", Some(260u32)),
-        (vec![262], "fixture", "test input", Some(262u32)),
-        (vec![257, 258, 259], "", "", None),
+    for (offers, user, password, selected, trusted) in [
+        (vec![260, 261], "", "", Some(260u32), true),
+        (vec![261], "", "fixture", Some(261u32), true),
+        (vec![262], "fixture", "test input", Some(262u32), true),
+        (vec![262], "fixture", "test input", Some(262u32), false),
+        (vec![257, 258, 259], "", "", None, true),
     ] {
-        let (listener, acceptor, mut config) = fixture(true).await?;
+        let (listener, acceptor, mut config) = fixture(trusted).await?;
         config.security = Security::VeNCrypt;
         config.credentials = Credentials {
             username: user.into(),
@@ -486,7 +534,27 @@ async fn vencrypt_authenticates_the_transport_before_sending_credentials() -> Te
             if let Some(selected) = selected {
                 assert_eq!(peer.read_u32().await?, selected);
                 peer.write_u8(1).await?;
+                if !trusted {
+                    assert!(acceptor.accept(peer).await.is_err());
+                    return match next_frame(&mut events).await {
+                        Err(Error::Certificate) => Ok(()),
+                        _ => Err("untrusted VeNCrypt certificate was not rejected".into()),
+                    };
+                }
                 let mut encrypted = acceptor.accept(peer).await?;
+                if selected == 261 {
+                    let challenge = std::array::from_fn::<_, 16, _>(|i| i as u8);
+                    encrypted.write_all(&challenge).await?;
+                    let mut response = [0; 16];
+                    encrypted.read_exact(&mut response).await?;
+                    assert_eq!(
+                        response,
+                        [
+                            182, 205, 254, 172, 16, 166, 164, 86, 181, 213, 58, 22, 68, 167, 164,
+                            117
+                        ]
+                    );
+                }
                 if selected == 262 {
                     assert_eq!(encrypted.read_u32().await?, user.len() as u32);
                     assert_eq!(encrypted.read_u32().await?, password.len() as u32);

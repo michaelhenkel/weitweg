@@ -22,6 +22,59 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
+  func testDisplayRestoresTheOriginalModeAfterHostAcknowledgement() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    let host = DisplayHost()
+    display.host = host
+    display.receivedGeometry(width: 120, height: 80, canResize: true, requested: nil)
+    let pane = try XCTUnwrap(DesktopPane(size: CGSize(width: 80, height: 60), nativeScale: 1))
+    display.updateDisplay(pane)
+    XCTAssertEqual(host.commands, [.resize(width: 80, height: 60)])
+    display.receivedGeometry(width: 80, height: 60, canResize: true, requested: nil)
+    XCTAssertNotNil(display.pendingMode)
+    display.sourcePictureChanged(pane.size)
+    XCTAssertNil(display.pendingMode)
+    host.displayActivity = .restoring
+    display.restore()
+    XCTAssertEqual(host.commands.last, .resize(width: 120, height: 80))
+    display.receivedGeometry(width: 120, height: 80, canResize: true, requested: nil)
+    XCTAssertEqual(host.commands.last, .finish)
+    XCTAssertNil(display.pendingMode)
+  }
+
+  func testOneFingerSwipeLatchesMenuOrDesktopDestination() {
+    let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+    var swipe = DesktopSwipe()
+    swipe.begin(at: CGPoint(x: 315, y: 20), in: bounds, relative: true, magnified: true)
+    XCTAssertEqual(swipe.route(to: CGPoint(x: 311, y: 22)), .undecided)
+    XCTAssertEqual(swipe.route(to: CGPoint(x: 280, y: 22)), .menu)
+    XCTAssertEqual(swipe.route(to: CGPoint(x: 315, y: 55)), .menu)
+    swipe.begin(at: CGPoint(x: 315, y: 20), in: bounds, relative: true, magnified: true)
+    XCTAssertEqual(swipe.route(to: CGPoint(x: 315, y: 42)), .pointer)
+    XCTAssertEqual(swipe.route(to: CGPoint(x: 260, y: 42)), .pointer)
+    swipe.begin(at: .zero, in: bounds, relative: false, magnified: true)
+    XCTAssertEqual(swipe.route(to: .zero), .pan)
+    swipe.begin(at: .zero, in: bounds, relative: false, magnified: false)
+    XCTAssertEqual(swipe.route(to: .zero), .scroll)
+  }
+
+  func testCommandRejectionAndFatalFailuresKeepTheirCategory() {
+    let command = Command.clipboard(text: "界")
+    XCTAssertNotNil(Failure.InvalidCommand.notice(for: command))
+    XCTAssertNotNil(Failure.Limit.notice(for: command))
+    XCTAssertNotNil(Failure.Backpressure.notice(for: command))
+    XCTAssertNil(Failure.Network.notice(for: command))
+    XCTAssertNil(Failure.Certificate.notice(for: command))
+    XCTAssertEqual(SessionFailure(Failure.Configuration), .connection(.Configuration))
+    XCTAssertEqual(SessionFailure(Failure.InvalidCommand), .connection(.InvalidCommand))
+    XCTAssertEqual(SessionFailure(RenderError.invalidFrame), .rendering(.invalidFrame))
+    XCTAssertEqual(SessionFailure(StoreError.invalidData), .storage(.invalidData))
+  }
+
+  @MainActor
   func testPhysicalKeysAndServerShortcuts() {
     XCTAssertEqual(KeyMap.keysym(code: .keyboardF1, characters: ""), 0xffbe)
     XCTAssertEqual(KeyMap.keysym(code: .keyboardF12, characters: ""), 0xffc9)
@@ -34,4 +87,19 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(generic["Copy"], [0xffe3, 0x63])
     XCTAssertNil(generic["Spotlight"])
   }
+}
+
+@MainActor
+private final class DisplayHost: DesktopDisplayHost {
+  var displayActivity = DisplayActivity.connected
+  let viewerVisible = true
+  let usesMacMedia = false
+  var renderer: DesktopRenderer? { nil }
+  var commands: [Command] = []
+  func write(_ command: Command) -> Bool {
+    commands.append(command)
+    return true
+  }
+  func requestVideoKeyframe() { XCTFail("Standard mode requested a video keyframe") }
+  func reportDisplayNotice(_ message: String) { XCTFail(message) }
 }

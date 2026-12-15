@@ -17,12 +17,12 @@ struct DesktopZoomSlider: UIViewRepresentable {
   }
 
   func updateUIView(_ slider: TrackingSlider, context: Context) {
-    let range = session.zoomRange
+    let range = session.display.zoomRange
     slider.isEnabled = range.lowerBound < range.upperBound
     slider.minimumValue = Float(range.lowerBound)
     slider.maximumValue = Float(range.upperBound)
-    if !slider.isTracking { slider.setValue(Float(session.effectiveZoom), animated: false) }
-    slider.accessibilityValue = Double(session.effectiveZoom).formatted(
+    if !slider.isTracking { slider.setValue(Float(session.display.effectiveZoom), animated: false) }
+    slider.accessibilityValue = Double(session.display.effectiveZoom).formatted(
       .percent.precision(.fractionLength(0)))
   }
 
@@ -46,34 +46,34 @@ struct DesktopZoomSlider: UIViewRepresentable {
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
       trackingTouch = true
-      session?.beginZoomTracking()
+      session?.display.beginZoomTracking()
       let accepted = super.beginTracking(touch, with: event)
       if !accepted {
         trackingTouch = false
-        session?.cancelZoomTracking()
+        session?.display.cancelZoomTracking()
       }
       return accepted
     }
 
     @objc func valueChanged() {
       if trackingTouch {
-        session?.previewZoom(CGFloat(value))
+        session?.display.previewZoom(CGFloat(value))
       } else {
-        session?.commitZoom(CGFloat(value))
+        session?.display.commitZoom(CGFloat(value))
       }
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
       super.endTracking(touch, with: event)
       trackingTouch = false
-      guard session?.trackingZoom != nil else { return }
-      session?.commitZoom(CGFloat(value))
+      guard session?.display.trackingZoom != nil else { return }
+      session?.display.commitZoom(CGFloat(value))
     }
 
     override func cancelTracking(with event: UIEvent?) {
       trackingTouch = false
       super.cancelTracking(with: event)
-      session?.cancelZoomTracking()
+      session?.display.cancelZoomTracking()
     }
   }
 }

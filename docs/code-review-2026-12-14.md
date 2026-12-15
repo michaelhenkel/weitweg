@@ -6,6 +6,8 @@ tests and documentation. It changed no source code; this document is its only ou
 
 ## Maintainer follow-up
 
+For the later structural changes and current verification, see the [assessment response](code-review-2026-12-14-assessment.md#maintainer-response-and-verification).
+
 The original findings below describe commit `5ea6b1e`. This section records the subsequent source changes. The check results under **Checks run** belong to the original review.
 
 | Findings | What changed |

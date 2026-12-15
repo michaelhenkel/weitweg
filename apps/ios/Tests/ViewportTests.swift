@@ -270,24 +270,24 @@ final class ViewportTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = ProfileStore(suiteName: suite)
     let session = SessionModel(store: store, defaults: defaults)
-    let original = session.displayZoom
-    session.beginZoomTracking()
+    let original = session.display.displayZoom
+    session.display.beginZoomTracking()
     for value: CGFloat in [1.2, 2, 5, 4.5] {
-      session.previewZoom(value)
-      XCTAssertEqual(session.effectiveZoom, value)
-      XCTAssertEqual(session.displayZoom, original)
+      session.display.previewZoom(value)
+      XCTAssertEqual(session.display.effectiveZoom, value)
+      XCTAssertEqual(session.display.displayZoom, original)
     }
-    session.cancelZoomTracking()
-    XCTAssertNil(session.trackingZoom)
-    XCTAssertEqual(session.displayZoom, original)
-    session.beginZoomTracking()
-    session.previewZoom(5)
-    session.commitZoom(5)
-    XCTAssertNil(session.trackingZoom)
-    XCTAssertEqual(session.displayZoom, 5)
-    XCTAssertEqual(SessionModel(store: store, defaults: defaults).effectiveZoom, 5)
-    session.previewZoom(2)
-    XCTAssertEqual(session.displayZoom, 5)
+    session.display.cancelZoomTracking()
+    XCTAssertNil(session.display.trackingZoom)
+    XCTAssertEqual(session.display.displayZoom, original)
+    session.display.beginZoomTracking()
+    session.display.previewZoom(5)
+    session.display.commitZoom(5)
+    XCTAssertNil(session.display.trackingZoom)
+    XCTAssertEqual(session.display.displayZoom, 5)
+    XCTAssertEqual(SessionModel(store: store, defaults: defaults).display.effectiveZoom, 5)
+    session.display.previewZoom(2)
+    XCTAssertEqual(session.display.displayZoom, 5)
   }
 
   @MainActor func testTwoFingerControlsAndVoiceOverPreserveTheDesktop() throws {

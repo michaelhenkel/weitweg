@@ -104,7 +104,7 @@ impl Session {
                 return Err(Error::Limit);
             }
             Command::Clipboard(text) if text.chars().any(|ch| u32::from(ch) > 255) => {
-                return Err(Error::Unsupported);
+                return Err(Error::InvalidCommand);
             }
             Command::Resize(size) => {
                 size.pixel_count()?;

@@ -223,16 +223,16 @@ final class RenderingTests: XCTestCase {
   func testVideoApertureRemovesEncoderPaddingWithoutCroppingTheDesktop() {
     let desktop = CGSize(width: 960, height: 674)
     XCTAssertEqual(
-      DesktopRenderer.videoContentRect(
+      VideoGeometry.videoContentRect(
         aperture: CGRect(x: 0, y: 0, width: 960, height: 688), desktopSize: desktop),
       CGRect(x: 0, y: 7, width: 960, height: 674))
     let retina = CGSize(width: 1904, height: 1340)
     XCTAssertEqual(
-      DesktopRenderer.videoContentRect(
+      VideoGeometry.videoContentRect(
         aperture: CGRect(x: 0, y: 0, width: 1920, height: 1344), desktopSize: retina),
       CGRect(x: 8, y: 2, width: 1904, height: 1340))
     let clean = CGRect(x: 8, y: 4, width: 480, height: 337)
-    XCTAssertEqual(DesktopRenderer.videoContentRect(aperture: clean, desktopSize: desktop), clean)
+    XCTAssertEqual(VideoGeometry.videoContentRect(aperture: clean, desktopSize: desktop), clean)
   }
 
   @MainActor
@@ -241,16 +241,16 @@ final class RenderingTests: XCTestCase {
     let requested = CGSize(width: 1252, height: 882)
     for coded in [CGSize(width: 1264, height: 896), CGSize(width: 640, height: 448)] {
       XCTAssertEqual(
-        DesktopRenderer.pictureExtent(
+        VideoGeometry.pictureExtent(
           aperture: CGRect(origin: .zero, size: coded),
           announced: old, pending: requested), requested)
     }
     XCTAssertEqual(
-      DesktopRenderer.pictureExtent(
+      VideoGeometry.pictureExtent(
         aperture: CGRect(origin: .zero, size: old),
         announced: old, pending: requested), old)
     XCTAssertEqual(
-      DesktopRenderer.pictureExtent(
+      VideoGeometry.pictureExtent(
         aperture: CGRect(x: 0, y: 0, width: 320, height: 180),
         announced: old, pending: CGSize(width: 1280, height: 720)), old)
   }
@@ -263,18 +263,18 @@ final class RenderingTests: XCTestCase {
       let aperture = CGRect(origin: .zero, size: stale)
       for pending in [portrait, CGSize(width: 502, height: 432), nil] {
         XCTAssertNil(
-          DesktopRenderer.pictureExtent(
+          VideoGeometry.pictureExtent(
             aperture: aperture, announced: portrait, pending: pending, previous: landscape))
       }
     }
     XCTAssertEqual(
-      DesktopRenderer.pictureExtent(
+      VideoGeometry.pictureExtent(
         aperture: CGRect(x: 0, y: 0, width: 512, height: 720), announced: portrait,
         pending: nil, previous: landscape), portrait)
     // An encoder can legitimately halve the resolution across a 1× to 2× switch.
     let retina = CGSize(width: portrait.width * 2, height: portrait.height * 2)
     XCTAssertEqual(
-      DesktopRenderer.pictureExtent(
+      VideoGeometry.pictureExtent(
         aperture: CGRect(origin: .zero, size: portrait), announced: retina,
         pending: retina, previous: portrait), retina)
   }
@@ -294,7 +294,7 @@ final class RenderingTests: XCTestCase {
       let desktopSize = CGSize(width: width + 8, height: 40)
       let videoPixels = try await renderer.displayVideo(
         DecodedDesktop(buffer: try XCTUnwrap(buffer)), desktopSize: desktopSize)
-      let content = DesktopRenderer.videoContentRect(
+      let content = VideoGeometry.videoContentRect(
         aperture: CGRect(x: 0, y: 0, width: width, height: 32), desktopSize: desktopSize)
       XCTAssertEqual(videoPixels, content.size)
       XCTAssertNotEqual(videoPixels, desktopSize)

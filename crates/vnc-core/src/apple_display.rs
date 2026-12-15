@@ -9,20 +9,18 @@ pub(crate) const DISPLAY_INFO: i32 = 1105;
 /// close. An encrypted media offer acknowledges its release on disconnect.
 /// The viewer closes at that offer and never opens media ports.
 pub(crate) fn release_request() -> Result<Vec<u8>, Error> {
-    let encodings = [
-        1010_i32,
-        16,
-        6,
-        1,
-        0,
-        -223,
-        -224,
-        -308,
+    use crate::protocol::encoding;
+    let mut encodings = vec![crate::media::ENCODING];
+    encodings.extend(encoding::PIXELS);
+    encodings.extend([
+        encoding::DESKTOP_SIZE,
+        encoding::LAST_RECT,
+        encoding::EXTENDED_DESKTOP_SIZE,
         DISPLAY_INFO,
-        -267,
-        1103,
-        -302,
-    ];
+        encoding::ENCRYPTION_INFO,
+        encoding::MEDIA_OFFER,
+        encoding::MEDIA_ANSWER,
+    ]);
     let mut message = crate::protocol::set_encodings(&encodings)?;
     message.extend_from_slice(crate::apple::REQUEST_STREAM_ENCRYPTION);
     message.extend_from_slice(crate::apple::RELEASE_CONTROL);

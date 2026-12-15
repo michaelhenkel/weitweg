@@ -1,10 +1,57 @@
 import Foundation
 
+enum RenderError: Error { case unavailable, allocation, invalidFrame, commandFailed }
+
+extension RenderError: LocalizedError {
+  var errorDescription: String? {
+    switch self {
+    case .unavailable: String(localized: "Metal rendering is unavailable.")
+    case .allocation: String(localized: "There is not enough memory to display this desktop.")
+    case .invalidFrame: String(localized: "The remote desktop frame is invalid.")
+    case .commandFailed: String(localized: "The desktop could not be rendered.")
+    }
+  }
+}
+
+extension StoreError: LocalizedError {
+  var errorDescription: String? {
+    switch self {
+    case .keychain: String(localized: "The saved computer’s Keychain items could not be accessed.")
+    case .identityChanged: String(localized: "The computer’s saved identity has changed.")
+    case .invalidData: String(localized: "The saved computer could not be read.")
+    }
+  }
+}
+
+enum SessionFailure: Equatable {
+  case connection(Failure)
+  case rendering(RenderError)
+  case storage(StoreError)
+  case unexpected
+
+  init(_ error: any Error) {
+    switch error {
+    case let failure as Failure: self = .connection(failure)
+    case let failure as RenderError: self = .rendering(failure)
+    case let failure as StoreError: self = .storage(failure)
+    default: self = .unexpected
+    }
+  }
+
+  var message: String {
+    switch self {
+    case .connection(let failure): failure.message
+    case .rendering(let failure): failure.localizedDescription
+    case .storage(let failure): failure.localizedDescription
+    case .unexpected: String(localized: "The session could not continue. Reconnect to try again.")
+    }
+  }
+}
+
 extension Failure {
-  static func message(for error: Error) -> String {
-    guard let failure = error as? Failure else { return error.localizedDescription }
+  var message: String {
     let message: LocalizedStringResource =
-      switch failure {
+      switch self {
       case .TrustRequired: "Verify this computer’s identity before connecting."
       case .HostKeyChanged:
         "This computer’s identity has changed. Verify it before removing and adding the saved computer again."
@@ -12,6 +59,7 @@ extension Failure {
       case .Certificate:
         "The computer’s certificate could not be verified. Check its name and certificate."
       case .Authentication: "The computer rejected your username or password."
+      case .InvalidCommand: "This computer cannot apply that input or display setting."
       case .Configuration: "Check the computer’s connection settings."
       case .ConsoleSelectionRequired: "Choose High Performance to connect to this Mac’s console."
       case .Unsupported: "The computer requested an unsupported remote desktop feature."
@@ -28,5 +76,20 @@ extension Failure {
       case .Worker, .Busy: "The connection could not continue. Reconnect to try again."
       }
     return String(localized: message)
+  }
+
+  /// Only rejection of a locally submitted command can be handled inline.
+  func notice(for command: Command) -> String? {
+    switch self {
+    case .InvalidCommand:
+      if case .clipboard = command {
+        return String(
+          localized: "This connection’s clipboard cannot send some of these characters.")
+      }
+      return message
+    case .Limit: return String(localized: "The input is too large to send.")
+    case .Backpressure: return message
+    default: return nil
+    }
   }
 }

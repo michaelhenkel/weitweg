@@ -41,6 +41,51 @@ pub(crate) const REQUEST_STREAM_ENCRYPTION: &[u8] = &[18, 0, 0, 1, 0, 1, 0, 1, 0
 pub(crate) const RELEASE_CONTROL: &[u8] = &[10, 0, 0, 1];
 pub(crate) const CLAIM_CONTROL: &[u8] = &[10, 0, 0, 2];
 
+/// Command numbers index the 128-bit, MSB-first bitmap in Apple ServerInit.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum ServerCommand {
+    AutomaticUpdates = 9,
+    EncryptedInput = 16,
+    StreamEncryption = 18,
+    PreciseScroll = 23,
+    ConfigureDisplay = 29,
+}
+
+struct ServerCapabilities<'a> {
+    flags: u32,
+    commands: &'a [u8; 16],
+}
+
+impl<'a> ServerCapabilities<'a> {
+    fn parse(body: &'a [u8]) -> Result<Self, Error> {
+        let [0, 0, a, b, c, d, tail @ ..] = body else {
+            return Err(Error::Security);
+        };
+        let commands = tail.first_chunk().ok_or(Error::Security)?;
+        Ok(Self {
+            flags: u32::from_be_bytes([*a, *b, *c, *d]),
+            commands,
+        })
+    }
+
+    fn supports(&self, command: ServerCommand) -> bool {
+        let bit = command as usize;
+        self.commands[bit / 8] & (0x80 >> (bit % 8)) != 0
+    }
+
+    fn needs_console_selection(&self) -> bool {
+        const SESSION_SELECTION: u32 = 4;
+        self.flags & SESSION_SELECTION != 0
+    }
+
+    fn permits_absolute_control(&self) -> bool {
+        const OBSERVE_ONLY: u32 = 1;
+        const ABSOLUTE_CONTROL: u32 = 2;
+        self.flags & (OBSERVE_ONLY | ABSOLUTE_CONTROL) == ABSOLUTE_CONTROL
+    }
+}
+
 pub(crate) struct AppleSession {
     pub(crate) input: InputCipher,
     pub(crate) capabilities: AppleCapabilities,
@@ -182,14 +227,23 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     // Send the viewer configuration with it: the Mac starts its capture agent
     // as soon as it processes ClientInit and chooses its capture mode from
     // the client's initial framebuffer request. No display size is known yet.
-    let mut setup = vec![if config.high_performance { 0xc1 } else { 0x81 }];
+    const CONSOLE_CLIENT_INIT: u8 = 0x81;
+    const MEDIA_CLIENT_INIT: u8 = 0xc1;
+    let mut setup = vec![if config.high_performance {
+        MEDIA_CLIENT_INIT
+    } else {
+        CONSOLE_CLIENT_INIT
+    }];
     if config.high_performance {
         stream.write_all(&setup).await?;
         setup.clear();
     }
     setup.extend_from_slice(&config.pixel_format.set_format());
     let mut encodings = protocol::PIXEL_ENCODINGS.to_vec();
-    encodings.extend([1103, -267]);
+    encodings.extend([
+        protocol::encoding::MEDIA_OFFER,
+        protocol::encoding::ENCRYPTION_INFO,
+    ]);
     setup.extend_from_slice(&protocol::set_encodings(&encodings)?);
     if config.high_performance {
         setup.extend_from_slice(&crate::media::viewer_info());
@@ -208,10 +262,11 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
         height = size.height,
         capability_bytes = capabilities.len()
     );
-    if capabilities.len() < 22 || capabilities[..2] != [0, 0] || capabilities[8] & 0x20 == 0 {
+    let capabilities = ServerCapabilities::parse(&capabilities)?;
+    if !capabilities.supports(ServerCommand::StreamEncryption) {
         return Err(Error::Security);
     }
-    if capabilities[5] & 4 != 0 {
+    if capabilities.needs_console_selection() {
         if !config.high_performance {
             return Err(Error::ConsoleSelectionRequired);
         }
@@ -231,7 +286,9 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     stream.write_all(ACCEPT_STREAM_KEY).await?;
     let apple = AppleSession {
         input: InputCipher {
-            cipher: (capabilities[8] & 0x80 != 0).then(|| Aes128::new(stream_key.as_ref().into())),
+            cipher: capabilities
+                .supports(ServerCommand::EncryptedInput)
+                .then(|| Aes128::new(stream_key.as_ref().into())),
             last_pointer: None,
         },
         capabilities: AppleCapabilities {
@@ -239,10 +296,10 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
                 .high_performance
                 .then(|| stream.peer_addr())
                 .transpose()?,
-            auto_updates: capabilities[7] & 0x40 != 0, // Command 9, MSB-first bitmap.
-            virtual_display: capabilities[9] & 0x04 != 0,
-            absolute_control: capabilities[5] & 3 == 2,
-            precise_scroll: capabilities[8] & 1 != 0,
+            auto_updates: capabilities.supports(ServerCommand::AutomaticUpdates),
+            virtual_display: capabilities.supports(ServerCommand::ConfigureDisplay),
+            absolute_control: capabilities.permits_absolute_control(),
+            precise_scroll: capabilities.supports(ServerCommand::PreciseScroll),
         },
     };
     let codec = RecordCodec::new(&stream_key, &iv);
@@ -347,7 +404,7 @@ async fn read_encryption_key(
         let encoding = stream.read_i32().await?;
         tracing::debug!(event = "vnc_transition_rectangle", encoding, count);
         match encoding {
-            1103 | -301 => {
+            protocol::encoding::MEDIA_OFFER | protocol::encoding::LEGACY_MEDIA_OFFER => {
                 let mut payload = [0; 36];
                 stream.read_exact(&mut payload).await?;
                 if payload[..4] != [0, 0, 0, 1] || keys.is_some() {
@@ -362,7 +419,7 @@ async fn read_encryption_key(
                 cipher.decrypt_block(iv.as_mut().into());
                 keys = Some((key, iv));
             }
-            -267 => {
+            protocol::encoding::ENCRYPTION_INFO => {
                 let mut info = [0; 8];
                 stream.read_exact(&mut info).await?;
             }
@@ -475,6 +532,29 @@ mod handshake_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_capabilities_use_big_endian_flags_and_msb_first_command_bits() -> Result<(), Error> {
+        let mut prefix = [0; 22];
+        prefix[5] = 6;
+        prefix[7] = 0x40;
+        prefix[8] = 0x21;
+        let capabilities = ServerCapabilities::parse(&prefix)?;
+        assert!(capabilities.needs_console_selection());
+        assert!(capabilities.permits_absolute_control());
+        assert!(capabilities.supports(ServerCommand::AutomaticUpdates));
+        assert!(capabilities.supports(ServerCommand::StreamEncryption));
+        assert!(capabilities.supports(ServerCommand::PreciseScroll));
+        assert!(!capabilities.supports(ServerCommand::ConfigureDisplay));
+        assert!(!capabilities.supports(ServerCommand::EncryptedInput));
+        prefix[5] |= 1;
+        assert!(!ServerCapabilities::parse(&prefix)?.permits_absolute_control());
+        assert!(matches!(
+            ServerCapabilities::parse(&prefix[..21]),
+            Err(Error::Security)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn encrypted_records_preserve_chain_and_detect_tampering()

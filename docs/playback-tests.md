@@ -59,3 +59,63 @@ build/ClickTarget --gestures
 | `--animate` | Moving tile for motion tests |
 
 Use the **WeitwegInteraction** scheme with a saved fixture Mac for touch, trackpad and posture tests. The corresponding XCTest runner flags include `REMOTE_TEST_ARROWS`, `REMOTE_TEST_TRACKPAD`, `REMOTE_TEST_ROTATION` and `REMOTE_TEST_EDGES`. Set the relevant flag to `1` for that case. Tests covering folding and physical touches require the indicated posture or gesture. The **WeitwegLive** scheme uses a trusted Mac profile for session recovery and native media tests. Select a dedicated test desktop because these suites send real input and can resize the Mac display. The default **Weitweg** suite runs independently.
+
+## Running a live case from a clean checkout
+
+1. Build the workspace and app with the tools listed in the [build instructions](../README.md). Run `./scripts/build-ios.sh` before invoking Xcode. List destinations with `xcodebuild -project apps/ios/Weitweg.xcodeproj -scheme Weitweg -showdestinations`.
+2. On a dedicated test Mac, enable **System Settings → General → Sharing → Screen Sharing** and allow the test account. Native audio, video and virtual-display tests need a Mac that supports High Performance Screen Sharing. End other High Performance sessions before testing.
+3. On the selected device or simulator, launch Weitweg, allow local network access, save the test computer, sign in and verify its identity. Confirm the desktop opens. Use the same app bundle and destination for the test. The credentials and pinned key stay in that installation’s Keychain.
+4. For an interaction case, start the indicated ClickTarget mode on that Mac. For a movie or stereo case, play the specified source on the Mac. Run one case at a time. When the test finishes, close the fixture or player and check that the Mac has returned to the desired display size.
+
+For example, with the Mac fixture running in `--arrows` mode:
+
+```sh
+TEST_RUNNER_REMOTE_TEST_HOST="$MAC_HOST" TEST_RUNNER_REMOTE_TEST_ARROWS=1 \
+xcodebuild -project apps/ios/Weitweg.xcodeproj -scheme WeitwegInteraction \
+  -destination "platform=iOS,id=$DEVICE_UDID" DEVELOPMENT_TEAM="$TEAM_ID" \
+  -parallel-testing-enabled NO \
+  -only-testing:WeitwegInteractionTests/DesktopInteractionTests/testKeyboardArrowsMoveTheMacCaret test
+```
+
+For a native session case, use `-scheme WeitwegLive` and, for example, `-only-testing:WeitwegLiveTests/MacSessionTests/testLostVideoBootstrapRecoversOnOriginalConnection`. That case checks that media recovers on the existing connection. For instrumented interaction cases, use `-scheme WeitwegMeasurement`; for instrumented playback unit tests, use `-scheme Weitweg -configuration Measurement`. Both compile the app with `REMOTE_MEASUREMENT`. The regular interaction and live schemes use the Bonjour configuration. A simulator destination can run software-only cases. Physical presentation timing, external touch and hinge tests require their respective fixtures.
+
+### XCTest runner settings
+
+The names in the table are the names XCTest reads. In a shell, prepend `TEST_RUNNER_` as in the example above. In the Xcode scheme’s Test action, enter the names as listed. Boolean switches take `1`. A skipped opt-in case supplies no evidence about device behavior. A case that started and failed its marker, timing or layout assertion is a test failure.
+
+| Setting | Case, setup and effect |
+| --- | --- |
+| `REMOTE_TEST_HOST` | Selects the saved Mac. Native session tests require exactly one matching pinned Apple profile. Interaction tests match the saved row’s visible label and otherwise take the first row. Use a single test profile on the test installation. |
+| `REMOTE_TEST_PROFILE_DATA` | Simulator-only profile metadata override for interaction cases that call the profile setup helper. Its value is the hex representation of the saved `remote.computers` preference data. It supplies neither credentials nor a pin. Saving a profile in the app works without this override. |
+| `REMOTE_TEST_LAPTOP` | In the session-drawer test, require laptop posture. Set the hinge horizontally, half-open, before starting. |
+| `REMOTE_TEST_TRACKPAD` | Adds movement and click verification to the laptop keyboard/trackpad case. Run ClickTarget with `--trackpad`. |
+| `REMOTE_TEST_ARROWS` | Runs the caret-navigation case against `--arrows`. |
+| `REMOTE_TEST_EXTERNAL_TOUCH` | Runs the two-finger menu-toggle case. Supply a simultaneous two-finger tap on the desktop at each prompt. |
+| `REMOTE_TEST_PAN` | Runs the zoomed-desktop pan and remote-scroll case. Start `--gestures` and perform the prompted two-finger swipes. |
+| `REMOTE_TEST_ROTATION`, `REMOTE_TEST_EDGES` | Rotate, then restore the device at the pane prompts. The second switch enables corner and shape checks using `--edges`. |
+| `REMOTE_TEST_ORIENTATION` | Runs the upright-desktop check while changing zoom. Start the fixture with `--orientation`. |
+| `REMOTE_TEST_POSES` | Runs the zoom-across-poses case. Supply the requested hinge changes as each prompt appears. |
+| `REMOTE_TEST_MOTION` | Samples the presented FPS counter during Mac motion. Start `--animate`. |
+| `REMOTE_VERIFY_STEREO` | Adds channel verification to the live native audio/video test. Play 440 Hz on the left channel and 660 Hz on the right. For example, run `ffplay -nodisp -f lavfi 'aevalsrc=sin(2*PI*440*t)\|sin(2*PI*660*t):s=48000'` on the test Mac. Exit the player with Q. |
+| `REMOTE_MEDIA_DIAGNOSTICS` | Enables media diagnostics in a Measurement build. The interaction harness forwards the switch when set to 1. |
+| `REMOTE_VIDEO_COLOR`, `REMOTE_TEST_VIDEO_MARKERS` | Use `565` for the Standard reduced-color run. Enable markers to count distinct source pictures. Native cadence requires the markers. |
+| `REMOTE_MOVIE_FPS`, `REMOTE_MOVIE_ZOOM`, `REMOTE_MOVIE_LANDSCAPE` | Set the marked clip rate (24, 25, 30 or 60), optional zoom multiplier and optional landscape window for the native cadence case. |
+| `REMOTE_MOVIE_ROUTE_HOST` | Connect to the selected pinned Mac using another reachable address. The original profile supplies the identity. |
+| `REMOTE_MOVIE_VERIFY_PROFILE_CHANGE`, `REMOTE_MOVIE_INCLUDE_PROFILE_CHANGE` | The first waits for a replacement decoder at the same desktop size. The second skips the two-second warmup to include the initial profile transition in the sample. |
+| `REMOTE_MOVIE_TRACE` | Emits per-picture arrival, target and presentation timings in the native cadence case. |
+| `REMOTE_VIDEO_PORT`, `REMOTE_VIDEO_CA`, `REMOTE_VIDEO_FRAMES` | Supplied automatically by `video_replay.py`: loopback port, temporary public certificate and expected frame count. Use the script to keep both ends in sync. |
+
+The measurement interaction tests pass app launch arguments themselves. `--measure-app-switch` exposes the connection generation and fresh-picture state to XCTest. `--measure-taps` samples the fixture marker, `--measure-first-presentation` also issues a click on the first visible marker, and `--measure-slider` exposes preview, commit and resize counters through the slider’s accessibility value. The shipping slider speaks its percentage.
+
+For a short replay, set `--frames` (distinct pictures per loop) and `--loops` (repeat count) on `video_replay.py`. Use `marked_video.py --help` for the source clip and frame-rate options. Keep XCTest results containing screenshots of a real desktop local to the test operator.
+
+
+## Optional Rust checks
+
+The default Rust suite needs no Mac credentials. Two opt-in tests cover a live identity exchange and a host-only decoder workload. The identity test stops when Screen Sharing presents its public key. Set `VNC_TEST_HOST` and `VNC_TEST_PORT` to the address and port of the dedicated test Mac.
+
+```sh
+VNC_TEST_HOST="$MAC_HOST" VNC_TEST_PORT="$MAC_PORT" cargo test --locked -p vnc-core \
+  reads_identity_from_builtin_screen_sharing_without_authenticating -- --ignored
+cargo test --locked --release -p vnc-core measure_4k_decode -- --ignored --nocapture
+```

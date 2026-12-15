@@ -1,0 +1,324 @@
+import UIKit
+
+@MainActor
+final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
+  weak var renderer: DesktopRenderer?
+  var relative = false
+  #if REMOTE_MEASUREMENT
+    private let measuringResume = ProcessInfo.processInfo.arguments.contains("--measure-app-switch")
+    override var accessibilityValue: String? {
+      get {
+        guard measuringResume, let session, let renderer else { return super.accessibilityValue }
+        return
+          "\(session.measurementConnectionID) \(renderer.resumeCount) \(renderer.presentedAfterResume ? "live" : "waiting")"
+      }
+      set { super.accessibilityValue = newValue }
+    }
+  #endif
+  private var target: RemotePointerTarget? {
+    guard let session, let renderer else { return nil }
+    return RemotePointerTarget(
+      session: session, viewport: renderer.inputViewport, relative: relative)
+  }
+  private var pointer: CGPoint { target?.position ?? .zero }
+
+  private var movingPointer = false
+  func endPointerMotion() {
+    guard movingPointer else { return }
+    session?.send(.pointerControl(active: false))
+    movingPointer = false
+  }
+  private var swipeRoute = DesktopSwipe()
+  private var pinchMidpoint: CGPoint?
+  private var hold: HeldPointer?
+  private var scrollRemainder = CGPoint.zero
+  private let toggleControlsTap = UITapGestureRecognizer()
+  private var lastHover: CGPoint?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isMultipleTouchEnabled = true
+    isAccessibilityElement = true
+    accessibilityLabel = "Remote desktop"
+    accessibilityHint =
+      "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu."
+    let touch = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    let mouse = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+    let tap = DesktopTapRecognizer(target: self, action: #selector(tap(_:)))
+    tap.contactBegan = { [weak self] in self?.session?.prepareForInput() }
+    let secondaryClick = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
+    secondaryClick.allowedTouchTypes = mouse
+    secondaryClick.buttonMaskRequired = .secondary
+    let hold = DesktopHoldRecognizer(target: self, action: #selector(held(_:)))
+    hold.allowedTouchTypes = touch
+    hold.minimumPressDuration = 0.35
+    let swipe = DesktopPanRecognizer(target: self, action: #selector(swipe(_:)))
+    swipe.allowedTouchTypes = touch
+    swipe.maximumNumberOfTouches = 1
+    let scroll = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
+    scroll.allowedTouchTypes = touch
+    scroll.minimumNumberOfTouches = 2
+    scroll.maximumNumberOfTouches = 2
+    let wheel = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
+    wheel.delegate = self
+    wheel.allowedTouchTypes = []
+    wheel.allowedScrollTypesMask = .all
+    let drag = UIPanGestureRecognizer(target: self, action: #selector(mouseDrag(_:)))
+    drag.allowedTouchTypes = mouse
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(panView(_:)))
+    pan.allowedTouchTypes = touch
+    pan.minimumNumberOfTouches = 3
+    pan.maximumNumberOfTouches = 3
+    let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:)))
+    let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
+    toggleControlsTap.numberOfTouchesRequired = 2
+    toggleControlsTap.allowedTouchTypes = touch
+    toggleControlsTap.addTarget(self, action: #selector(toggleControls))
+    for recognizer in [
+      tap, secondaryClick, hold, swipe, scroll, wheel, drag, pan, pinch, hover,
+      toggleControlsTap,
+    ] {
+      addGestureRecognizer(recognizer)
+    }
+    let click = UIAccessibilityCustomAction(
+      name: "Click", target: self, selector: #selector(accessibleClick))
+    let context = UIAccessibilityCustomAction(
+      name: "Right-click", target: self, selector: #selector(accessibleRightClick))
+    accessibilityCustomActions = [
+      click, context,
+      UIAccessibilityCustomAction(name: "Session controls") { [weak self] _ in
+        self?.toggleControls() ?? false
+      },
+    ]
+  }
+
+  @objc private func toggleControls() -> Bool {
+    guard let session else { return false }
+    session.controlsVisible.toggle()
+    return true
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    guard let session else { return super.accessibilityPerformEscape() }
+    session.controlsVisible = true
+    return true
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  // The wheel recognizer handles scroll events only. A finger pan belongs
+  // to the relative pointer or to direct-touch desktop scrolling.
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch)
+    -> Bool
+  {
+    false
+  }
+
+  override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    if let pan = recognizer as? DesktopPanRecognizer,
+      DesktopSwipe.isMenuEdge(pan.origin, in: bounds)
+    {
+      return true
+    }
+    if recognizer !== toggleControlsTap, renderer?.presentedViewport == nil { return false }
+    if recognizer !== toggleControlsTap, !relative, let renderer,
+      !renderer.inputViewport.desktopRect.contains(recognizer.location(in: self))
+    {
+      return false
+    }
+    return super.gestureRecognizerShouldBegin(recognizer)
+  }
+
+  private func point(_ location: CGPoint) -> CGPoint { target?.point(at: location) ?? .zero }
+  @objc private func tap(_ gesture: DesktopTapRecognizer) {
+    #if REMOTE_MEASUREMENT
+      renderer?.latency.touch(
+        at: point(gesture.location(in: self)), down: gesture.startTime, up: gesture.endTime)
+    #endif
+    target?.click(point(gesture.location(in: self)), button: .primary)
+  }
+  #if REMOTE_MEASUREMENT
+    func measureFirstClick(at point: CGPoint) {
+      let now = CACurrentMediaTime()
+      renderer?.latency.touch(at: point, down: now, up: now)
+      target?.click(point, button: .primary)
+    }
+  #endif
+  @objc private func held(_ gesture: DesktopHoldRecognizer) {
+    let location = gesture.location(in: self)
+    switch gesture.state {
+    case .began:
+      hold = HeldPointer(start: location, anchor: point(gesture.origin))
+      UISelectionFeedbackGenerator(view: self).selectionChanged()
+    case .changed, .ended:
+      guard var hold, let renderer else { return }
+      let scale = renderer.inputViewport.pointScale
+      let destination =
+        relative
+        ? CGPoint(
+          x: hold.anchor.x + (location.x - hold.start.x) / scale,
+          y: hold.anchor.y + (location.y - hold.start.y) / scale)
+        : point(location)
+      if hold.beginDrag(at: location) { target?.move(hold.anchor, buttons: .primaryOnly) }
+      if hold.dragging {
+        target?.move(destination, buttons: .primaryOnly)
+        if gesture.state == .ended { target?.move(destination, buttons: .released) }
+      } else if gesture.state == .ended {
+        target?.click(hold.anchor, button: .secondary)
+      }
+      self.hold = gesture.state == .ended ? nil : hold
+    case .cancelled, .failed:
+      if hold?.dragging == true { target?.move(pointer, buttons: .released) }
+      hold = nil
+    default: break
+    }
+  }
+  @objc private func secondaryClick(_ gesture: UITapGestureRecognizer) {
+    target?.click(point(gesture.location(in: self)), button: .secondary)
+  }
+  @objc private func hover(_ gesture: UIHoverGestureRecognizer) {
+    guard !mouseDragging, hold?.dragging != true else { return }
+    let location = gesture.location(in: self)
+    defer { lastHover = gesture.state == .ended || gesture.state == .cancelled ? nil : location }
+    if relative {
+      guard let lastHover, let renderer else { return }
+      let scale = renderer.inputViewport.pointScale
+      target?.move(
+        CGPoint(
+          x: pointer.x + (location.x - lastHover.x) / scale,
+          y: pointer.y + (location.y - lastHover.y) / scale),
+        buttons: .released)
+    } else {
+      target?.move(point(location), buttons: .released)
+    }
+  }
+
+  private var mouseDragging = false
+  @objc private func mouseDrag(_ gesture: UIPanGestureRecognizer) {
+    let location = gesture.location(in: self)
+    if gesture.state == .began {
+      let travel = gesture.translation(in: self)
+      let origin = point(CGPoint(x: location.x - travel.x, y: location.y - travel.y))
+      target?.move(origin, buttons: .primaryOnly)
+      mouseDragging = true
+    }
+    guard mouseDragging else { return }
+    mouseDragging = gesture.state == .began || gesture.state == .changed
+    if relative, let renderer {
+      let delta = gesture.translation(in: self)
+      let scale = renderer.inputViewport.pointScale
+      target?.move(
+        CGPoint(
+          x: pointer.x + delta.x / scale,
+          y: pointer.y + delta.y / scale),
+        buttons: mouseDragging ? .primaryOnly : .released)
+      gesture.setTranslation(.zero, in: self)
+    } else {
+      target?.move(point(location), buttons: mouseDragging ? .primaryOnly : .released)
+    }
+  }
+
+  @objc private func swipe(_ gesture: DesktopPanRecognizer) {
+    if gesture.state == .began {
+      swipeRoute.begin(
+        at: gesture.origin, in: bounds, relative: relative,
+        magnified: renderer?.viewport.isMagnified == true)
+    }
+    let finished = [.ended, .cancelled, .failed].contains(gesture.state)
+    defer {
+      if finished {
+        endPointerMotion()
+        swipeRoute = DesktopSwipe()
+      }
+    }
+    switch swipeRoute.route(to: gesture.location(in: self)) {
+    case .undecided: return
+    case .menu:
+      session?.controlsVisible = true
+    case .pointer:
+      guard let renderer else { return }
+      if !movingPointer && (gesture.state == .began || gesture.state == .changed) {
+        session?.send(.pointerControl(active: true))
+        movingPointer = true
+      }
+      let travel = gesture.translation(in: self)
+      let scale = renderer.inputViewport.pointScale
+      target?.move(
+        CGPoint(
+          x: pointer.x + travel.x / scale,
+          y: pointer.y + travel.y / scale), buttons: .released)
+      gesture.setTranslation(.zero, in: self)
+    case .pan:
+      if gesture.state == .began {
+        let location = gesture.location(in: self)
+        gesture.setTranslation(
+          CGPoint(x: location.x - gesture.origin.x, y: location.y - gesture.origin.y), in: self)
+      }
+      panView(gesture)
+    case .scroll:
+      scroll(gesture)
+    }
+  }
+
+  @objc private func panView(_ gesture: UIPanGestureRecognizer) {
+    renderer?.viewport.pan(by: gesture.translation(in: self))
+    gesture.setTranslation(.zero, in: self)
+  }
+
+  @objc private func scroll(_ gesture: UIPanGestureRecognizer) {
+    let delta = gesture.translation(in: self)
+    gesture.setTranslation(.zero, in: self)
+    let phase: ScrollPhase
+    switch gesture.state {
+    case .began:
+      phase = .began
+      let location = gesture.location(in: self)
+      let anchor = point(CGPoint(x: location.x - delta.x, y: location.y - delta.y))
+      target?.move(anchor, buttons: .released)
+      scrollRemainder = .zero
+    case .ended: phase = .ended
+    case .cancelled, .failed: phase = .cancelled
+    case .changed: phase = .changed
+    default: return
+    }
+    let scale = relative ? 1 : renderer?.inputViewport.pointScale ?? 1
+    scrollRemainder.x += delta.x / scale
+    scrollRemainder.y += delta.y / scale
+    let dx = Int16(clamping: Int(scrollRemainder.x))
+    let dy = Int16(clamping: Int(scrollRemainder.y))
+    scrollRemainder.x -= CGFloat(dx)
+    scrollRemainder.y -= CGFloat(dy)
+    if phase == .changed && dx == 0 && dy == 0 { return }
+    target?.scroll(dx: dx, dy: dy, phase: phase)
+  }
+  @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
+    switch gesture.state {
+    case .began, .changed:
+      guard gesture.numberOfTouches == 2 else { return }
+      let midpoint = gesture.location(in: self)
+      renderer?.viewport.magnify(
+        by: gesture.scale, at: pinchMidpoint ?? midpoint, movingTo: midpoint)
+      pinchMidpoint = midpoint
+      gesture.scale = 1
+    default:
+      // UIKit's location can jump to the remaining finger as its partner lifts.
+      pinchMidpoint = nil
+    }
+  }
+  @objc private func accessibleClick() -> Bool {
+    guard renderer?.presentedViewport != nil else { return false }
+    target?.click(pointer, button: .primary)
+    return true
+  }
+  @objc private func accessibleRightClick() -> Bool {
+    guard renderer?.presentedViewport != nil else { return false }
+    target?.click(pointer, button: .secondary)
+    return true
+  }
+
+}
+
+extension PointerButtons {
+  static let primaryOnly = Self(primary: true, middle: false, secondary: false)
+  static let released = Self(primary: false, middle: false, secondary: false)
+}

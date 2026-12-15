@@ -1,17 +1,10 @@
 import Foundation
 import Security
 
-enum StoreError: Error, LocalizedError {
+enum StoreError: Error, Equatable {
   case keychain(OSStatus)
   case identityChanged
   case invalidData
-  var errorDescription: String? {
-    switch self {
-    case .keychain: "The saved computer’s Keychain items could not be accessed."
-    case .identityChanged: "The computer’s saved identity has changed."
-    case .invalidData: "The saved computer could not be read."
-    }
-  }
 }
 
 actor ProfileStore {

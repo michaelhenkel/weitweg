@@ -23,16 +23,19 @@ use profile::{PathSample, ProfileSelection};
 use receiver::{Handoff, MediaSocket, Receiver};
 
 pub(crate) const ENCODING: i32 = 1010;
+// Empty RTCP Receiver Report (version 2, PT 201, length one, SSRC zero).
 const KEEPALIVE: [u8; 8] = [128, 201, 0, 1, 0, 0, 0, 0];
 
 pub(crate) fn viewer_info() -> [u8; 66] {
     let mut data = [0; 66];
+    // ViewerInfo header: command, payload byte count and version (network byte order).
     data[0] = 33;
     data[3] = 62;
     data[5] = 1;
     data[9] = 2; // viewer application identifier
     data[13] = 1; // application version
     data[25] = 27; // iOS viewer protocol generation
+    // Viewer message bitmap: FramebufferUpdate, Bell and ServerCutText (MSB first).
     for message in [0u8, 2, 3] {
         data[34 + usize::from(message / 8)] |= 128 >> (message % 8);
     }
@@ -46,14 +49,37 @@ enum Presentation {
     Playing,
 }
 
+/// An acknowledgement may arrive before the first port announcement. Keep
+/// that distinction when deciding whether a repeated port offer is a retry.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Negotiation {
+    #[default]
+    AwaitingPorts,
+    Offered([u16; 2]),
+    Acknowledged(Option<[u16; 2]>),
+}
+
+impl Negotiation {
+    fn ports(self) -> Option<[u16; 2]> {
+        match self {
+            Self::AwaitingPorts => None,
+            Self::Offered(ports) => Some(ports),
+            Self::Acknowledged(ports) => ports,
+        }
+    }
+
+    fn answered(self) -> bool {
+        matches!(self, Self::Acknowledged(_))
+    }
+}
+
 pub(crate) struct Media {
     visibility: tokio::sync::watch::Receiver<bool>,
     peer: SocketAddr,
     tasks: JoinSet<Result<(MediaKind, MediaSocket), Error>>,
     handoff: Handoff,
     pending_offer: Option<Offer>,
-    ports: Option<[u16; 2]>,
-    answered: bool,
+    negotiation: Negotiation,
     selection: ProfileSelection,
     path: Option<mpsc::Receiver<PathSample>>,
     startup_timeout: Duration,
@@ -76,8 +102,7 @@ impl Media {
             tasks: JoinSet::new(),
             handoff: Handoff::default(),
             pending_offer: None,
-            ports: None,
-            answered: false,
+            negotiation: Negotiation::AwaitingPorts,
             selection: ProfileSelection::new(time::Instant::now()),
             path: None,
             startup_timeout,
@@ -107,8 +132,11 @@ impl Media {
         };
         // A Mac can reply to the first media request with a refusal instead of
         // a port offer. Both records carry a 1 in the second header word.
-        if word(0)? == 3 {
-            if word(2)? != 1 {
+        const REFUSAL: u16 = 3;
+        const PORT_OFFER: u16 = 1;
+        const CONFIGURATION_ANSWER: u16 = 2;
+        if word(0)? == REFUSAL {
+            if word(2)? != PORT_OFFER {
                 return Err(Error::Unsupported);
             }
             if body.len() != 16 {
@@ -122,7 +150,7 @@ impl Media {
         let kind = word(2)?;
         tracing::debug!(event = "vnc_media_negotiation", kind);
         match kind {
-            2 => {
+            CONFIGURATION_ANSWER => {
                 if word(8)? == 0 || word(10)? == 0 {
                     if self.pending_offer.take().is_some() {
                         self.handoff.staging.send_replace(false);
@@ -133,22 +161,21 @@ impl Media {
                     return Err(Error::Unsupported);
                 }
                 if let Some(offer) = self.pending_offer.take() {
-                    let ports = self.ports.ok_or(Error::InvalidMessage)?;
+                    let ports = self.negotiation.ports().ok_or(Error::InvalidMessage)?;
                     let mode = self.selection.begin_offer(time::Instant::now());
                     self.start_streams(ports, size, events, offer.keys).await?;
                     tracing::info!(event = "vnc_media_profile_accepted", ?mode);
                 }
-                self.answered = true;
+                self.negotiation = Negotiation::Acknowledged(self.negotiation.ports());
                 Ok(Some(Zeroizing::new(viewer_info().to_vec())))
             }
-            1 => {
+            PORT_OFFER => {
                 let ports = [word(8)?, word(14)?];
-                if !self.answered && self.ports == Some(ports) {
+                if self.negotiation == Negotiation::Offered(ports) {
                     return Ok(None);
                 }
                 self.pending_offer = None;
                 self.handoff.staging.send_replace(false);
-                self.answered = false;
                 if ports[0] < 1024 || ports[1] < 1024 || ports[0] == ports[1] {
                     return Err(Error::InvalidMessage);
                 }
@@ -163,7 +190,7 @@ impl Media {
                     audio_port = ports[0],
                     video_port = ports[1]
                 );
-                self.ports = Some(ports);
+                self.negotiation = Negotiation::Offered(ports);
                 self.start_streams(ports, size, events, offer.keys).await?;
                 Ok(Some(offer.message))
             }
@@ -259,7 +286,7 @@ impl Media {
                         }
                     }
                 }
-                value = sample, if visible && self.presentation == Presentation::Playing && self.answered => {
+                value = sample, if visible && self.presentation == Presentation::Playing && self.negotiation.answered() => {
                     let value = value.ok_or(Error::Worker)?;
                     if value.is_recent(time::Instant::now()) && let Some(mode) = self.selection.observe(value) {
                         tracing::info!(event = "vnc_media_profile_requested", ?mode);
@@ -271,7 +298,7 @@ impl Media {
                     }
                 }
                 () = time::sleep_until(self.deadline), if visible && self.presentation != Presentation::Playing => {
-                    if self.presentation == Presentation::RestartRequested || !self.answered {
+                    if self.presentation == Presentation::RestartRequested || !self.negotiation.answered() {
                         return Err(Error::MediaUnavailable);
                     }
                     self.presentation = Presentation::RestartRequested;
@@ -366,7 +393,7 @@ mod tests {
         media.path = Some(path);
         media.display = media.handoff.playback.displayed.subscribe();
         media.presentation = Presentation::Playing;
-        media.answered = true;
+        media.negotiation = Negotiation::Acknowledged(None);
         media.configuration_offer(profile::ScreenMode::Full)?;
         assert!(
             time::timeout(Duration::from_millis(10), media.next_request())
@@ -383,7 +410,7 @@ mod tests {
         let (visibility, visible) = tokio::sync::watch::channel(false);
         let budget = Duration::from_millis(30);
         let mut media = Media::new(SocketAddr::from(([127, 0, 0, 1], 5900)), budget, visible);
-        media.answered = true;
+        media.negotiation = Negotiation::Acknowledged(None);
         assert!(
             time::timeout(budget * 2, media.next_request())
                 .await
@@ -410,7 +437,7 @@ mod tests {
             Duration::ZERO,
             visible,
         );
-        media.answered = true;
+        media.negotiation = Negotiation::Acknowledged(None);
         let outstanding = media.configuration_offer(profile::ScreenMode::Full)?;
         let recovery = media.next_request().await?;
         assert_eq!(recovery[0], 28);
@@ -450,7 +477,7 @@ mod tests {
             Err(Error::InvalidMessage)
         ));
         assert!(media.tasks.is_empty());
-        assert!(media.ports.is_none());
+        assert!(media.negotiation == Negotiation::AwaitingPorts);
         assert!(matches!(
             output.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)

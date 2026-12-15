@@ -202,8 +202,10 @@
             canvas.update(configuration: CanvasConfiguration(session: session))
             guard session.desktopReady, !landscape || canvas.bounds.width > canvas.bounds.height
             else { return false }
-            if session.resizeToWindow, session.canResize, let pane = session.pane {
-              return session.logicalSize == pane.pixels(at: session.displayZoom)
+            if session.display.resizeToWindow, session.display.canResize,
+              let pane = session.display.pane
+            {
+              return session.display.logicalSize == pane.pixels(at: session.display.displayZoom)
             }
             return true
           }
@@ -219,12 +221,12 @@
       var lastSequence: UInt64 = 0
       if env["REMOTE_MOVIE_VERIFY_PROFILE_CHANGE"] == "1" {
         let firstPlayback = try XCTUnwrap(session.measurementPlayback)
-        let size = session.remoteSize
+        let size = session.display.remoteSize
         let resumed = XCTNSPredicateExpectation(
           predicate: NSPredicate { _, _ in
             MainActor.assumeIsolated {
               guard let current = session.measurementPlayback else { return false }
-              return current !== firstPlayback && session.remoteSize == size
+              return current !== firstPlayback && session.display.remoteSize == size
                 && current.decodedFrameCount >= 5
             }
           }, object: nil)
@@ -237,7 +239,7 @@
       let first = CACurrentMediaTime()
       let connection = session.connectionGeneration
       let decoded = session.measurementDecodedFrames
-      let initialSize = session.remoteSize
+      let initialSize = session.display.remoteSize
       var ticks: [UInt64: (TimeInterval, TimeInterval, TimeInterval, Int)] = [:]
       if env["REMOTE_MOVIE_TRACE"] == "1" {
         renderer.movieTick = { id, received, target, period, depth in
@@ -280,8 +282,8 @@
       let totalDecoded = session.measurementDecodedFrames
       let stable =
         session.status == .connected && session.connectionGeneration == connection
-        && session.remoteSize == initialSize
-      let size = session.resolutionText
+        && session.display.remoteSize == initialSize
+      let size = session.display.resolutionText
       session.finishSession()
       let closed = XCTNSPredicateExpectation(
         predicate: NSPredicate { _, _ in

@@ -250,11 +250,11 @@ private struct SessionView: View {
           standardModeButton
         }
         .padding()
-      case .failed(let message):
+      case .failed(let failure):
         ContentUnavailableView {
           Label("Connection stopped", systemImage: "network.slash")
         } description: {
-          Text(message).accessibilityIdentifier("session-error")
+          Text(failure.message).accessibilityIdentifier("session-error")
         } actions: {
           Button("Reconnect") { if let profile = session.profile { session.connect(profile) } }
             .buttonStyle(.borderedProminent)

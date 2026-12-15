@@ -120,6 +120,7 @@ pub enum Failure {
     Discovery,
     Busy,
     MediaInUse,
+    InvalidCommand,
 }
 
 // The bridge carries stable categories. Each client supplies its own localized text.
@@ -136,6 +137,7 @@ impl From<error::Error> for Failure {
         match error {
             error::Error::TrustRequired { .. } => Self::TrustRequired,
             error::Error::HostKeyChanged => Self::HostKeyChanged,
+            error::Error::InvalidCommand => Self::InvalidCommand,
             error::Error::Configuration => Self::Configuration,
             error::Error::Security => Self::Security,
             error::Error::Certificate => Self::Certificate,

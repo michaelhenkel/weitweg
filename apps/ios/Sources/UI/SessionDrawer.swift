@@ -111,7 +111,7 @@ struct SessionDrawer: View {
     .accessibilityAddTraits(.isModal)
     .onAppear { titleFocused = true }
     .onChange(of: page) { titleFocused = true }
-    .onDisappear { session.cancelZoomTracking() }
+    .onDisappear { session.display.cancelZoomTracking() }
     .simultaneousGesture(
       DragGesture(minimumDistance: 28, coordinateSpace: .named("session-drawer"))
         .onEnded { drag in
@@ -199,18 +199,21 @@ struct SessionDrawer: View {
       VStack(alignment: .leading, spacing: 0) {
         HStack {
           Text("Zoom").fontWeight(.medium)
-          Text(Double(session.effectiveZoom).formatted(.percent.precision(.fractionLength(0))))
-            .foregroundStyle(.secondary).monospacedDigit()
+          Text(
+            Double(session.display.effectiveZoom).formatted(.percent.precision(.fractionLength(0)))
+          )
+          .foregroundStyle(.secondary).monospacedDigit()
           Spacer()
           Button {
-            session.fit()
+            session.display.fit()
           } label: {
             Text("Fit").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }
           .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
           .accessibilityLabel("Fit desktop")
           .accessibilityValue(
-            session.canResize && session.resizeToWindow ? session.resolutionText : "")
+            session.display.canResize && session.display.resizeToWindow
+              ? session.display.resolutionText : "")
         }
         DesktopZoomSlider(session: session).frame(height: 44)
       }.padding(.vertical, 2)
@@ -262,15 +265,17 @@ struct SessionDrawer: View {
     Section {
       Toggle(
         "Match screen size",
-        isOn: Binding(get: { session.resizeToWindow }, set: session.setMatchResolution)
+        isOn: Binding(
+          get: { session.display.resizeToWindow }, set: session.display.setMatchResolution)
       )
-      .disabled(!session.canResize)
+      .disabled(!session.display.canResize)
       Toggle("Show FPS", isOn: $session.showFPS).disabled(!FrameRate.isSupported)
     }
     Section {
       LabeledContent("Desktop size") {
-        Text(verbatim: session.resolutionText).foregroundStyle(.secondary).accessibilityIdentifier(
-          "desktop-resolution")
+        Text(verbatim: session.display.resolutionText).foregroundStyle(.secondary)
+          .accessibilityIdentifier(
+            "desktop-resolution")
       }
       if let pixels = session.videoPixels {
         LabeledContent("Video pixels") {
