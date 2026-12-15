@@ -92,6 +92,8 @@ On a High Performance connection the first display request uses the saved zoom a
 
 During a rotation, fold or keyboard change, the desktop stays interactive. Until the new pixels arrive, the top-left corner of the Mac stays at the top-left of the pane. The right or bottom edge can temporarily fall outside the view. Touch follows the displayed image, and pinching keeps the point under the fingers. On a flat Duo, opening the session drawer while typing keeps the keyboard and desktop size in place. On a laptop fold the drawer uses the lower pane. Only the Mac can supply the rearranged windows and Dock at the new resolution.
 
+On an undivided screen, **Hide keyboard** sends the full-pane size during the tap. macOS can substitute a different mode for a narrow desktop. Once the Mac announces and draws that mode, Weitweg reports the size it actually received. A newer pane request can proceed on the changed announcement. The client remembers a backing density only after the Mac supplies the requested picture.
+
 **Match screen size** starts enabled for a new computer. At 100%, the target
 uses the pane's native density within the 4096-pixel longest-edge limit. The zoom
 range extends below 100% to show more workspace. Releasing the slider requests

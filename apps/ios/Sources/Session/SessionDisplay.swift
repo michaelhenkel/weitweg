@@ -38,6 +38,7 @@ final class SessionDisplay {
   private var awaitingModeAnnouncement: Bool { resize.awaitsAnnouncement }
   @ObservationIgnored private var profileID: UUID?
   @ObservationIgnored private var modeHistory = DesktopModeHistory()
+  @ObservationIgnored private var standardDensityRetry: DesktopMode?
   @ObservationIgnored private var originalSize: CGSize?
   @ObservationIgnored private var desiredMode: DesktopMode?
   @ObservationIgnored private var resizeDeadline: Task<Void, Never>?
@@ -159,8 +160,11 @@ final class SessionDisplay {
   }
 
   private func displayMode(for pane: DesktopPane) -> DesktopMode {
-    modeHistory.preferred(
-      pane.displayMode(at: displayZoom), resizingPane: fittingPane || pane != self.pane)
+    let requested = pane.displayMode(at: displayZoom)
+    if let standardDensityRetry, requested.logical == standardDensityRetry.logical {
+      return standardDensityRetry
+    }
+    return modeHistory.preferred(requested, resizingPane: fittingPane || pane != self.pane)
   }
 
   private func applyDesiredSize() {
@@ -170,13 +174,18 @@ final class SessionDisplay {
       trackingZoom == nil, let desiredMode
     else { return }
     if let pendingMode {
-      // Once the Mac announces an obsolete request, its video need not arrive
-      // before the writer can send the latest pane's dimensions.
-      guard pendingMode != desiredMode, !awaitingModeAnnouncement,
-        remoteSize == pendingMode.pixels
-      else { return }
+      guard pendingMode != desiredMode else { return }
+      if remoteSize == pendingMode.pixels && !awaitingModeAnnouncement {
+        resize.accept(pendingMode)
+      } else if remoteSize != sizeBeforeRequest {
+        // The Mac answered the obsolete request with a substitute. The next
+        // pane can proceed as soon as that geometry arrives.
+        resize.discardPending()
+        creatingMode = nil
+      } else {
+        return
+      }
       resizeDeadline?.cancel()
-      resize.accept(pendingMode)
     }
     guard desiredMode != resize.rejected || activity == .restoring else { return }
     if desiredMode.pixels == remoteSize,
@@ -202,8 +211,13 @@ final class SessionDisplay {
   /// A substituted Retina mode still needs to drive fallback before drawing starts.
   func acceptsOpeningPicture(_ size: CGSize) -> Bool {
     guard let mode = pendingMode, resizeToWindow else { return true }
-    if mode.retina && size == remoteSize && size != mode.pixels && size != sizeBeforeRequest {
-      retryStandardDensity(mode)
+    if size == remoteSize && size != mode.pixels && size != sizeBeforeRequest {
+      if mode.retina {
+        retryStandardDensity(mode)
+      } else if creatingMode == nil {
+        confirmResize(at: size, picture: size)
+        if resize.rejected == mode && pendingMode == nil { return true }
+      }
     }
     return (pendingMode ?? confirmedMode)?.pixels == size && desiredMode?.pixels == size
   }
@@ -221,8 +235,13 @@ final class SessionDisplay {
       let pendingMode, picture == size
     else { return }
     guard pendingMode.pixels == size else {
-      if pendingMode.retina && size != sizeBeforeRequest {
-        retryStandardDensity(pendingMode)
+      // A changed announcement and matching pixels are a completed host
+      // decision, even when the Mac substituted a mode we never requested.
+      guard size != sizeBeforeRequest else { return }
+      if let desiredMode, desiredMode != pendingMode {
+        applyDesiredSize()
+      } else {
+        resizeFailed(pendingMode)
       }
       return
     }
@@ -243,7 +262,8 @@ final class SessionDisplay {
   /// requested point size at 2×. Keep the user's layout on that Mac at 1×.
   private func retryStandardDensity(_ mode: DesktopMode) {
     let standard = DesktopMode(logical: mode.logical)
-    modeHistory.record(standard)
+    // A retry is a request. Only confirmResize records a working density.
+    standardDensityRetry = standard
     if desiredMode == mode { desiredMode = standard }
     if remoteSize == standard.pixels {
       // The Mac has already applied this mode. Sending it again tears down the
@@ -302,6 +322,7 @@ final class SessionDisplay {
     resize = DesktopResizeNegotiator()
     desiredMode = nil
     previousGeometry = nil
+    standardDensityRetry = nil
     creatingMode = nil
     destinationPane = nil
     fittingPane = true
@@ -351,7 +372,8 @@ final class SessionDisplay {
       resize.announce()
       confirmResize(at: remoteSize, picture: renderer?.viewport.remoteSize)
     } else if let pending = pendingMode, pending.retina,
-      remoteSize == pending.logical, remoteSize != sizeBeforeRequest
+      remoteSize == pending.logical, remoteSize != sizeBeforeRequest,
+      desiredMode == nil || desiredMode == pending
     {
       retryStandardDensity(pending)
     }

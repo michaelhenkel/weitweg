@@ -1,5 +1,23 @@
 # Weitweg engineering review
 
+## Keyboard dismissal after a Mac mode substitution
+
+At 314% zoom the flat Duo requested a 908 × 362 logical desktop above the keyboard. Screen Sharing chose 800 × 600. Weitweg could keep waiting for the requested dimensions until its eight-second deadline, delaying a subsequent request to expand. A 400% run accepted 714 × 286 and did not reproduce that fault.
+
+| Files reviewed | Rules | Verification |
+| --- | --- | --- |
+| DesktopCanvas.swift | R7–10 | The keyboard action sends the final full-pane dimensions before changing focus. UIKit starts changing responders in the same action. The normal keyboard layout guide still sizes the visible surface. |
+| SessionDisplay.swift | R1, R6–8, R10, R13 | A changed Mac geometry releases a superseded request. Matching geometry and decoded pixels resolve a substituted standard-density request. A retry at standard density stays local to the session until the Mac confirms it. |
+| SessionControlTests.swift | R6–8, R11 | Tests send the recorded dimensions through the real state machine. They check the outgoing command order, a late picture from the previous mode, cold-start acceptance of the substitute and the saved density after a declined request. |
+| MacSessionTests.swift and DesktopInteractionTests.swift | R7–11 | The hosted viewer measures the keyboard notification and Metal presentation independently. The UI test checks four differently colored Mac window corners and a circular target on the physical screen after dismissal at the saved zoom. |
+| User guide and playback test instructions | R8, R11–12 | Documented the Mac's choice of size and how to run both live checks. |
+
+On the Mac, the Screen Sharing trace showed 108 ms from receiving the command to completing a WindowServer display change. Screen Sharing also stopped its audio and video streams during that reconfiguration. On the same LAN, an independent framebuffer viewer first received full-size pixels after 1.73 s. Sending a media offer on the layout announcement increased full-size video presentation time to 2.32 s in a separate run. The shipping build keeps one connection and uses the original media negotiation. The Mac's choice of 800 × 600 can still crop the compact desktop at this zoom.
+
+On the final LAN run at 314%, UIKit reported the keyboard hidden after 22 ms. Metal presented the retained image at full pane size after 46 ms and the restored 1816 × 1276 backing pixels after 1.82 s. At 400% those three measurements were 417 ms, 50 ms and 1.89 s. Each starts at the hide action. The last measurement times a presented frame of the correct size. An individual Mac application can continue rearranging its windows afterward. The separate UI tests checked the four corners and circle on the restored Mac window.
+
+The app suite passed 59 tests on the physical Duo and 58 on the simulator. The Rust suite passed 84 tests with two ignored. Rust formatting, Clippy with warnings denied and strict Swift formatting passed. The dependency audit retained its existing unmaintained-package advisories for `basic-toml` and `pin-utils`.
+
 ## Landscape keyboard and desktop resizing
 
 | Files reviewed | Rules | Verification |

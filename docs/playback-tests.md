@@ -73,6 +73,8 @@ For the landscape keyboard regression, start `ClickTarget --edges` and set `TEST
 
 The live case `testFirstDrawableAtSavedZoomAcrossPaneOrientations` records the first presented desktop extent, then measures the interval from each keyboard or pane change to both the first updated Metal presentation and the first matching native desktop. It checks the scale and position of every reported geometry. The pane-size changes in this case run on the phone with its physical orientation held fixed.
 
+On a flat Duo, `testKeyboardResizeAtCurrentZoom` uses the saved zoom. It measures keyboard dismissal, the first Metal presentation in the expanded pane, and the first full-size Mac picture independently. The Mac may decline the compact size. Restoring the original full-size picture and connection is required in both cases. Run `testDismissingKeyboardRestoresMacEdgesAtSavedZoom` with the same edges fixture to verify the restored Mac window on the device screen.
+
 For example, with the Mac fixture running in `--arrows` mode:
 
 ```sh

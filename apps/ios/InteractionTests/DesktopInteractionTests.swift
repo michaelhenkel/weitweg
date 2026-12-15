@@ -586,6 +586,48 @@ final class DesktopInteractionTests: XCTestCase {
     tapDisconnect(in: app)
   }
 
+  /// The Mac can substitute a mode while the keyboard is open. On dismissal
+  /// the original full desktop must return, including its actual window edges.
+  func testDismissingKeyboardRestoresMacEdgesAtSavedZoom() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1")
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    try connectSavedMac(in: app, revealControls: false)
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    let keyboard = app.keyboards.firstMatch
+    let resolution = NSPredicate(format: "value MATCHES %@", "[0-9]+ × [0-9]+")
+    XCTAssertEqual(
+      XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: resolution, object: surface)],
+        timeout: 20), .completed)
+    let original = try XCTUnwrap(surface.value as? String)
+    let full = surface.frame
+    try checkMacCorners(on: surface)
+    try revealControls(in: app)
+    app.buttons["Keyboard"].tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+    let contracted = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          surface.frame.height < full.height && resolution.evaluate(with: surface)
+            && surface.value as? String != original
+        }
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [contracted], timeout: 15), .completed)
+    try revealControls(in: app)
+    app.buttons["Hide keyboard"].tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    let restored = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", original), object: surface)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+    XCTAssertEqual(surface.frame, full)
+    try checkMacCorners(on: surface)
+    _ = try checkMacCircle()
+    try revealControls(in: app)
+    tapDisconnect(in: app)
+  }
+
   func testMatchedDesktopAfterInterfaceRotation() throws {
     try XCTSkipUnless(
       ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",

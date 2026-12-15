@@ -97,6 +97,89 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(display.sizeBeforeRequest, full.size)
   }
 
+  @MainActor
+  func testSubstitutedDesktopReleasesTheNextResizeUponAnnouncement() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    let host = DisplayHost()
+    display.host = host
+    let full = try XCTUnwrap(DesktopPane(size: CGSize(width: 908, height: 638), nativeScale: 1))
+    let compact = try XCTUnwrap(DesktopPane(size: CGSize(width: 908, height: 362), nativeScale: 1))
+    let substitute = CGSize(width: 800, height: 600)
+    display.receivedGeometry(width: 908, height: 638, canResize: true, requested: nil)
+    display.layout(full, destination: compact)
+    display.layout(compact, destination: full)
+    display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
+    XCTAssertEqual(
+      host.commands, [.resize(width: 908, height: 362), .resize(width: 908, height: 638)])
+    display.sourcePictureChanged(substitute)
+    XCTAssertEqual(display.pendingMode?.logical, full.size)
+    display.receivedGeometry(width: 908, height: 638, canResize: true, requested: nil)
+    display.sourcePictureChanged(full.size)
+    XCTAssertNil(display.pendingMode)
+  }
+
+  @MainActor
+  func testConfirmedSubstituteCompletesARequestAndCanBeTheFirstPicture() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    let host = DisplayHost()
+    var notices: [String] = []
+    host.onNotice = { notices.append($0) }
+    display.host = host
+    let full = CGSize(width: 908, height: 638)
+    let compact = try XCTUnwrap(DesktopPane(size: CGSize(width: 908, height: 362), nativeScale: 1))
+    let substitute = CGSize(width: 800, height: 600)
+    display.receivedGeometry(width: 908, height: 638, canResize: true, requested: nil)
+    display.layout(compact, destination: nil)
+    XCTAssertFalse(display.acceptsOpeningPicture(full))
+    display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
+    XCTAssertFalse(display.acceptsOpeningPicture(full))
+    XCTAssertTrue(display.acceptsOpeningPicture(substitute))
+    XCTAssertNil(display.pendingMode)
+    XCTAssertEqual(notices.count, 1)
+    display.layout(compact, destination: nil)
+    XCTAssertEqual(host.commands, [.resize(width: 908, height: 362)])
+    XCTAssertEqual(display.logicalSize, substitute)
+  }
+
+  @MainActor
+  func testDeclinedDensityIsNotSavedAsAWorkingMode() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = SessionPreferences(defaults: defaults)
+    preferences.zoom = 3
+    let display = SessionDisplay(preferences: preferences)
+    let host = DisplayHost()
+    display.host = host
+    let profile = UUID()
+    display.connected(to: profile)
+    let full = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 908, height: 638), nativeScale: 3, singleHEVCPicture: true))
+    let compact = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 908, height: 362), nativeScale: 3, singleHEVCPicture: true))
+    display.receivedGeometry(width: 1920, height: 1080, canResize: true, requested: nil)
+    display.layout(compact, destination: nil)
+    display.receivedGeometry(width: 1600, height: 1200, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 1600, height: 1200))
+    XCTAssertEqual(host.commands.last, .resize(width: 908, height: 362))
+    display.layout(compact, destination: full)
+    display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
+    display.layout(full, destination: nil)
+    display.receivedGeometry(width: 1816, height: 1276, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 1816, height: 1276))
+    let history = SessionPreferences(defaults: defaults).history(for: profile)
+    XCTAssertNotEqual(history, DesktopModeHistory())
+    let requested = compact.displayMode(at: preferences.zoom)
+    XCTAssertTrue(history.preferred(requested, resizingPane: false).retina)
+    XCTAssertNil(display.pendingMode)
+  }
+
   func testOneFingerSwipeLatchesMenuOrDesktopDestination() {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     var swipe = DesktopSwipe()
@@ -185,5 +268,6 @@ private final class DisplayHost: DesktopDisplayHost {
     return true
   }
   func requestVideoKeyframe() { XCTFail("Standard mode requested a video keyframe") }
-  func reportDisplayNotice(_ message: String) { XCTFail(message) }
+  var onNotice: (String) -> Void = { XCTFail($0) }
+  func reportDisplayNotice(_ message: String) { onNotice(message) }
 }

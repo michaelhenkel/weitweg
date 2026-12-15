@@ -209,7 +209,20 @@ final class CanvasContainer: UIView {
     if let laptopMode {
       setLaptopMode(laptopMode == .keyboard ? .trackpad : .keyboard)
     } else {
+      if session.showKeyboard && keyboard.isFirstResponder {
+        // The entire pane is available after dismissal. The Mac can start
+        // changing modes in this input event, before UIKit moves the keyboard.
+        keyboardDestination = (.null, bounds)
+        update()
+      }
       session.showKeyboard.toggle()
+      // This action runs on the main actor outside a representable update.
+      // Start the keyboard transition in the tap that requested it.
+      if session.showKeyboard {
+        keyboard.becomeFirstResponder()
+      } else {
+        input.becomeFirstResponder()
+      }
     }
   }
 
