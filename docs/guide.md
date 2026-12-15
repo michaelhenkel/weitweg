@@ -94,6 +94,8 @@ During a rotation, fold or keyboard change, the desktop stays interactive. Until
 
 On an undivided screen, **Hide keyboard** sends the full-pane size during the tap. macOS can substitute a different mode for a narrow desktop. Once the Mac announces and draws that mode, Weitweg reports the size it actually received. A newer pane request can proceed on the changed announcement. The client remembers a backing density only after the Mac supplies the requested picture.
 
+When the docked keyboard and arrow keys shorten the desktop pane, Weitweg requests at least 600 logical points of desktop height, within the supported zoom and encoding limits. The width follows the pane’s aspect ratio. This gives Mac dialogs room for their fields and buttons. The slider shows the zoom available while typing. Hiding the keyboard restores the saved zoom. A keyboard in a separate hinge pane leaves the workspace size alone.
+
 **Match screen size** starts enabled for a new computer. At 100%, the target
 uses the pane's native density within the 4096-pixel longest-edge limit. The zoom
 range extends below 100% to show more workspace. Releasing the slider requests

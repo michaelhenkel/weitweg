@@ -202,7 +202,7 @@ impl Surface {
     }
     fn resize(&mut self, old: Size, new: Size, apple: bool) -> Result<(), Error> {
         self.replacing |= old != new;
-        if apple || self.replacing {
+        if apple || old != new {
             self.coverage = Some(Coverage::new(new)?);
         }
         self.decoder.resize(new)
@@ -451,7 +451,9 @@ impl FramebufferUpdates<'_> {
             self.subscription = None;
             self.send(WriteCommand::Request {
                 size: self.size,
-                incremental: !layout_changed && self.covered(),
+                // A standard RFB server can answer the full refresh with a second
+                // layout announcement and defer its dirty pixels to the next request.
+                incremental: !layout_changed && (!self.viewer.apple || self.covered()),
             })
             .await?;
         }

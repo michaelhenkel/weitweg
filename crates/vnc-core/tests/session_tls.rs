@@ -479,12 +479,22 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
                 ]
             );
             // Successful reply (reason 1, status 0) establishes the new size.
-            stream
-                .write_all(&[
-                    0, 0, 0, 1, 0, 1, 0, 0, 0, 4, 0, 2, 255, 255, 254, 204, 1, 0, 0, 0, 0, 0, 0,
-                    42, 0, 0, 0, 0, 0, 4, 0, 2, 0, 0, 0, 7,
-                ])
-                .await?;
+            let mut layout = [
+                0, 0, 0, 1, 0, 1, 0, 0, 0, 4, 0, 2, 255, 255, 254, 204, 1, 0, 0, 0, 0, 0, 0, 42, 0,
+                0, 0, 0, 0, 4, 0, 2, 0, 0, 0, 7,
+            ];
+            stream.write_all(&layout).await?;
+            // Read the pipelined request for the old extent, then the full refresh for the new one.
+            let mut request = [0; 10];
+            stream.read_exact(&mut request).await?;
+            stream.read_exact(&mut request).await?;
+            assert_eq!(request, [3, 0, 0, 0, 0, 0, 0, 4, 0, 2]);
+            // TigerVNC answers a full refresh with a layout-only update. It sends pixels
+            // on the next incremental request. Repeating the full refresh stalls the image.
+            layout[5] = 0;
+            stream.write_all(&layout).await?;
+            stream.read_exact(&mut request).await?;
+            assert_eq!(request, [3, 1, 0, 0, 0, 0, 0, 4, 0, 2]);
             // Two separate updates form the replacement desktop. Only the
             // completed surface may reach the renderer.
             for (row, color) in [(0, 20), (1, 55)] {
@@ -492,6 +502,9 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
                     .write_all(&[0, 0, 0, 1, 0, 0, 0, row, 0, 4, 0, 1, 0, 0, 0, 0])
                     .await?;
                 stream.write_all(&[color; 16]).await?;
+                if row == 0 {
+                    stream.write_all(&layout).await?;
+                }
             }
             // Wait for cancellation while allowing an already queued request.
             let mut buffer = [0; 64];
@@ -522,6 +535,8 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
             }
         );
         assert!(resized.patches.is_empty());
+        assert!(next_frame(&mut events).await?.patches.is_empty());
+        assert!(next_frame(&mut events).await?.patches.is_empty());
         let completed = next_frame(&mut events).await?;
         assert_eq!(completed.patches.len(), 1);
         let patch = &completed.patches[0];

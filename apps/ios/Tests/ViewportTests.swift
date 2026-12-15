@@ -5,6 +5,30 @@ import XCTest
 @testable import Weitweg
 
 final class ViewportTests: XCTestCase {
+  func testTypingWorkspaceUsesLogicalPointsAndStaysInsideTheVideoLimits() throws {
+    for size in [
+      CGSize(width: 951, height: 380), CGSize(width: 669, height: 510),
+      CGSize(width: 1200, height: 90),
+    ] {
+      let typing = try XCTUnwrap(
+        DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true, keyboardConstrained: true))
+      let full = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+      for zoom: CGFloat in [1, 3.61, 5] {
+        let mode = typing.displayMode(at: zoom)
+        let maximum = typing.pixels(at: typing.zoomRange.lowerBound)
+        XCTAssertGreaterThanOrEqual(mode.logical.height, min(600, maximum.height))
+        XCTAssertEqual(
+          mode.logical.width, mode.logical.height * size.width / size.height,
+          accuracy: 1 + size.width / size.height)
+        XCTAssertLessThanOrEqual(max(mode.pixels.width, mode.pixels.height), 4096)
+        XCTAssertLessThanOrEqual(mode.pixels.width * mode.pixels.height, 8_912_896)
+        if full.pixels(at: zoom).height >= 600 {
+          XCTAssertEqual(mode, full.displayMode(at: zoom))
+        }
+      }
+    }
+  }
+
   func testPaneResizesUseNegotiatedBackingAndLargerLayoutsCanRequestRetina() {
     var history = DesktopModeHistory()
     let tall = CGSize(width: 502, height: 714)

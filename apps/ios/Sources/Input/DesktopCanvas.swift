@@ -48,6 +48,7 @@ final class CanvasContainer: UIView {
     session?.sendKeystroke(symbol)
   }
   private var laptopMode: LaptopInputMode?
+  private var keyboardConstrained = false
   private var keyboardDestination: (frame: CGRect, bounds: CGRect)?
   private let session: SessionModel
   private var configuration: CanvasConfiguration
@@ -146,6 +147,7 @@ final class CanvasContainer: UIView {
     let upper = desktopFrame(
       regions.desktop,
       keyboard: keyboard.isFirstResponder && lower == nil ? keyboardLayoutGuide.layoutFrame : nil)
+    keyboardConstrained = upper.height < regions.desktop.height
     if upper != regions.desktop,
       keyboardLayoutGuide.layoutFrame.minY - upper.maxY >= KeyboardArrows.height
     {
@@ -252,25 +254,27 @@ final class CanvasContainer: UIView {
   }
 
   private func update() {
-    guard let renderer,
-      let pane = DesktopPane(
-        size: desktop.bounds.size, nativeScale: traitCollection.displayScale,
-        singleHEVCPicture: session.profile?.usesMacMedia == true)
+    guard let renderer else { return }
+    func pane(for size: CGSize, keyboardConstrained: Bool) -> DesktopPane? {
+      DesktopPane(
+        size: size, nativeScale: traitCollection.displayScale,
+        singleHEVCPicture: session.profile?.usesMacMedia == true,
+        keyboardConstrained: keyboardConstrained)
+    }
+    guard let current = pane(for: desktop.bounds.size, keyboardConstrained: keyboardConstrained)
     else { return }
     if fitGeneration != configuration.fitGeneration {
       renderer.viewport.fit()
       fitGeneration = configuration.fitGeneration
     }
     let destination = keyboardDestination.flatMap { keyboard -> DesktopPane? in
+      guard keyboard.bounds == bounds, laptopMode == nil else { return nil }
       let region = CanvasLayout.regions(
         in: bounds, division: reservedRegions(kind: .division).first?.frame)
-      guard region.trackpad == nil, keyboard.bounds == bounds else { return nil }
-      return DesktopPane(
-        size: desktopFrame(region.desktop, keyboard: keyboard.frame).size,
-        nativeScale: traitCollection.displayScale,
-        singleHEVCPicture: session.profile?.usesMacMedia == true)
+      let frame = desktopFrame(region.desktop, keyboard: keyboard.frame)
+      return pane(for: frame.size, keyboardConstrained: frame.height < region.desktop.height)
     }
-    session.display.layout(pane, destination: destination)
+    session.display.layout(current, destination: destination)
   }
 
   // UIKit focus changes can re-enter SwiftUI. Run them after the current

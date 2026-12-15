@@ -1,5 +1,20 @@
 # Weitweg engineering review
 
+## Keyboard sizing and VNC refresh in build 34
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `DesktopCanvas.swift`, `Viewport.swift`, `guide.md` | 4, 7–9, 13 | The settled keyboard layout and UIKit’s predicted end frame use the same sizing rule. When the keyboard shortens the desktop, the client requests 600 logical points of height within the zoom and encoding limits. Both axes use the same scale. The separate keyboard pane keeps its existing geometry. |
+| `SessionControlTests.swift`, `ViewportTests.swift`, `DesktopInteractionTests.swift` | 7–8, 11 | Tests cover the size request, mapping a touch to a dialog button position, restoring the saved zoom, and the single-picture HEVC limits. The landscape interaction test checks the received desktop dimensions, all four corners and a circular target before, during and after typing. |
+| `reader.rs`, `session_tls.rs` | 3–6, 11 | After a Standard VNC resize, the reader requests a full refresh once and then accepts incremental updates. A repeated announcement of the same size preserves coverage of pixels already received. The wire test reproduces a layout-only response followed by two partial updates. |
+| `Info.plist`, `playback-tests.md` | 11–12 | Build 34 includes both changes. The test instructions identify which checks require Apple Screen Sharing. |
+
+On the affected Mac, CoreGraphics reported a 790 × 316 logical display while the keyboard was open on the previous build. For a matching pane and zoom, the sizing test now requests 1502 × 600. Verification of the accepted native mode and the actual Passwords dialog on the physical Duo is pending.
+
+The iPhone 18 Pro Max landscape simulator connected to TigerVNC using TLS. Opening the keyboard changed its reported desktop from 718 × 330 to 2706 × 600. Closing the keyboard restored 718 × 330. The rendered circle measured 77 × 78, 38 × 38 and 77 × 78 pixels across the three states. This run exercised Standard VNC. The iPhone Duo simulator passed 62 app tests. A separate landscape interaction run on that simulator could not enter the required landscape layout.
+
+Rust formatting, Clippy with warnings denied and strict Swift formatting passed. The Rust workspace passed 80 tests with two environment-specific tests ignored. The signed iOS device archive passed signature verification. Xcode emitted its App Intents metadata warning.
+
 ## App Store build 32
 
 Reviewed the app metadata and `AppBundleTests` against rules 8, 9, 11 and 12. The Computers screen opens the developer’s GitHub Pages privacy policy. The bundle test checks HTTPS, the account hostname and the project path.

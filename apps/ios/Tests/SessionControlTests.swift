@@ -74,6 +74,48 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
+  func testLandscapeKeyboardKeepsRoomForDialogsAndRestoresSavedZoom() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = SessionPreferences(defaults: defaults)
+    preferences.zoom = 3.61
+    let display = SessionDisplay(preferences: preferences)
+    let host = DisplayHost()
+    display.host = host
+    let full = try XCTUnwrap(DesktopPane(size: CGSize(width: 951, height: 669), nativeScale: 3))
+    let compact = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 951, height: 380), nativeScale: 3, keyboardConstrained: true))
+    let original = full.pixels(at: preferences.zoom)
+    let typing = CGSize(width: 1502, height: 600)
+    display.receivedGeometry(
+      width: UInt16(original.width), height: UInt16(original.height), canResize: true,
+      requested: nil)
+    display.layout(full, destination: compact)
+    display.layout(compact, destination: nil)
+    XCTAssertEqual(host.commands, [.resize(width: 1502, height: 600)])
+    display.receivedGeometry(width: 1502, height: 600, canResize: true, requested: nil)
+    display.sourcePictureChanged(typing)
+    XCTAssertEqual(display.logicalSize, typing)
+    XCTAssertEqual(display.effectiveZoom, 1.9, accuracy: 0.001)
+    XCTAssertEqual(preferences.zoom, 3.61)
+    var viewport = Viewport()
+    viewport.resize(view: compact.size, remote: typing, displayScale: .resizing)
+    let bottomButton = CGPoint(x: typing.width / 2, y: 530)
+    let rect = viewport.desktopRect
+    let target = CGPoint(
+      x: rect.minX + bottomButton.x * viewport.pointScale,
+      y: rect.minY + bottomButton.y * viewport.pointScale)
+    XCTAssertTrue(CGRect(origin: .zero, size: compact.size).contains(target))
+    XCTAssertEqual(viewport.remotePoint(target).y, bottomButton.y, accuracy: 0.001)
+    display.layout(compact, destination: full)
+    display.layout(full, destination: nil)
+    XCTAssertEqual(
+      host.commands, [.resize(width: 1502, height: 600), .resize(width: 790, height: 556)])
+    XCTAssertEqual(display.effectiveZoom, preferences.zoom)
+  }
+
+  @MainActor
   func testKeyboardAnimationRequestsOnlyItsDestinationAndKeepsTheOldSourceDistinct() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

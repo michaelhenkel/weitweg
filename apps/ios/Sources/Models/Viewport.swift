@@ -3,15 +3,22 @@ import CoreGraphics
 /// A pane in UIKit points. Both framebuffer axes use the same density.
 struct DesktopPane: Equatable {
   static let supportedZoom: ClosedRange<CGFloat> = 0.5...5
+  // A shorter logical workspace can put macOS authentication fields below the display.
+  private static let minimumTypingHeight: CGFloat = 600
 
   let size: CGSize
   let nativeScale: CGFloat
   private let singleHEVCPicture: Bool
-  init?(size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false) {
+  private let keyboardConstrained: Bool
+  init?(
+    size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false,
+    keyboardConstrained: Bool = false
+  ) {
     guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
       nativeScale.isFinite, nativeScale > 0
     else { return nil }
     self.singleHEVCPicture = singleHEVCPicture
+    self.keyboardConstrained = keyboardConstrained
     self.size = size
     self.nativeScale = nativeScale
   }
@@ -24,7 +31,11 @@ struct DesktopPane: Equatable {
   }
   private var baseDensity: CGFloat { min(maximumDensity, nativeScale) }
   var zoomRange: ClosedRange<CGFloat> {
-    max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)...Self.supportedZoom.upperBound
+    let minimum = max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)
+    let maximum = Self.supportedZoom.upperBound
+    guard keyboardConstrained else { return minimum...maximum }
+    let typingZoom = size.height * baseDensity / Self.minimumTypingHeight
+    return minimum...max(minimum, min(maximum, typingZoom))
   }
 
   func presentationDensity(at zoom: CGFloat) -> CGFloat {

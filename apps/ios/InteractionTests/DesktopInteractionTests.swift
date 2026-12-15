@@ -551,47 +551,61 @@ final class DesktopInteractionTests: XCTestCase {
   func testLandscapeKeyboardKeepsMacWindowGeometry() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1")
     continueAfterFailure = false
+    let initialOrientation = XCUIDevice.shared.orientation
+    defer {
+      if initialOrientation != .unknown { XCUIDevice.shared.orientation = initialOrientation }
+    }
     let app = XCUIApplication()
+    configureSimulatorProfile(in: app)
     app.launchArguments += ["-remote.displayZoom", "4"]
     app.launch()
+    XCUIDevice.shared.orientation = .landscapeLeft
     try connectSavedMac(in: app, revealControls: false)
     let surface = app.descendants(matching: .any)["remote-input-surface"]
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(surface.waitForExistence(timeout: 20))
+    let landscape = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        MainActor.assumeIsolated { surface.frame.width > surface.frame.height }
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed)
     let full = surface.frame
     XCTAssertGreaterThan(full.width, full.height)
-    func settled(_ phase: String) throws {
+    func settled(_ phase: String, minimumHeight: Int = 1) throws -> String {
       let matches = XCTNSPredicateExpectation(
         predicate: NSPredicate { _, _ in
           MainActor.assumeIsolated {
             let size = surface.frame.size
-            let scale = XCUIScreen.main.screenshot().image.scale / 4
             let pixels =
               (surface.value as? String)?.components(separatedBy: " × ").compactMap(Int.init) ?? []
-            return pixels.count == 2 && abs(CGFloat(pixels[0]) - size.width * scale) <= 1
-              && abs(CGFloat(pixels[1]) - size.height * scale) <= 1
+            guard pixels.count == 2, pixels[1] >= minimumHeight, size.height > 0 else {
+              return false
+            }
+            let aspect = size.width / size.height
+            return abs(CGFloat(pixels[0]) - CGFloat(pixels[1]) * aspect) <= 1 + aspect
           }
         }, object: nil)
-      XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 18), .completed)
-      print(
-        "DUO_KEYBOARD \(phase) pane=\(surface.frame.size) desktop=\(surface.value as? String ?? "")"
-      )
+      let result = XCTWaiter.wait(for: [matches], timeout: 18)
+      let resolution = try XCTUnwrap(surface.value as? String)
+      print("DUO_KEYBOARD \(phase) pane=\(surface.frame.size) desktop=\(resolution)")
+      XCTAssertEqual(result, .completed, "\(phase) desktop \(resolution) in \(surface.frame.size)")
       try checkMacCorners(on: surface)
       _ = try checkMacCircle()
+      return resolution
     }
-    try settled("connected")
+    let original = try settled("connected")
     try revealControls(in: app)
     app.buttons["Keyboard"].tap()
     XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
     XCTAssertLessThan(surface.frame.maxY, full.maxY)
-    try settled("open")
+    _ = try settled("open", minimumHeight: 600)
     let contracted = surface.frame
     try revealControls(in: app)
     XCTAssertTrue(keyboard.exists)
     XCTAssertEqual(surface.frame, contracted)
     app.buttons["Hide keyboard"].tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-    try settled("closed")
+    XCTAssertEqual(try settled("closed"), original)
     XCTAssertEqual(surface.frame, full)
     try revealControls(in: app)
     tapDisconnect(in: app)
