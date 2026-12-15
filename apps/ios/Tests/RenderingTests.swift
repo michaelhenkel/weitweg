@@ -390,15 +390,15 @@ final class RenderingTests: XCTestCase {
   @MainActor
   func testMetalRejectsMalformedPixelStorage() async throws {
     let renderer = try DesktopRenderer(view: DesktopSurface())
-    do {
-      try await renderer.upload(
-        Frame(
-          width: 4, height: 4,
-          patches: [Patch(x: 0, y: 0, width: 4, height: 4, pixels: Data([1, 2]))], canResize: false)
-      )
-      XCTFail("Malformed pixel storage was accepted")
-    } catch RenderError.invalidFrame {
-      // The renderer must reject invalid input before submitting GPU commands.
+    for patch in [
+      Patch(x: 0, y: 0, width: 4, height: 4, pixels: Data([1, 2])),
+      Patch(x: 0, y: 0, width: 0, height: 1, pixels: Data()),
+      Patch(x: 4, y: 0, width: 1, height: 1, pixels: Data(repeating: 0, count: 4)),
+    ] {
+      do {
+        try await renderer.upload(Frame(width: 4, height: 4, patches: [patch], canResize: false))
+        XCTFail("Malformed patch was accepted")
+      } catch RenderError.invalidFrame {}
     }
   }
 }

@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import selectors
 import socket
 import ssl
 import statistics
@@ -83,32 +84,50 @@ def handshake(connection):
         raise ValueError("Client did not negotiate ZRLE")
 
 
-def serve(listener, tls, recording, frame_count, loops):
+def serve(listener, cancelled, tls, recording, frame_count, loops):
+    with selectors.DefaultSelector() as ready:
+        ready.register(listener, selectors.EVENT_READ)
+        ready.register(cancelled, selectors.EVENT_READ)
+        events = ready.select(timeout=60)
+        if not events or any(key.fileobj is cancelled for key, _ in events):
+            raise TimeoutError("Replay client did not connect")
+    with listener.accept()[0] as sock:
+        sock.settimeout(20)
+        with tls.wrap_socket(sock, server_side=True) as connection:
+            return send_clip(connection, recording, frame_count, loops)
+
+
+def host_uptime():
+    # QuartzCore timestamps use Mach absolute time. Older macOS Python builds
+    # subtract a process-specific origin from time.monotonic().
+    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
+
+def send_clip(connection, recording, frame_count, loops):
     sent = []
-    with listener.accept()[0] as sock, tls.wrap_socket(sock, server_side=True) as connection:
-        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        connection.settimeout(20)
-        handshake(connection)
-        for index in range(frame_count * loops):
-            if receive(connection, 10)[0] != 3:
-                raise ValueError("Expected a framebuffer request")
-            if index % frame_count == 0:
-                recording.seek(0)
-            length = int.from_bytes(recording.read(4), "big")
-            body = recording.read(length)
-            if index == 0:
-                body = b"\x78\x01" + body
-                start = time.monotonic()
-                epoch = time.time()
-            packet = struct.pack(">BBHHHHHiI", 0, 0, 1, 0, 0, WIDTH, HEIGHT, 16, len(body)) + body
-            delay = start + index / RATE - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            sent.append(time.time())
-            connection.sendall(packet)
-        # Keep the last framebuffer visible until the test observes its draw.
-        while connection.recv(4096):
-            pass
+    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    connection.settimeout(20)
+    handshake(connection)
+    for index in range(frame_count * loops):
+        if receive(connection, 10)[0] != 3:
+            raise ValueError("Expected a framebuffer request")
+        if index % frame_count == 0:
+            recording.seek(0)
+        length = int.from_bytes(recording.read(4), "big")
+        body = recording.read(length)
+        if index == 0:
+            body = b"\x78\x01" + body
+            start = host_uptime()
+            epoch = start
+        packet = struct.pack(">BBHHHHHiI", 0, 0, 1, 0, 0, WIDTH, HEIGHT, 16, len(body)) + body
+        delay = start + index / RATE - host_uptime()
+        if delay > 0:
+            time.sleep(delay)
+        sent.append(host_uptime())
+        connection.sendall(packet)
+    # Keep the last framebuffer visible until the test observes its draw.
+    while connection.recv(4096):
+        pass
     return sent, epoch
 
 
@@ -136,24 +155,31 @@ def replay(args, directory, recording):
              "-derivedDataPath", "build/DerivedData", "COMPILER_INDEX_STORE_ENABLE=NO",
              "-parallel-testing-enabled", "NO", "-only-testing:WeitwegTests/VideoReplayTests"]
     subprocess.run([*build, "build-for-testing"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-    with socket.socket() as listener, concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
+    cancel_read, cancel_write = socket.socketpair()
+    with cancel_read, cancel_write, socket.socket() as listener, concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(60)
-        server = worker.submit(serve, listener, tls, recording, args.frames, args.loops)
+        server = worker.submit(serve, listener, cancel_read, tls, recording, args.frames, args.loops)
         environment = dict(os.environ,
                            TEST_RUNNER_REMOTE_VIDEO_PORT=str(listener.getsockname()[1]),
                            TEST_RUNNER_REMOTE_VIDEO_CA=certificate.read_text(),
                            TEST_RUNNER_REMOTE_VIDEO_FRAMES=str(args.frames * args.loops))
-        result = subprocess.run([*build, "test-without-building"], cwd=ROOT, env=environment,
-                                capture_output=True, text=True)
-        if result.returncode:
-            raise RuntimeError(result.stdout[-3000:] + result.stderr[-1000:])
+        try:
+            result = subprocess.run([*build, "test-without-building"], cwd=ROOT, env=environment,
+                                    capture_output=True, text=True)
+            if result.returncode:
+                raise RuntimeError(f"xcodebuild test-without-building exited with {result.returncode}")
+        finally:
+            cancel_write.shutdown(socket.SHUT_WR)
         sent, epoch = server.result()
     samples = [(int(n) - 1, float(draw), float(received)) for n, draw, received in
                re.findall(r"^VIDEO_DRAW (\d+) ([\d.]+) ([\d.]+)$", result.stdout, re.MULTILINE)]
     if not samples or samples[-1][0] + 1 != len(sent):
         raise ValueError("Missing final GPU completion")
+    finished = host_uptime()
+    if any(not sent[i] <= received <= draw <= finished for i, draw, received in samples):
+        raise ValueError("Server, decoder and GPU timestamps must share the host uptime clock")
     elapsed = samples[-1][1] - epoch
     print(f"GPU completed {len(samples)}/{len(sent)} distinct frames in {elapsed:.2f} s "
           f"({len(samples) / elapsed:.2f} fps)")

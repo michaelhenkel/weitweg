@@ -23,6 +23,10 @@ impl Coverage {
 
     /// The decoder validates rectangle bounds before publication.
     pub(crate) fn record(&mut self, rect: Rect) -> bool {
+        debug_assert!(rect.validate(self.size).is_ok());
+        if self.missing == 0 {
+            return true;
+        }
         let width = usize::from(rect.width);
         let height = usize::from(rect.height);
         if rect.width == self.size.width && rect.height == self.size.height {

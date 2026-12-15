@@ -14,10 +14,7 @@ use aes::{
 use bytes::{Buf, Bytes, BytesMut};
 use futures_util::StreamExt;
 use rand::{RngCore, rngs::OsRng};
-use rsa::{
-    Pkcs1v15Encrypt, RsaPublicKey, pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey,
-    traits::PublicKeyParts,
-};
+use rsa::{PublicKey, pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -33,17 +30,37 @@ use zeroize::Zeroizing;
 
 use crate::{config::Config, error::Error, protocol, transport::Transport};
 
+// Apple command 18 requests full stream encryption. Command 10 selects shared or absolute control.
+// RFB security type 33, RSA1 key agreement, version 1.
+const REQUEST_RSA_KEY: &[u8] = &[33, 0, 0, 0, 10, 1, 0, b'R', b'S', b'A', b'1', 0, 0, 0, 0];
+// SetEncryption phase 2 acknowledges the stream key before switching the codec.
+const ACCEPT_STREAM_KEY: &[u8] = &[18, 0, 0, 2, 0, 1, 0, 0];
+// SinkWriter submits each write as one encrypted record.
+const MAX_RECORD_WRITE_BYTES: usize = 1024 * 1024;
+pub(crate) const REQUEST_STREAM_ENCRYPTION: &[u8] = &[18, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1];
+pub(crate) const RELEASE_CONTROL: &[u8] = &[10, 0, 0, 1];
+pub(crate) const CLAIM_CONTROL: &[u8] = &[10, 0, 0, 2];
+
+pub(crate) struct AppleSession {
+    pub(crate) input: InputCipher,
+    pub(crate) capabilities: AppleCapabilities,
+}
+
 pub(crate) struct InputCipher {
     cipher: Option<Aes128>,
+    last_pointer: Option<std::time::Instant>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AppleCapabilities {
     precise_scroll: bool,
     pub(crate) virtual_display: bool,
     pub(crate) auto_updates: bool,
     pub(crate) media_peer: Option<std::net::SocketAddr>,
     pub(crate) absolute_control: bool,
-    last_pointer: Option<std::time::Instant>,
 }
 
-impl InputCipher {
+impl AppleCapabilities {
     pub(crate) fn scroll(
         &self,
         point: (u16, u16),
@@ -55,12 +72,14 @@ impl InputCipher {
         }
         let mut message = [0; 58];
         message[..8].copy_from_slice(&[23, 0, 0, 54, 0, 1, 0, 11]);
+        // Discrete wheel ticks, fixed-point deltas, then integral point deltas.
         message[8..10].copy_from_slice(&(delta.0 / 16).to_be_bytes());
         message[10..12].copy_from_slice(&(delta.1 / 16).to_be_bytes());
         message[14..18].copy_from_slice(&(i32::from(delta.0) * 4096).to_be_bytes());
         message[18..22].copy_from_slice(&(i32::from(delta.1) * 4096).to_be_bytes());
         message[26..30].copy_from_slice(&i32::from(delta.0).to_be_bytes());
         message[30..34].copy_from_slice(&i32::from(delta.1).to_be_bytes());
+        // Gesture phase, continuous-wheel flag, axis count and pointer location.
         message[41] = match phase {
             crate::model::ScrollPhase::Began => 1,
             crate::model::ScrollPhase::Changed => 2,
@@ -73,6 +92,9 @@ impl InputCipher {
         message[56..58].copy_from_slice(&point.1.to_be_bytes());
         Some(message)
     }
+}
+
+impl InputCipher {
     pub(crate) fn key(&self, keysym: u32, pressed: bool) -> Option<[u8; 18]> {
         let mut block = [0; 16];
         block[0] = 255;
@@ -120,9 +142,7 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     if !methods.contains(&33) {
         return Err(Error::Security);
     }
-    stream
-        .write_all(&[33, 0, 0, 0, 10, 1, 0, b'R', b'S', b'A', b'1', 0, 0, 0, 0])
-        .await?;
+    stream.write_all(REQUEST_RSA_KEY).await?;
     let length = stream.read_u32().await? as usize;
     if !(7..=8192).contains(&length) {
         return Err(Error::InvalidMessage);
@@ -174,10 +194,9 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     if config.high_performance {
         setup.extend_from_slice(&crate::media::viewer_info());
     }
+    setup.extend_from_slice(REQUEST_STREAM_ENCRYPTION);
     if config.high_performance {
-        setup.extend_from_slice(&[18, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 10, 0, 0, 1]);
-    } else {
-        setup.extend_from_slice(&[18, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1]);
+        setup.extend_from_slice(RELEASE_CONTROL);
     }
     if !config.high_performance {
         stream.write_all(&setup).await?;
@@ -194,7 +213,7 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     }
     if capabilities[5] & 4 != 0 {
         if !config.high_performance {
-            return Err(Error::Unsupported);
+            return Err(Error::ConsoleSelectionRequired);
         }
         select_console(&mut stream).await?;
     }
@@ -209,18 +228,22 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     request[8..].copy_from_slice(&size.height.to_be_bytes());
     stream.write_all(&request).await?;
     let (stream_key, iv) = read_encryption_key(&mut stream, &session_key).await?;
-    stream.write_all(&[18, 0, 0, 2, 0, 1, 0, 0]).await?;
-    let input = InputCipher {
-        cipher: (capabilities[8] & 0x80 != 0).then(|| Aes128::new(stream_key.as_ref().into())),
-        media_peer: config
-            .high_performance
-            .then(|| stream.peer_addr())
-            .transpose()?,
-        auto_updates: capabilities[7] & 0x40 != 0, // Command 9, MSB-first bitmap.
-        virtual_display: capabilities[9] & 0x04 != 0,
-        absolute_control: capabilities[5] & 3 == 2,
-        precise_scroll: capabilities[8] & 1 != 0,
-        last_pointer: None,
+    stream.write_all(ACCEPT_STREAM_KEY).await?;
+    let apple = AppleSession {
+        input: InputCipher {
+            cipher: (capabilities[8] & 0x80 != 0).then(|| Aes128::new(stream_key.as_ref().into())),
+            last_pointer: None,
+        },
+        capabilities: AppleCapabilities {
+            media_peer: config
+                .high_performance
+                .then(|| stream.peer_addr())
+                .transpose()?,
+            auto_updates: capabilities[7] & 0x40 != 0, // Command 9, MSB-first bitmap.
+            virtual_display: capabilities[9] & 0x04 != 0,
+            absolute_control: capabilities[5] & 3 == 2,
+            precise_scroll: capabilities[8] & 1 != 0,
+        },
     };
     let codec = RecordCodec::new(&stream_key, &iv);
     let framed = Framed::new(stream, codec);
@@ -232,7 +255,7 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     Ok(Transport {
         stream: Box::new(transport),
         initial_size: Some(size),
-        apple_input: Some(input),
+        apple: Some(apple),
     })
 }
 
@@ -269,19 +292,12 @@ fn authentication(
     username: &str,
     password: &str,
 ) -> Result<(Vec<u8>, Zeroizing<[u8; 16]>), Error> {
-    if username.is_empty()
-        || username.len() > 63
-        || password.len() > 63
-        || username.contains('\0')
-        || password.contains('\0')
-    {
-        return Err(Error::Configuration);
-    }
-    let public_key = match RsaPublicKey::from_public_key_der(der) {
+    crate::config::validate_credentials(crate::config::Security::Apple, username, password)?;
+    let public_key = match PublicKey::from_public_key_der(der) {
         Ok(key) => key,
-        Err(_) => RsaPublicKey::from_pkcs1_der(der).map_err(|_| Error::Security)?,
+        Err(_) => PublicKey::from_pkcs1_der(der).map_err(|_| Error::Security)?,
     };
-    if !(2048..=8192).contains(&public_key.n().bits()) {
+    if !(2048..=8192).contains(&public_key.n().bit_width()) {
         return Err(Error::Security);
     }
     let mut key = Zeroizing::new([0; 16]);
@@ -289,7 +305,7 @@ fn authentication(
         .try_fill_bytes(key.as_mut())
         .map_err(|_| Error::Worker)?;
     let encrypted_key = public_key
-        .encrypt(&mut OsRng, Pkcs1v15Encrypt, key.as_ref())
+        .pkcs1v15_encrypt(key.as_ref())
         .map_err(|_| Error::Security)?;
     let mut credentials = Zeroizing::new([0; 128]);
     OsRng
@@ -385,7 +401,7 @@ impl RecordCodec {
 impl Encoder<Bytes> for RecordCodec {
     type Error = io::Error;
     fn encode(&mut self, data: Bytes, output: &mut BytesMut) -> io::Result<()> {
-        if data.len() > crate::model::MAX_TEXT_BYTES {
+        if data.len() > MAX_RECORD_WRITE_BYTES {
             return Err(Self::invalid());
         }
         for chunk in data.chunks(65498) {

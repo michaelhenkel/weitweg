@@ -1,9 +1,17 @@
 use std::{sync::Arc, time::Duration};
 
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{
+    ClientConfig, RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use zeroize::Zeroizing;
 
 use crate::error::Error;
+
+const MAX_HOST_BYTES: usize = 253;
+const MAX_CREDENTIAL_BYTES: usize = 1024;
+const MAX_APPLE_FIELD_BYTES: usize = 63;
+const MAX_CA_BYTES: usize = 1024 * 1024;
 
 /// The security negotiation is explicit and never falls back to plaintext.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +21,7 @@ pub enum Security {
     Tls,
 }
 
-/// Passwords are zeroed on drop and intentionally do not implement Debug.
+/// Password bytes are zeroed on drop. The username is ordinary text.
 pub struct Credentials {
     pub username: String,
     pub password: Zeroizing<String>,
@@ -36,26 +44,23 @@ pub struct Config {
 impl Config {
     pub fn validate(&self) -> Result<(), Error> {
         if self.host.trim().is_empty()
-            || self.host.len() > 253
-            || self.host.chars().any(char::is_whitespace)
+            || self.host.len() > MAX_HOST_BYTES
+            || self
+                .host
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
             || self.port == 0
             || (self.high_performance && self.security != Security::Apple)
-            || self.credentials.username.len() > 1024
-            || self.credentials.password.len() > 1024
             || self.connect_timeout.is_zero()
             || self.message_timeout.is_zero()
         {
             return Err(Error::Configuration);
         }
-        if self.security == Security::Apple
-            && (self.credentials.username.is_empty()
-                || self.credentials.username.len() > 63
-                || self.credentials.password.len() > 63
-                || self.credentials.username.contains('\0')
-                || self.credentials.password.contains('\0'))
-        {
-            return Err(Error::Configuration);
-        }
+        validate_credentials(
+            self.security,
+            &self.credentials.username,
+            &self.credentials.password,
+        )?;
         if let Some(key) = &self.trusted_server_key
             && (key.len() != 64
                 || !key
@@ -68,15 +73,61 @@ impl Config {
     }
 }
 
+/// Check only constraints known before the server chooses an authentication method.
+pub fn validate_credentials(
+    security: Security,
+    username: &str,
+    password: &str,
+) -> Result<(), Error> {
+    let valid = match security {
+        Security::Apple => {
+            !username.is_empty()
+                && username.len() <= MAX_APPLE_FIELD_BYTES
+                && password.len() <= MAX_APPLE_FIELD_BYTES
+                && !username.contains('\0')
+                && !password.contains('\0')
+        }
+        Security::Tls => {
+            password.len() <= 8 && password.is_ascii() && username.len() <= MAX_CREDENTIAL_BYTES
+        }
+        Security::VeNCrypt => {
+            username.len() <= MAX_CREDENTIAL_BYTES && password.len() <= MAX_CREDENTIAL_BYTES
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::Configuration)
+    }
+}
+
+/// Connection setup accepts only options checked at the session boundary.
+pub(crate) struct ValidatedConfig(Config);
+
+impl TryFrom<Config> for ValidatedConfig {
+    type Error = Error;
+    fn try_from(config: Config) -> Result<Self, Error> {
+        config.validate()?;
+        Ok(Self(config))
+    }
+}
+
+impl std::ops::Deref for ValidatedConfig {
+    type Target = Config;
+    fn deref(&self) -> &Config {
+        &self.0
+    }
+}
+
 /// Web PKI roots plus optional user-imported CA certificates; hostname and
 /// certificate validation remain enabled for both sources of trust.
 pub fn tls_config(ca_pem: &[u8]) -> Result<Arc<ClientConfig>, Error> {
-    if ca_pem.len() > 1024 * 1024 {
+    if ca_pem.len() > MAX_CA_BYTES {
         return Err(Error::Limit);
     }
     let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let mut count = 0;
-    for cert in rustls_pemfile::certs(&mut std::io::Cursor::new(ca_pem)) {
+    for cert in CertificateDer::pem_slice_iter(ca_pem) {
         roots
             .add(cert.map_err(|_| Error::Certificate)?)
             .map_err(|_| Error::Certificate)?;

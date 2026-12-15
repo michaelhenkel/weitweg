@@ -203,8 +203,7 @@ struct SessionDrawer: View {
             .foregroundStyle(.secondary).monospacedDigit()
           Spacer()
           Button {
-            session.commitZoom(1)
-            session.fitGeneration += 1
+            session.fit()
           } label: {
             Text("Fit").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }
@@ -307,7 +306,7 @@ struct SessionDrawer: View {
       }.buttonStyle(.borderless)
     }
     Section("Keys and shortcuts") {
-      ForEach(Self.keys, id: \.0) { label, keys in
+      ForEach(Self.keys(forMac: session.profile?.security == .apple), id: \.0) { label, keys in
         Button(label) {
           for key in keys { session.send(.key(keysym: key, pressed: true)) }
           for key in keys.reversed() { session.send(.key(keysym: key, pressed: false)) }
@@ -316,12 +315,24 @@ struct SessionDrawer: View {
     }
   }
 
-  private static let keys: [(String, [UInt32])] = [
-    ("Escape", [0xff1b]), ("Tab", [0xff09]), ("Return", [0xff0d]),
-    ("Copy", [0xffe7, 0x63]), ("Paste", [0xffe7, 0x76]), ("Undo", [0xffe7, 0x7a]),
-    ("Switch app", [0xffe7, 0xff09]), ("Spotlight", [0xffe7, 0x20]),
-    ("Force Quit", [0xffe7, 0xffe9, 0xff1b]), ("Control-Alt-Delete", [0xffe3, 0xffe9, 0xffff]),
-  ]
+  static func keys(forMac mac: Bool) -> [(String, [UInt32])] {
+    let command: UInt32 = 0xffe7
+    let control: UInt32 = 0xffe3
+    let alt: UInt32 = 0xffe9
+    let escape: UInt32 = 0xff1b
+    let tab: UInt32 = 0xff09
+    let modifier = mac ? command : control
+    var keys: [(String, [UInt32])] = [
+      ("Escape", [escape]), ("Tab", [tab]), ("Return", [0xff0d]),
+      ("Copy", [modifier, 0x63]), ("Paste", [modifier, 0x76]), ("Undo", [modifier, 0x7a]),
+      ("Switch app", [mac ? command : alt, tab]),
+    ]
+    if mac {
+      keys += [("Spotlight", [command, 0x20]), ("Force Quit", [command, alt, escape])]
+    }
+    keys.append(("Control-Alt-Delete", [control, alt, 0xffff]))
+    return keys
+  }
 
   @ViewBuilder private var gestures: some View {
     Section("Desktop") {

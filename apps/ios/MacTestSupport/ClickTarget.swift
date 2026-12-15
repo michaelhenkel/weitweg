@@ -249,5 +249,14 @@ let displayObserver = NotificationCenter.default.addObserver(
     if showsPanel { panel.orderFront(nil) }
   }
 }
+let quitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+  if event.keyCode == 53
+    || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "q")
+  {
+    application.terminate(nil)
+    return nil
+  }
+  return event
+}
 application.activate()
 application.run()

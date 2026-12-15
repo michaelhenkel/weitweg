@@ -1,5 +1,5 @@
 //! Native macOS High Performance media on the authenticated control peer.
-//! See docs/vnc-third-party.md for the negotiation format.
+//! Wire-format references and the pinned upstream revision are in THIRD_PARTY_NOTICES.md.
 mod feedback;
 mod offer;
 mod profile;
@@ -39,6 +39,13 @@ pub(crate) fn viewer_info() -> [u8; 66] {
     data
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    AwaitingPicture,
+    RestartRequested,
+    Playing,
+}
+
 pub(crate) struct Media {
     visibility: tokio::sync::watch::Receiver<bool>,
     peer: SocketAddr,
@@ -53,9 +60,8 @@ pub(crate) struct Media {
     deadline: time::Instant,
     display: tokio::sync::watch::Receiver<bool>,
     recovery_at: time::Instant,
-    restart_requested: bool,
+    presentation: Presentation,
     can_resize: bool,
-    playing: bool,
 }
 
 impl Media {
@@ -78,9 +84,8 @@ impl Media {
             deadline: time::Instant::now() + startup_timeout,
             display: tokio::sync::watch::channel(false).1,
             recovery_at: time::Instant::now(),
-            restart_requested: false,
+            presentation: Presentation::AwaitingPicture,
             can_resize: false,
-            playing: false,
         }
     }
 
@@ -176,9 +181,19 @@ impl Media {
         self.handoff.accepted.cancel();
         let mut previous = [None, None];
         while let Some(result) = self.tasks.join_next().await {
-            let (kind, input) = result.map_err(|_| Error::Worker)??;
+            let (kind, input) = match result.map_err(|_| Error::Worker)? {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tracing::debug!(event = "retired_media_receiver", category = %error);
+                    continue;
+                }
+            };
             let index = usize::from(kind == MediaKind::Video);
-            if input.socket.peer_addr()?.port() == ports[index] {
+            if input
+                .socket
+                .peer_addr()
+                .is_ok_and(|addr| addr.port() == ports[index])
+            {
                 previous[index] = Some(input);
             }
         }
@@ -193,7 +208,9 @@ impl Media {
             })
             .await
             .map_err(|_| Error::Closed)?;
-        self.playing = false;
+        if self.presentation == Presentation::Playing {
+            self.presentation = Presentation::AwaitingPicture;
+        }
         self.deadline = time::Instant::now() + self.startup_timeout;
         self.recovery_at = time::Instant::now() + Duration::from_secs(1);
         let (path_tx, path_rx) = mpsc::channel(1);
@@ -236,14 +253,13 @@ impl Media {
                         let now = time::Instant::now();
                         self.deadline = now + self.startup_timeout;
                         self.recovery_at = now + Duration::from_secs(1);
-                        self.restart_requested = false;
+                        self.presentation = Presentation::AwaitingPicture;
                         if started {
-                            self.playing = false;
                             self.handoff.playback.request_keyframe();
                         }
                     }
                 }
-                value = sample, if visible && self.playing && self.answered => {
+                value = sample, if visible && self.presentation == Presentation::Playing && self.answered => {
                     let value = value.ok_or(Error::Worker)?;
                     if value.is_recent(time::Instant::now()) && let Some(mode) = self.selection.observe(value) {
                         tracing::info!(event = "vnc_media_profile_requested", ?mode);
@@ -254,11 +270,11 @@ impl Media {
                         return self.configuration_offer(mode);
                     }
                 }
-                () = time::sleep_until(self.deadline), if visible && !self.playing => {
-                    if self.restart_requested || !self.answered {
+                () = time::sleep_until(self.deadline), if visible && self.presentation != Presentation::Playing => {
+                    if self.presentation == Presentation::RestartRequested || !self.answered {
                         return Err(Error::MediaUnavailable);
                     }
-                    self.restart_requested = true;
+                    self.presentation = Presentation::RestartRequested;
                     self.deadline = time::Instant::now() + self.startup_timeout;
                     tracing::info!(event = "vnc_media_restart_requested");
                     // SetEncryption would rotate the TCP record cipher. Renegotiate
@@ -268,15 +284,17 @@ impl Media {
                 }
                 result = self.display.changed(), if started => {
                     result.map_err(|_| Error::Closed)?;
-                    self.playing = *self.display.borrow_and_update();
-                    if self.playing {
-                        self.restart_requested = false;
+                    if *self.display.borrow_and_update() {
+                        self.presentation = Presentation::Playing;
                     } else {
+                        if self.presentation == Presentation::Playing {
+                            self.presentation = Presentation::AwaitingPicture;
+                        }
                         self.deadline = time::Instant::now() + self.startup_timeout;
                         self.recovery_at = time::Instant::now() + Duration::from_secs(1);
                     }
                 }
-                () = time::sleep_until(self.recovery_at), if visible && !self.playing && started => {
+                () = time::sleep_until(self.recovery_at), if visible && self.presentation != Presentation::Playing && started => {
                     self.handoff.playback.recovery.notify_one();
                     self.recovery_at = time::Instant::now() + Duration::from_secs(1);
                 }
@@ -347,7 +365,7 @@ mod tests {
         let (_samples, path) = mpsc::channel(1);
         media.path = Some(path);
         media.display = media.handoff.playback.displayed.subscribe();
-        media.playing = true;
+        media.presentation = Presentation::Playing;
         media.answered = true;
         media.configuration_offer(profile::ScreenMode::Full)?;
         assert!(

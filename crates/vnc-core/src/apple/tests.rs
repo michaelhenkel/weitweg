@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures_util::SinkExt;
-use rsa::{RsaPrivateKey, pkcs8::EncodePublicKey};
+use rsa::{PrivateKey, pkcs8::EncodePublicKey};
 use tokio::{net::TcpListener, time::timeout};
 
 use super::*;
@@ -68,12 +68,12 @@ async fn trust_is_required_before_credentials_and_changed_keys_are_rejected() ->
             }
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
         });
-        let error = crate::transport::connect(&config(port, None)?)
+        let error = crate::transport::connect(&config(port, None)?.try_into()?)
             .await
             .err()
             .ok_or("expected trust error")?;
         assert!(matches!(error, Error::TrustRequired { fingerprint } if fingerprint.len() == 64));
-        let error = crate::transport::connect(&config(port, Some("0".repeat(64)))?)
+        let error = crate::transport::connect(&config(port, Some("0".repeat(64)))?.try_into()?)
             .await
             .err()
             .ok_or("expected identity error")?;
@@ -86,7 +86,7 @@ async fn trust_is_required_before_credentials_and_changed_keys_are_rejected() ->
 
 async fn authenticated_viewer(
     listener: &TcpListener,
-    private: RsaPrivateKey,
+    private: PrivateKey,
     der: &[u8],
     high_performance: bool,
 ) -> TestResult<Framed<TcpStream, RecordCodec>> {
@@ -100,7 +100,7 @@ async fn authenticated_viewer(
     assert_eq!(&auth[136..138], &[0, 1]);
     let key = tokio::task::spawn_blocking(move || {
         private
-            .decrypt(Pkcs1v15Encrypt, &auth[138..])
+            .pkcs1v15_decrypt(&auth[138..])
             .map(|key| (key, auth))
     })
     .await??;
@@ -176,7 +176,8 @@ async fn write_server_init(socket: &mut TcpStream) -> TestResult {
 
 #[tokio::test]
 async fn high_performance_reconnects_when_the_mac_releases_its_stream() -> TestResult {
-    let private = tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut OsRng, 2048)).await??;
+    let private =
+        tokio::task::spawn_blocking(|| PrivateKey::new(&mut getrandom::SysRng, 2048)).await??;
     let der = private
         .to_public_key()
         .to_public_key_der()?
@@ -270,7 +271,8 @@ async fn high_performance_reconnects_when_the_mac_releases_its_stream() -> TestR
 
 #[tokio::test]
 async fn mac_authentication_encrypted_desktop_and_input() -> TestResult {
-    let private = tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut OsRng, 2048)).await??;
+    let private =
+        tokio::task::spawn_blocking(|| PrivateKey::new(&mut getrandom::SysRng, 2048)).await??;
     let public = private.to_public_key().to_public_key_der()?;
     let der = public.as_bytes().to_vec();
     let fingerprint = Sha256::digest(&der)
@@ -340,8 +342,7 @@ async fn mac_authentication_encrypted_desktop_and_input() -> TestResult {
 async fn reads_identity_from_builtin_screen_sharing_without_authenticating() -> TestResult {
     let mut configuration = config(std::env::var("VNC_TEST_PORT")?.parse()?, None)?;
     configuration.host = std::env::var("VNC_TEST_HOST")?;
-    configuration.validate()?;
-    let error = crate::transport::connect(&configuration)
+    let error = crate::transport::connect(&configuration.try_into()?)
         .await
         .err()
         .ok_or("identity approval was bypassed")?;
@@ -362,11 +363,6 @@ fn pointer_message_uses_negotiated_cipher_and_native_button_order() -> TestResul
     let cipher = Aes128::new((&[1; 16]).into());
     let mut input = InputCipher {
         cipher: Some(cipher.clone()),
-        precise_scroll: false,
-        virtual_display: false,
-        auto_updates: false,
-        media_peer: None,
-        absolute_control: false,
         last_pointer: None,
     };
     let mut message = input
@@ -399,19 +395,20 @@ async fn first_click_scopes_native_control_to_one_ordered_button_sequence() -> T
             tx.send(WriteCommand::Input(Command::Click {
                 x: 72,
                 y: 45,
-                button: 1,
+                button: crate::model::PointerButton::Primary,
             }))
             .await?;
         }
         drop(tx);
-        let input = InputCipher {
-            media_peer: None,
-            cipher: None,
-            precise_scroll: false,
-            virtual_display: false,
-            auto_updates: false,
-            absolute_control,
-            last_pointer: None,
+        let input = AppleSession {
+            input: InputCipher {
+                cipher: None,
+                last_pointer: None,
+            },
+            capabilities: AppleCapabilities {
+                absolute_control,
+                ..Default::default()
+            },
         };
         crate::protocol::write_loop(
             writer,
@@ -451,26 +448,27 @@ async fn trackpad_stroke_claims_motion_and_restores_shared_control() -> TestResu
         Command::Pointer {
             x: 71,
             y: 24,
-            buttons: 0,
+            buttons: crate::model::PointerButtons::RELEASED,
         },
         Command::Pointer {
             x: 82,
             y: 26,
-            buttons: 0,
+            buttons: crate::model::PointerButtons::RELEASED,
         },
         Command::PointerControl { active: false },
     ] {
         tx.send(WriteCommand::Input(command)).await?;
     }
     drop(tx);
-    let apple = InputCipher {
-        media_peer: None,
-        cipher: None,
-        precise_scroll: false,
-        virtual_display: false,
-        auto_updates: false,
-        absolute_control: true,
-        last_pointer: None,
+    let apple = AppleSession {
+        input: InputCipher {
+            cipher: None,
+            last_pointer: None,
+        },
+        capabilities: AppleCapabilities {
+            absolute_control: true,
+            ..Default::default()
+        },
     };
     crate::protocol::write_loop(
         writer,
@@ -684,14 +682,15 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         visibility: tokio::sync::watch::channel(true).1,
         finishing: tokio_util::sync::CancellationToken::new(),
     };
-    let input = InputCipher {
-        cipher: None,
-        precise_scroll: false,
-        virtual_display: true,
-        auto_updates: false,
-        media_peer: None,
-        absolute_control: false,
-        last_pointer: None,
+    let input = AppleSession {
+        input: InputCipher {
+            cipher: None,
+            last_pointer: None,
+        },
+        capabilities: AppleCapabilities {
+            virtual_display: true,
+            ..Default::default()
+        },
     };
     let deadline = Duration::from_secs(1);
     tx.send(WriteCommand::Input(Command::Resize(size))).await?;

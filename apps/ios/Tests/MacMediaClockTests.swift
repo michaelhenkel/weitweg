@@ -24,23 +24,6 @@ final class MacMediaClockTests: XCTestCase {
     XCTAssertThrowsError(try PacketBatch(payload: Data([0]), lengths: []).datagrams())
   }
 
-  func testConcurrentProfileEditsMergeByID() async throws {
-    let suite = "RemoteStoreTest." + UUID().uuidString
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-    let store = ProfileStore(suiteName: suite)
-    let a = ComputerProfile(name: "First", host: "first.invalid")
-    let b = ComputerProfile(name: "Second", host: "second.invalid")
-    let updates = try await store.updates()
-    async let first: Void = store.upsert(a)
-    async let second: Void = store.upsert(b)
-    _ = try await (first, second)
-    var reader = updates.makeAsyncIterator()
-    let published = await reader.next()
-    XCTAssertEqual(Set(published?.map(\.id) ?? []), [a.id, b.id])
-    let saved = try await store.load()
-    XCTAssertEqual(Set(saved.map(\.id)), [a.id, b.id])
-  }
-
   func testVideoFragmentsShareADeadlineAndPicturesKeepTheirSourceCadence() {
     var pacer = VideoPacketPacer()
     let now: UInt64 = 5_000_000_000
@@ -81,8 +64,8 @@ final class MacMediaClockTests: XCTestCase {
   func testAudioSyncAccountsForActualPresentationsOncePerPicture() {
     let clock = MacMediaClock()
     let now: UInt64 = 2_000_000_000
-    clock.update(source: 1, rtp: 0, ntp: 4 << 32)
-    clock.update(source: 2, rtp: 0, ntp: 4 << 32)
+    clock.update(kind: .audio, source: 1, rtp: 0, ntp: 4 << 32)
+    clock.update(kind: .video, source: 2, rtp: 0, ntp: 4 << 32)
     clock.played(source: 1, timestamp: 0, hostTime: now + 60_000_000)
     let before = clock.videoDeadline(source: 2, timestamp: 0, now: now)
     clock.presented(received: 1, at: 1.032)
@@ -95,8 +78,8 @@ final class MacMediaClockTests: XCTestCase {
   func testRolloverAndStaleAudioNeverDelayTheDesktop() {
     let clock = MacMediaClock()
     let now: UInt64 = 5_000_000_000
-    clock.update(source: 1, rtp: .max - 479, ntp: 10 << 32)
-    clock.update(source: 2, rtp: .max - 239, ntp: 10 << 32)
+    clock.update(kind: .audio, source: 1, rtp: .max - 479, ntp: 10 << 32)
+    clock.update(kind: .video, source: 2, rtp: .max - 239, ntp: 10 << 32)
     XCTAssertEqual(clock.videoDeadline(source: 2, timestamp: 0, now: now), now)
     clock.played(source: 1, timestamp: 0, hostTime: now + 25_000_000)
     XCTAssertEqual(clock.videoDeadline(source: 2, timestamp: 0, now: now), now + 17_000_000)

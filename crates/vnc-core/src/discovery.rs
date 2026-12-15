@@ -27,12 +27,6 @@ pub struct Computer {
 }
 
 /// One user-initiated search. Dropping the future cancels sockets and requests.
-pub async fn discover_upnp() -> Result<Vec<Computer>, Error> {
-    let mut results = Vec::new();
-    search(|computer| results.push(computer)).await?;
-    Ok(results)
-}
-
 /// Publish each verified endpoint immediately. A later probe cannot erase a match.
 pub async fn search(found: impl FnMut(Computer)) -> Result<(), Error> {
     let end = Instant::now() + Duration::from_secs(8);
@@ -52,6 +46,7 @@ pub async fn search(found: impl FnMut(Computer)) -> Result<(), Error> {
     .map_err(|_| Error::Timeout)??;
     let deadline = Instant::now() + Duration::from_secs(3);
     let client = Client::builder()
+        .use_preconfigured_tls((*crate::config::tls_config(&[])?).clone())
         .redirect(Policy::none())
         .no_proxy()
         .timeout(Duration::from_secs(2))
@@ -151,7 +146,7 @@ fn location(data: &[u8], peer: SocketAddr) -> Result<Url, Error> {
         return Err(Error::Discovery);
     }
     let mut location = None;
-    let mut service_matches = false;
+    let mut service = None;
     for line in lines {
         if let Some((key, value)) = line.split_once(':') {
             if key.eq_ignore_ascii_case("location") {
@@ -160,12 +155,12 @@ fn location(data: &[u8], peer: SocketAddr) -> Result<Url, Error> {
                 }
                 location = Some(Url::parse(value.trim()).map_err(|_| Error::Discovery)?);
             }
-            if key.eq_ignore_ascii_case("st") {
-                service_matches = value.trim() == SERVICE;
+            if key.eq_ignore_ascii_case("st") && service.replace(value.trim()).is_some() {
+                return Err(Error::Discovery);
             }
         }
     }
-    if !service_matches {
+    if service != Some(SERVICE) {
         return Err(Error::Discovery);
     }
     let url = location.ok_or(Error::Discovery)?;
@@ -254,10 +249,10 @@ async fn inspect(client: &Client, location: &Url, peer: IpAddr) -> Result<Vec<Co
         .await
         .map_err(|_| Error::Discovery)?;
     let response = body(response).await?;
-    parse_listing(&response)
+    parse_listing(&response, peer)
 }
 
-fn parse_listing(response: &str) -> Result<Vec<Computer>, Error> {
+fn parse_listing(response: &str, peer: IpAddr) -> Result<Vec<Computer>, Error> {
     let soap = roxmltree::Document::parse(response).map_err(|_| Error::Discovery)?;
     let listing = soap
         .descendants()
@@ -298,6 +293,10 @@ fn parse_listing(response: &str) -> Result<Vec<Computer>, Error> {
                 let Some(host) = url.host_str() else {
                     continue;
                 };
+                let host = host.trim_matches(['[', ']']);
+                if host.parse::<IpAddr>().ok() != Some(peer) || url.port() == Some(0) {
+                    continue;
+                }
                 computers.push(Computer {
                     name: name.chars().filter(|c| !c.is_control()).take(128).collect(),
                     host: host.trim_matches(['[', ']']).to_owned(),
@@ -350,14 +349,41 @@ mod tests {
     }
 
     #[test]
+    fn ssdp_requires_one_matching_service_and_one_location()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let peer = "192.168.1.2:1900".parse()?;
+        let url = "LOCATION: http://192.168.1.2/device.xml";
+        assert!(location(b"HTTP/1.1 404 Not Found\r\n", peer).is_err());
+        assert!(location(&[0xff], peer).is_err());
+        for headers in [
+            url.to_owned(),
+            format!("ST: other\r\n{url}"),
+            format!("ST: {SERVICE}\r\n{url}\r\n{url}"),
+            format!("ST: other\r\nST: {SERVICE}\r\n{url}"),
+        ] {
+            assert!(
+                location(
+                    format!("HTTP/1.1 200 OK\r\n{headers}\r\n\r\n").as_bytes(),
+                    peer
+                )
+                .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn reads_vnc_ui_listing() -> Result<(), Error> {
         let xml = "<Envelope><UIListing>&lt;uilist&gt;&lt;ui&gt;&lt;name&gt;Office&lt;/name&gt;&lt;protocol&gt;&lt;shortName&gt;VNC&lt;/shortName&gt;&lt;uri&gt;vnc://office.local:5901&lt;/uri&gt;&lt;/protocol&gt;&lt;/ui&gt;&lt;/uilist&gt;</UIListing></Envelope>";
-        let found = parse_listing(xml)?;
+        let peer = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2));
+        assert!(parse_listing(xml, peer)?.is_empty());
+        let xml = xml.replace("office.local", &peer.to_string());
+        let found = parse_listing(&xml, peer)?;
         assert_eq!(
             found,
             [Computer {
                 name: "Office".into(),
-                host: "office.local".into(),
+                host: peer.to_string(),
                 port: 5901
             }]
         );

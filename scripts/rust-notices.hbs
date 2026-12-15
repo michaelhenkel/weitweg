@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Weitweg dependency licenses</title>
+<h1>Rust dependencies</h1>
+{{#each licenses}}
+<section><h2>{{name}}</h2>
+<ul>{{#each used_by}}<li>{{#if crate.source}}<a href="https://crates.io/crates/{{crate.name}}/{{crate.version}}">{{else}}<a href="https://github.com/michaelhenkel/weitweg/tree/main/crates/{{crate.name}}">{{/if}}{{crate.name}} {{crate.version}} source</a></li>{{/each}}</ul>
+<pre>{{text}}</pre>
+</section>
+{{/each}}
+</html>

@@ -77,13 +77,13 @@ struct RootView: View {
     }
     .navigationSplitViewStyle(.balanced)
     .onChange(of: selection) { _, id in
+      guard session.profile?.id != id else { return }
       if let profile = profiles.first(where: { $0.id == id }) { session.connect(profile) }
     }
     .sheet(item: $editing) { profile in
       ComputerEditor(profile: profile, store: store) { updated in
-        try await store.upsert(updated)
-        profiles = try await store.load()
-        if selection == updated.id { session.connect(updated) } else { selection = updated.id }
+        session.connect(updated)
+        selection = updated.id
       }
     }
     .alert(
@@ -95,7 +95,6 @@ struct RootView: View {
       Text(error ?? "")
     }
     .task {
-      browser.start()
       do {
         for await current in try await store.updates() {
           profiles = current

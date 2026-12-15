@@ -24,23 +24,43 @@ pub(crate) type Connection = Box<dyn Stream>;
 pub(crate) struct Transport {
     pub stream: Connection,
     pub initial_size: Option<crate::model::Size>,
-    pub apple_input: Option<crate::apple::InputCipher>,
+    pub apple: Option<crate::apple::AppleSession>,
 }
 
-pub(crate) async fn connect(config: &Config) -> Result<Transport, Error> {
+pub(crate) async fn connect(config: &crate::config::ValidatedConfig) -> Result<Transport, Error> {
     timeout(config.connect_timeout, handshake(config))
         .await
         .map_err(|_| Error::Timeout)?
 }
 
-async fn tls(stream: TcpStream, config: &Config) -> Result<Connection, Error> {
+async fn tls(stream: impl Stream + 'static, config: &Config) -> Result<Connection, Error> {
     let name = ServerName::try_from(config.host.clone()).map_err(|_| Error::Configuration)?;
     let stream = TlsConnector::from(Arc::clone(&config.tls))
         .connect(name, stream)
         .await
-        .map_err(|_| Error::Certificate)?;
+        .map_err(classify_tls_error)?;
     Ok(Box::new(stream))
 }
+
+fn classify_tls_error(error: io::Error) -> Error {
+    match error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+    {
+        Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented) => {
+            Error::Certificate
+        }
+        Some(_) => Error::Security,
+        None => Error::Network(error),
+    }
+}
+
+const VENCRYPT: u8 = 19;
+const VNC_AUTH: u8 = 2;
+const NONE: u8 = 1;
+const X509_NONE: u32 = 260;
+const X509_VNC: u32 = 261;
+const X509_PLAIN: u32 = 262;
 
 /// Screen Sharing derives its UDP destination from the TCP peer. macOS can
 /// lose the interface scope of a link-local IPv6 peer when restarting media.
@@ -92,9 +112,42 @@ async fn handshake(config: &Config) -> Result<Transport, Error> {
         Security::Tls => tls(tcp, config).await?,
         Security::VeNCrypt => Box::new(tcp),
     };
+    let types = security_types(&mut stream).await?;
+    stream = match config.security {
+        Security::VeNCrypt => vencrypt(stream, config, &types).await?,
+        Security::Tls => {
+            if types.contains(&VNC_AUTH) && !config.credentials.password.is_empty() {
+                stream.write_u8(VNC_AUTH).await?;
+                authenticate_vnc(&mut stream, &config.credentials.password).await?;
+            } else if types.contains(&NONE) && config.credentials.password.is_empty() {
+                stream.write_u8(NONE).await?;
+            } else {
+                return Err(Error::Security);
+            }
+            stream
+        }
+        Security::Apple => return Err(Error::Configuration),
+    };
+    if stream.read_u32().await? != 0 {
+        return Err(Error::Authentication);
+    }
+    stream.write_u8(1).await?;
+    Ok(Transport {
+        stream,
+        initial_size: None,
+        apple: None,
+    })
+}
+
+async fn security_types(stream: &mut Connection) -> Result<Vec<u8>, Error> {
     let mut banner = [0; 12];
     stream.read_exact(&mut banner).await?;
-    if &banner != b"RFB 003.008\n" && &banner != b"RFB 003.889\n" {
+    let minor = &banner[8..11];
+    if !banner.starts_with(b"RFB 003.")
+        || banner[11] != b'\n'
+        || !minor.iter().all(u8::is_ascii_digit)
+        || minor < b"008".as_slice()
+    {
         return Err(Error::Unsupported);
     }
     stream.write_all(b"RFB 003.008\n").await?;
@@ -104,86 +157,65 @@ async fn handshake(config: &Config) -> Result<Transport, Error> {
     }
     let mut types = vec![0; usize::from(count)];
     stream.read_exact(&mut types).await?;
-    match config.security {
-        Security::Apple => return Err(Error::Configuration),
-        Security::VeNCrypt => {
-            if !types.contains(&19) {
-                return Err(Error::Security);
-            }
-            stream.write_u8(19).await?;
-            let version = stream.read_u16().await?;
-            if version < 2 {
-                return Err(Error::Unsupported);
-            }
-            stream.write_u16(2).await?;
-            if stream.read_u8().await? != 0 {
-                return Err(Error::Security);
-            }
-            let count = stream.read_u8().await?;
-            let mut subtypes = Vec::with_capacity(usize::from(count));
-            for _ in 0..count {
-                subtypes.push(stream.read_u32().await?);
-            }
-            let selected = if !config.credentials.username.is_empty() && subtypes.contains(&262) {
-                262
-            } else if subtypes.contains(&261) {
-                261
-            } else if subtypes.contains(&260) && config.credentials.password.is_empty() {
-                260
-            } else {
-                return Err(Error::Security);
-            };
-            stream.write_u32(selected).await?;
-            if stream.read_u8().await? != 1 {
-                return Err(Error::Security);
-            }
-            let name =
-                ServerName::try_from(config.host.clone()).map_err(|_| Error::Configuration)?;
-            stream = Box::new(
-                TlsConnector::from(Arc::clone(&config.tls))
-                    .connect(name, stream)
-                    .await
-                    .map_err(|_| Error::Certificate)?,
-            );
-            match selected {
-                262 => {
-                    stream
-                        .write_u32(config.credentials.username.len() as u32)
-                        .await?;
-                    stream
-                        .write_u32(config.credentials.password.len() as u32)
-                        .await?;
-                    stream
-                        .write_all(config.credentials.username.as_bytes())
-                        .await?;
-                    stream
-                        .write_all(config.credentials.password.as_bytes())
-                        .await?;
-                }
-                261 => authenticate_vnc(&mut stream, &config.credentials.password).await?,
-                _ => {}
-            }
-        }
-        Security::Tls => {
-            if types.contains(&2) && !config.credentials.password.is_empty() {
-                stream.write_u8(2).await?;
-                authenticate_vnc(&mut stream, &config.credentials.password).await?;
-            } else if types.contains(&1) && config.credentials.password.is_empty() {
-                stream.write_u8(1).await?;
-            } else {
-                return Err(Error::Authentication);
-            }
-        }
+    Ok(types)
+}
+
+fn select_vencrypt(types: &[u32], username: &str, password: &str) -> Result<u32, Error> {
+    if !username.is_empty() && types.contains(&X509_PLAIN) {
+        return Ok(X509_PLAIN);
     }
-    if stream.read_u32().await? != 0 {
-        return Err(Error::Authentication);
+    if password.is_empty() && types.contains(&X509_NONE) {
+        return Ok(X509_NONE);
     }
-    stream.write_u8(1).await?;
-    Ok(Transport {
-        stream,
-        initial_size: None,
-        apple_input: None,
-    })
+    if !password.is_empty() && types.contains(&X509_VNC) {
+        return Ok(X509_VNC);
+    }
+    Err(Error::Security)
+}
+
+async fn vencrypt(
+    mut stream: Connection,
+    config: &Config,
+    types: &[u8],
+) -> Result<Connection, Error> {
+    if !types.contains(&VENCRYPT) {
+        return Err(Error::Security);
+    }
+    stream.write_u8(VENCRYPT).await?;
+    if stream.read_u16().await? < 2 {
+        return Err(Error::Unsupported);
+    }
+    stream.write_u16(2).await?;
+    if stream.read_u8().await? != 0 {
+        return Err(Error::Security);
+    }
+    let count = stream.read_u8().await?;
+    let mut subtypes = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        subtypes.push(stream.read_u32().await?);
+    }
+    let credentials = &config.credentials;
+    let selected = select_vencrypt(&subtypes, &credentials.username, &credentials.password)?;
+    stream.write_u32(selected).await?;
+    if stream.read_u8().await? != 1 {
+        return Err(Error::Security);
+    }
+    let mut stream = tls(stream, config).await?;
+    match selected {
+        X509_PLAIN => {
+            for length in [credentials.username.len(), credentials.password.len()] {
+                stream
+                    .write_u32(u32::try_from(length).map_err(|_| Error::Limit)?)
+                    .await?;
+            }
+            stream.write_all(credentials.username.as_bytes()).await?;
+            stream.write_all(credentials.password.as_bytes()).await?;
+        }
+        X509_VNC => authenticate_vnc(&mut stream, &credentials.password).await?,
+        X509_NONE => {}
+        _ => return Err(Error::Security),
+    }
+    Ok(stream)
 }
 
 async fn authenticate_vnc(stream: &mut Connection, password: &str) -> Result<(), Error> {
@@ -209,6 +241,17 @@ async fn authenticate_vnc(stream: &mut Connection, password: &str) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_failures_remain_retryable_during_tls_handshake() {
+        let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+        assert!(classify_tls_error(reset).retryable());
+        let untrusted = io::Error::new(
+            io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        );
+        assert!(matches!(classify_tls_error(untrusted), Error::Certificate));
+    }
 
     #[tokio::test]
     async fn media_prefers_a_routable_address_when_bonjour_also_returns_link_local()

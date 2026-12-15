@@ -235,7 +235,7 @@ async fn closing_flushes_held_keys_and_pointer_after_a_unicode_insertion() -> Te
         session.send(Command::Pointer {
             x: 1,
             y: 0,
-            buttons: 1,
+            buttons: vnc_core::model::PointerButtons::PRIMARY,
         })?;
         observed.await?;
         session.release_and_disconnect().await;
@@ -453,4 +453,139 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     })
     .await?
+}
+
+#[tokio::test]
+async fn vencrypt_authenticates_the_transport_before_sending_credentials() -> TestResult {
+    for (offers, user, password, selected) in [
+        (vec![260, 261], "", "", Some(260u32)),
+        (vec![262], "fixture", "test input", Some(262u32)),
+        (vec![257, 258, 259], "", "", None),
+    ] {
+        let (listener, acceptor, mut config) = fixture(true).await?;
+        config.security = Security::VeNCrypt;
+        config.credentials = Credentials {
+            username: user.into(),
+            password: password.to_owned().into(),
+        };
+        let (session, mut events) = Session::start(config)?;
+        timeout(Duration::from_secs(3), async {
+            let (mut peer, _) = listener.accept().await?;
+            peer.write_all(b"RFB 003.009\n").await?;
+            let mut banner = [0; 12];
+            peer.read_exact(&mut banner).await?;
+            assert_eq!(&banner, b"RFB 003.008\n");
+            peer.write_all(&[1, 19]).await?;
+            assert_eq!(peer.read_u8().await?, 19);
+            peer.write_u16(2).await?;
+            assert_eq!(peer.read_u16().await?, 2);
+            peer.write_all(&[0, offers.len() as u8]).await?;
+            for subtype in offers {
+                peer.write_u32(subtype).await?;
+            }
+            if let Some(selected) = selected {
+                assert_eq!(peer.read_u32().await?, selected);
+                peer.write_u8(1).await?;
+                let mut encrypted = acceptor.accept(peer).await?;
+                if selected == 262 {
+                    assert_eq!(encrypted.read_u32().await?, user.len() as u32);
+                    assert_eq!(encrypted.read_u32().await?, password.len() as u32);
+                    let mut supplied = vec![0; user.len() + password.len()];
+                    encrypted.read_exact(&mut supplied).await?;
+                    assert!(supplied == [user.as_bytes(), password.as_bytes()].concat());
+                }
+                encrypted.write_u32(0).await?;
+                assert_eq!(encrypted.read_u8().await?, 1);
+            } else {
+                while let Some(event) = events.recv().await {
+                    if let Event::Failed(error) = event {
+                        assert!(matches!(error, Error::Security));
+                        return Ok(());
+                    }
+                }
+                return Err("missing VeNCrypt refusal".into());
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await??;
+        session.disconnect();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_compressed_rectangles_preserve_the_stream_and_last_rect_delimiter() -> TestResult {
+    use std::io::Write;
+    for encoding in [6i32, 16] {
+        let (listener, acceptor, config) = fixture(true).await?;
+        let (session, mut events) = Session::start(config)?;
+        let server = tokio::spawn(async move {
+            let mut stream = initialize(listener, acceptor).await?;
+            let mut compressor =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            compressor.flush()?;
+            let prefix = compressor.get_ref().len();
+            if encoding == 6 {
+                compressor.write_all(&[1, 2, 3, 0])?;
+            } else {
+                compressor.write_all(&[1, 1, 2, 3])?;
+            }
+            let compressed = compressor.finish()?;
+            stream.write_all(&[0, 0, 255, 255]).await?;
+            for (width, bytes) in [(0u16, &compressed[..prefix]), (1, &compressed[prefix..])] {
+                stream.write_all(&[0; 4]).await?;
+                stream.write_u16(width).await?;
+                stream.write_u16(1).await?;
+                stream.write_i32(encoding).await?;
+                stream.write_u32(bytes.len() as u32).await?;
+                stream.write_all(bytes).await?;
+            }
+            stream.write_all(&[0; 8]).await?;
+            stream.write_i32(-224).await?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        });
+        let frame = timeout(Duration::from_secs(3), next_frame(&mut events)).await??;
+        assert_eq!(frame.patches.len(), 1);
+        assert_eq!(frame.patches[0].pixels, [1, 2, 3, 255]);
+        session.disconnect();
+        server.await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_update_bounds_and_clipboard_fail_with_their_own_category() -> TestResult {
+    let mut bad_layout = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1];
+    bad_layout.extend_from_slice(&(-308i32).to_be_bytes());
+    bad_layout.extend_from_slice(&[0, 0, 0, 0]);
+    let mut large_clipboard = vec![3, 0, 0, 0];
+    large_clipboard.extend_from_slice(&1_048_577u32.to_be_bytes());
+    for (message, expected) in [
+        (vec![0, 0, 16, 1], Error::Limit),
+        (large_clipboard, Error::Limit),
+        (bad_layout, Error::InvalidMessage),
+        (vec![253], Error::Unsupported),
+    ] {
+        let (listener, acceptor, config) = fixture(true).await?;
+        let (session, mut events) = Session::start(config)?;
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let peer = tokio::spawn(async move {
+            let mut stream = initialize(listener, acceptor).await?;
+            stream.write_all(&message).await?;
+            let _ = done.await;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        });
+        let result = timeout(Duration::from_secs(5), next_frame(&mut events)).await?;
+        match result {
+            Err(error) => assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&expected)
+            ),
+            Ok(_) => panic!("invalid message produced a frame"),
+        }
+        session.disconnect();
+        let _ = stop.send(());
+        peer.await??;
+    }
+    Ok(())
 }

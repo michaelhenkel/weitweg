@@ -234,6 +234,7 @@ impl Receiver {
                     .reception
                     .sender_report(ntp_timestamp, time::Instant::now());
                 *clock = Some(Event::MediaClock {
+                    kind: self.kind,
                     ssrc,
                     rtp_timestamp,
                     ntp_timestamp,
@@ -255,9 +256,12 @@ impl Receiver {
             self.input.last_video_packet = Some(arrival);
             feedback.packet(ssrc, timestamp, data.len(), packet[1] & 0x80 != 0, arrival);
         }
-        source
-            .reception
-            .packet(sequence, timestamp, self.kind.clock_rate_hz(), now);
+        source.reception.packet(
+            sequence,
+            timestamp,
+            self.kind.clock_rate_hz(),
+            arrival.unwrap_or(now),
+        );
         Some(packet)
     }
 
@@ -384,7 +388,7 @@ impl Receiver {
         loop {
             let interactive = self.kind == MediaKind::Video && playback.interactive();
             for source in &mut self.sources {
-                source.reorder.interactive = interactive;
+                source.reorder.set_interactive(interactive);
             }
             let gap = self
                 .sources

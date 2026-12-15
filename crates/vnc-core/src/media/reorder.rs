@@ -11,7 +11,7 @@ const NACK_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 pub(super) struct Reorder {
-    pub(super) interactive: bool,
+    interactive: bool,
     next: Option<u16>,
     pending: BTreeMap<u16, (Instant, Bytes)>,
     bytes: usize,
@@ -24,6 +24,10 @@ pub(super) struct Reorder {
 }
 
 impl Reorder {
+    pub(super) fn set_interactive(&mut self, interactive: bool) {
+        self.interactive = interactive;
+    }
+
     fn gap_wait(&self) -> Duration {
         let budget = self.repair_duration.map_or(INITIAL_GAP_WAIT, |rtt| {
             (rtt * 2 + NACK_INTERVAL).min(MAX_GAP_WAIT)
@@ -199,7 +203,7 @@ mod tests {
         assert!(buffer.flush_due(now + INITIAL_GAP_WAIT, &mut ready));
         assert!(!buffer.push(1, Bytes::new(), now + Duration::from_millis(85), &mut ready));
         assert_eq!(buffer.gap_wait(), Duration::from_millis(195));
-        buffer.interactive = true;
+        buffer.set_interactive(true);
         assert_eq!(buffer.gap_wait(), Duration::from_millis(40));
     }
 
@@ -211,7 +215,7 @@ mod tests {
         order.push(3, Bytes::new(), t, &mut ready);
         order.push(5, Bytes::new(), t, &mut ready);
         assert!(!order.flush_due(t + Duration::from_millis(40), &mut ready));
-        order.interactive = true;
+        order.set_interactive(true);
         assert!(order.flush_due(t + Duration::from_millis(40), &mut ready));
         assert_eq!(ready.len(), 2);
     }

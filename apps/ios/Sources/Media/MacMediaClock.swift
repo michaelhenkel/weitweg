@@ -6,7 +6,8 @@ import Synchronization
 final class MacMediaClock: Sendable {
   static let videoRate = Int64(mediaClockRateHz(kind: .video))
   private static let audioRate = Double(mediaClockRateHz(kind: .audio))
-  struct Mapping {
+  private struct Mapping {
+    let source: UInt32
     let rtp: UInt32
     let ntp: UInt64
   }
@@ -18,7 +19,8 @@ final class MacMediaClock: Sendable {
   }
 
   private struct State {
-    var sources: [UInt32: Mapping] = [:]
+    var audioMap: Mapping?
+    var videoMap: Mapping?
     var audio: AudioPoint?
     var renderLeadNanoseconds: Double = 8_000_000
     var lastPicture: TimeInterval = 0
@@ -51,8 +53,14 @@ final class MacMediaClock: Sendable {
 
   func clearAudioAnchor() { state.withLock { $0.audio = nil } }
 
-  func update(source: UInt32, rtp: UInt32, ntp: UInt64) {
-    state.withLock { $0.sources[source] = Mapping(rtp: rtp, ntp: ntp) }
+  func update(kind: MediaKind, source: UInt32, rtp: UInt32, ntp: UInt64) {
+    let mapping = Mapping(source: source, rtp: rtp, ntp: ntp)
+    state.withLock {
+      switch kind {
+      case .audio: $0.audioMap = mapping
+      case .video: $0.videoMap = mapping
+      }
+    }
   }
 
   func played(source: UInt32, timestamp: UInt32, hostTime: UInt64) {
@@ -76,8 +84,8 @@ final class MacMediaClock: Sendable {
 
   func videoDeadline(source: UInt32, timestamp: UInt32, now: UInt64) -> UInt64 {
     state.withLock { state in
-      guard let audio = state.audio, let audioMap = state.sources[audio.source],
-        let videoMap = state.sources[source],
+      guard let audio = state.audio, let audioMap = state.audioMap, audioMap.source == audio.source,
+        let videoMap = state.videoMap, videoMap.source == source,
         audio.hostTime >= now || now - audio.hostTime < 1_000_000_000
       else { return now }
       let difference =

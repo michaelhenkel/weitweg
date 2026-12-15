@@ -17,8 +17,10 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 vnc-core = { path = "../vnc-core" }
-uniffi = "0.33"
-thiserror.workspace = true
+uniffi.workspace = true
 tracing-subscriber.workspace = true
 tokio.workspace = true
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio-util = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

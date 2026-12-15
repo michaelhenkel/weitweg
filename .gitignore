@@ -8,3 +8,13 @@ xcuserdata/
 *.xcresult/
 .DS_Store
 __pycache__/
+
+.env
+.env.*
+!.env.example
+*.mobileprovision
+*.p12
+*.p8
+*.key
+*.cer
+*.pem

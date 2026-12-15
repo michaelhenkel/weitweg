@@ -15,7 +15,7 @@ final class SessionModel {
   private(set) var videoPixels: CGSize?
   private(set) var canResize = false
   private(set) var desktopReady = false
-  private(set) var audioMuted = UserDefaults.standard.bool(forKey: "remote.muteAudio")
+  var audioMuted: Bool { preferences.audioMuted }
   @ObservationIgnored private let audioOutput = MacAudioOutput()
   private var audioInterrupted = false
   var soundEnabled: Bool { !audioMuted && !audioInterrupted }
@@ -35,9 +35,8 @@ final class SessionModel {
   @ObservationIgnored private var audioPreferenceTask: Task<Void, Never>?
 
   func setAudioMuted(_ value: Bool) {
-    audioMuted = value
+    preferences.audioMuted = value
     if !value { audioInterrupted = false }
-    UserDefaults.standard.set(value, forKey: "remote.muteAudio")
     applyAudioPreference()
   }
   func audioInterruption(began: Bool, resume: Bool) {
@@ -65,32 +64,25 @@ final class SessionModel {
   var resolutionText: String { "\(Int(logicalSize.width)) × \(Int(logicalSize.height))" }
   var fitGeneration = 0
   private(set) var resizeToWindow = true
-  private(set) var displayZoom: CGFloat = {
-    let stored = CGFloat(UserDefaults.standard.double(forKey: "remote.displayZoom"))
-    return DesktopPane.supportedZoom.contains(stored) ? stored : 1
-  }()
+  var displayZoom: CGFloat { preferences.zoom }
   private(set) var pane: DesktopPane?
   var zoomRange: ClosedRange<CGFloat> {
     resizeToWindow && canResize
       ? pane?.zoomRange ?? 1...1 : 1...DesktopPane.supportedZoom.upperBound
   }
-  private(set) var trackingZoom: CGFloat?
-  var effectiveZoom: CGFloat { boundedZoom(trackingZoom ?? displayZoom) }
-
-  private func boundedZoom(_ value: CGFloat) -> CGFloat {
-    min(zoomRange.upperBound, max(zoomRange.lowerBound, value))
-  }
+  private var slider = ZoomTracking()
+  var trackingZoom: CGFloat? { slider.preview }
+  var effectiveZoom: CGFloat { slider.value(saved: displayZoom, within: zoomRange) }
 
   func beginZoomTracking() {
-    trackingZoom = effectiveZoom
+    slider.begin(at: effectiveZoom)
     #if REMOTE_MEASUREMENT
       if let renderer { renderer.zoomMeasurement.begin(scale: renderer.viewport.pointScale) }
     #endif
   }
 
   func previewZoom(_ value: CGFloat) {
-    guard trackingZoom != nil, value.isFinite else { return }
-    trackingZoom = boundedZoom(value)
+    guard slider.move(to: value, within: zoomRange) else { return }
     #if REMOTE_MEASUREMENT
       renderer?.zoomMeasurement.moved()
     #endif
@@ -105,19 +97,22 @@ final class SessionModel {
     #if REMOTE_MEASUREMENT
       if trackingZoom != nil { renderer?.zoomMeasurement.released() }
     #endif
-    trackingZoom = nil
+    let zoom = slider.finish(at: value, within: zoomRange)
     fittingPane = false
-    let zoom = boundedZoom(value)
     if zoom != displayZoom {
-      displayZoom = zoom
-      UserDefaults.standard.set(zoom, forKey: "remote.displayZoom")
+      preferences.zoom = zoom
     }
     if let pane { updateDisplay(pane) }
   }
 
+  func fit() {
+    commitZoom(1)
+    fitGeneration += 1
+  }
+
   func cancelZoomTracking() {
     guard trackingZoom != nil else { return }
-    trackingZoom = nil
+    slider.cancel()
     if let pane { updateDisplay(pane) }
   }
 
@@ -143,10 +138,11 @@ final class SessionModel {
     renderer.viewport.resize(view: pane.size, remote: picture, displayScale: mode)
   }
 
-  var showFPS = FrameRate.isSupported && UserDefaults.standard.bool(forKey: "remote.showFPS") {
-    didSet {
-      UserDefaults.standard.set(showFPS, forKey: "remote.showFPS")
-      renderer?.frameRate.enabled = showFPS
+  var showFPS: Bool {
+    get { preferences.showFPS }
+    set {
+      preferences.showFPS = newValue
+      renderer?.frameRate.enabled = newValue
     }
   }
   @ObservationIgnored var renderer: DesktopRenderer?
@@ -155,11 +151,11 @@ final class SessionModel {
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var fittingPane = true
-  @ObservationIgnored private var rejectedMode: DesktopMode?
-  private var confirmedMode: DesktopMode?
-  private var pendingMode: DesktopMode?
-  @ObservationIgnored private var sizeBeforeRequest: CGSize?
-  @ObservationIgnored private var awaitingModeAnnouncement = false
+  private var resize = DesktopResizeNegotiator()
+  private var pendingMode: DesktopMode? { resize.pending }
+  private var confirmedMode: DesktopMode? { resize.confirmed }
+  private var sizeBeforeRequest: CGSize? { resize.previousSize }
+  private var awaitingModeAnnouncement: Bool { resize.awaitsAnnouncement }
   @ObservationIgnored private var modeHistory = DesktopModeHistory()
   @ObservationIgnored private var originalSize: CGSize?
   @ObservationIgnored private var desiredMode: DesktopMode?
@@ -168,7 +164,11 @@ final class SessionModel {
   @ObservationIgnored private let logger = Logger(
     subsystem: "com.communicator.remote", category: "Session")
 
-  init(store: ProfileStore) { self.store = store }
+  private let preferences: SessionPreferences
+  init(store: ProfileStore, defaults: UserDefaults = .standard) {
+    self.store = store
+    preferences = SessionPreferences(defaults: defaults)
+  }
 
   func attachCanvas(_ canvas: CanvasContainer, view: DesktopSurface) throws -> DesktopRenderer {
     let active: DesktopRenderer
@@ -292,7 +292,7 @@ final class SessionModel {
                 self.renderer?.awaitNewModePicture()
                 self.playback?.requestKeyframe()
               }
-              self.awaitingModeAnnouncement = false
+              self.resize.announce()
               self.confirmResize(at: self.remoteSize, picture: self.renderer?.viewport.remoteSize)
             } else if let pending = self.pendingMode, pending.retina,
               self.remoteSize == pending.logical, self.remoteSize != self.sizeBeforeRequest
@@ -337,7 +337,8 @@ final class SessionModel {
               }
             }
           case .mediaClock, .mediaPackets:
-            throw Failure.InvalidMessage
+            // A retired media receiver can leave an event queued during reconnect.
+            continue
           case .frame(let frame):
             if profile.usesMacMedia || !self.viewerVisible { continue }
             let size = CGSize(width: Int(frame.width), height: Int(frame.height))
@@ -376,7 +377,7 @@ final class SessionModel {
       } catch {
         guard let self, self.generation == generation, !Task.isCancelled else { return }
         self.stopMedia()
-        self.status = .failed(Self.message(for: error))
+        self.status = .failed(Failure.message(for: error))
         self.connection?.disconnect()
         self.connection = nil
         if let failure = error as? Failure {
@@ -417,8 +418,8 @@ final class SessionModel {
     }
   }
 
-  private func write(_ command: Command) {
-    guard let connection else { return }
+  @discardableResult private func write(_ command: Command) -> Bool {
+    guard let connection else { return false }
     do {
       try connection.send(command: command)
       switch command {
@@ -431,14 +432,18 @@ final class SessionModel {
         default: break
         }
       #endif
+      return true
+    } catch Failure.Configuration, Failure.Unsupported {
+      notice = "This computer cannot apply that input or display setting."
     } catch Failure.Limit {
       notice = "The input is too large to send."
     } catch Failure.Backpressure {
       notice = "The computer is catching up. Repeat the last input."
     } catch {
-      status = .failed(Self.message(for: error))
+      status = .failed(Failure.message(for: error))
       connection.disconnect()
     }
+    return false
   }
   func paste(_ text: String) {
     guard text.utf8.count <= 1_048_576 else {
@@ -454,11 +459,16 @@ final class SessionModel {
   func trustComputer(fingerprint: String) {
     guard let profile else { return }
     trustFingerprint = nil
+    let requestedGeneration = generation
     Task {
       do {
         try await store.saveTrustedKey(fingerprint, for: profile)
+        guard generation == requestedGeneration else { return }
         connect(profile)
-      } catch { status = .failed(error.localizedDescription) }
+      } catch {
+        guard generation == requestedGeneration else { return }
+        status = .failed(error.localizedDescription)
+      }
     }
   }
   func finishSession() {
@@ -469,7 +479,7 @@ final class SessionModel {
     send(.releaseInput)
     canvas?.releaseFocus()
     status = .disconnecting
-    trackingZoom = nil
+    slider.cancel()
     guard canResize, let originalSize else {
       closeViewer()
       return
@@ -485,10 +495,10 @@ final class SessionModel {
 
   func setMatchResolution(_ enabled: Bool) {
     guard resizeToWindow != enabled else { return }
-    trackingZoom = nil
+    slider.cancel()
     resizeToWindow = enabled
     fittingPane = enabled
-    rejectedMode = nil
+    resize.clearRejection()
     if !enabled {
       desiredMode = originalSize.map { DesktopMode(logical: $0) }
       applyDesiredSize()
@@ -550,7 +560,7 @@ final class SessionModel {
         return
       }
       if status == .connected { write(.releaseInput) }
-      trackingZoom = nil
+      slider.cancel()
       resizeDeadline?.cancel()
       canvas?.releaseFocus()
     }
@@ -589,10 +599,9 @@ final class SessionModel {
         remoteSize == pendingMode.pixels
       else { return }
       resizeDeadline?.cancel()
-      confirmedMode = pendingMode
-      self.pendingMode = nil
+      resize.accept(pendingMode)
     }
-    guard desiredMode != rejectedMode || status == .disconnecting else { return }
+    guard desiredMode != resize.rejected || status == .disconnecting else { return }
     if desiredMode.pixels == remoteSize,
       desiredMode == (confirmedMode ?? DesktopMode(logical: remoteSize))
     {
@@ -604,8 +613,12 @@ final class SessionModel {
       return
     }
     if originalSize == nil { originalSize = remoteSize }
-    write(desiredMode.command)
-    waitForResize(desiredMode)
+    guard let command = desiredMode.command else {
+      notice = "This desktop size cannot be requested."
+      if status == .disconnecting { closeViewer() }
+      return
+    }
+    if write(command) { waitForResize(desiredMode) }
   }
 
   private func confirmResize(at size: CGSize, picture: CGSize?) {
@@ -627,14 +640,12 @@ final class SessionModel {
       return
     }
     resizeDeadline?.cancel()
-    confirmedMode = pendingMode
+    resize.accept(pendingMode)
     if let pane, pane.displayMode(at: displayZoom).retina,
       pendingMode.logical == pane.pixels(at: displayZoom)
     {
       modeHistory.record(pendingMode)
     }
-    rejectedMode = nil
-    self.pendingMode = nil
     if let pane { updateRenderScale(pane) }
     applyDesiredSize()
   }
@@ -649,11 +660,11 @@ final class SessionModel {
       // The Mac has already applied this mode. Sending it again tears down the
       // new encoder while its first picture is still in flight.
       waitForResize(standard)
-      awaitingModeAnnouncement = false
+      resize.announce()
       confirmResize(at: remoteSize, picture: renderer?.viewport.remoteSize)
       return
     }
-    pendingMode = nil
+    resize.discardPending()
     resizeDeadline?.cancel()
     applyDesiredSize()
   }
@@ -662,9 +673,7 @@ final class SessionModel {
     logger.info(
       "Awaiting display \(Int(mode.logical.width)) × \(Int(mode.logical.height)) at \(Int(mode.backingScale))×"
     )
-    awaitingModeAnnouncement = confirmedMode != nil && mode.pixels == remoteSize
-    sizeBeforeRequest = remoteSize
-    pendingMode = mode
+    resize.request(mode, currentSize: remoteSize)
     armResizeDeadline(mode)
   }
 
@@ -688,9 +697,7 @@ final class SessionModel {
       retryStandardDensity(mode)
       return
     }
-    rejectedMode = mode
-    pendingMode = nil
-    awaitingModeAnnouncement = false
+    resize.reject(mode)
     if desiredMode == mode {
       fittingPane = true
       notice = "This computer kept its current display size."
@@ -699,46 +706,13 @@ final class SessionModel {
   }
 
   private func cancelResize(keepOriginal: Bool = false) {
-    trackingZoom = nil
+    slider.cancel()
     resizeDeadline?.cancel()
     resizeDeadline = nil
-    pendingMode = nil
+    resize = DesktopResizeNegotiator()
     desiredMode = nil
-    confirmedMode = nil
-    sizeBeforeRequest = nil
-    awaitingModeAnnouncement = false
     modeHistory = DesktopModeHistory()
-    rejectedMode = nil
     fittingPane = true
     if !keepOriginal { originalSize = nil }
-  }
-  private static func message(for error: Error) -> String {
-    if let failure = error as? Failure {
-      switch failure {
-      case .TrustRequired: return "Verify this computer’s identity before connecting."
-      case .HostKeyChanged:
-        return
-          "This computer’s identity has changed. Verify it before removing and adding the saved computer again."
-      case .Security: return "This computer does not offer a supported encrypted connection."
-      case .Certificate:
-        return "The computer’s certificate could not be verified. Check its name and certificate."
-      case .Authentication: return "The computer rejected your username or password."
-      case .Configuration: return "Check the computer’s connection settings."
-      case .Unsupported: return "The computer requested an unsupported remote desktop feature."
-      case .MediaUnavailable:
-        return "Mac audio and video could not start. Reconnect or use Standard mode."
-      case .MediaInUse:
-        return
-          "Another session is using High Performance on this Mac. Disconnect that session or use Standard mode."
-      case .Timeout: return "The computer did not respond in time."
-      case .Network, .Closed: return "The connection was lost. Check your network and reconnect."
-      case .Backpressure: return "The computer is catching up. Repeat the last input."
-      case .Limit: return "The remote desktop exceeds the supported size."
-      case .InvalidMessage: return "The computer sent an invalid message."
-      case .Discovery: return "Computer discovery failed."
-      case .Worker, .Busy: return "The connection could not continue. Reconnect to try again."
-      }
-    }
-    return error.localizedDescription
   }
 }

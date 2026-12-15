@@ -3,7 +3,6 @@ use std::{collections::BTreeSet, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, watch},
-    time::timeout,
 };
 
 use crate::{
@@ -56,23 +55,58 @@ impl MessageDeadline {
         &mut self,
         operation: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
+        self.budget().run(operation).await
+    }
+
+    fn budget(&mut self) -> PeerBudget<'_> {
+        PeerBudget {
+            remaining: self.duration,
+            deadline: self,
+        }
+    }
+}
+
+/// Only time spent awaiting peer I/O is charged to the current message.
+struct PeerBudget<'a> {
+    remaining: Duration,
+    deadline: &'a mut MessageDeadline,
+}
+
+impl PeerBudget<'_> {
+    async fn read<T>(
+        &mut self,
+        operation: impl Future<Output = std::io::Result<T>>,
+    ) -> Result<T, Error> {
+        self.run(async { Ok(operation.await?) }).await
+    }
+
+    async fn run<T>(
+        &mut self,
+        operation: impl Future<Output = Result<T, Error>>,
+    ) -> Result<T, Error> {
         tokio::pin!(operation);
         loop {
-            let visible = *self.visibility.borrow_and_update();
-            if visible {
-                if let Ok(result) = timeout(self.duration, &mut operation).await {
+            let visibility = &mut self.deadline.visibility;
+            let observed = visibility.has_changed();
+            if matches!(observed, Ok(true)) {
+                self.remaining = self.deadline.duration;
+            }
+            let visible = *visibility.borrow_and_update();
+            if !visible && observed.is_err() {
+                return Err(Error::Closed);
+            }
+            let start = tokio::time::Instant::now();
+            tokio::select! {
+                biased;
+                result = &mut operation => {
+                    if visible { self.remaining = self.remaining.saturating_sub(start.elapsed()); }
                     return result;
                 }
-                if !self.visibility.has_changed().map_err(|_| Error::Closed)? {
-                    return Err(Error::Timeout);
+                changed = visibility.changed(), if observed.is_ok() => {
+                    if changed.is_err() && !visible { return Err(Error::Closed); }
+                    self.remaining = self.deadline.duration;
                 }
-            } else {
-                tokio::select! {
-                    result = &mut operation => return result,
-                    resumed = self.visibility.wait_for(|visible| *visible) => {
-                        resumed.map_err(|_| Error::Closed)?;
-                    }
-                }
+                () = tokio::time::sleep(self.remaining), if visible => return Err(Error::Timeout),
             }
         }
     }
@@ -167,31 +201,61 @@ async fn request<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
+#[derive(Default, PartialEq)]
+enum PointerControl {
+    #[default]
+    Shared,
+    Drag,
+    Motion,
+}
+
+#[derive(Default)]
+struct HeldInput {
+    keys: BTreeSet<u32>,
+    pointer: (u16, u16),
+    buttons: u8,
+    control: PointerControl,
+}
+
+impl HeldInput {
+    async fn release<W: AsyncWrite + Unpin>(
+        &mut self,
+        writer: &mut W,
+        apple: Option<&mut crate::apple::InputCipher>,
+    ) -> Result<(), Error> {
+        for key in &self.keys {
+            write_key(writer, *key, false, apple.as_deref()).await?;
+        }
+        write_pointer(writer, self.pointer, 0, apple).await?;
+        if self.control != PointerControl::Shared {
+            writer.write_all(crate::apple::RELEASE_CONTROL).await?;
+        }
+        self.keys.clear();
+        self.buttons = 0;
+        self.control = PointerControl::Shared;
+        Ok(())
+    }
+}
+
 pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
     mut writer: W,
     commands: &mut mpsc::Receiver<WriteCommand>,
     mut size: Size,
     mut deadline: MessageDeadline,
-    mut apple_input: Option<crate::apple::InputCipher>,
+    apple: Option<crate::apple::AppleSession>,
     finishing: &tokio_util::sync::CancellationToken,
     input: &crate::input::InputQueue,
 ) -> Result<(), Error> {
     let mut virtual_display_created = false;
-    let high_performance = apple_input
+    let capabilities = apple
         .as_ref()
-        .is_some_and(|input| input.media_peer.is_some());
+        .map(|session| session.capabilities)
+        .unwrap_or_default();
+    let mut apple_input = apple.map(|session| session.input);
+    let high_performance = capabilities.media_peer.is_some();
     let mut first_click = true;
     let mut screen = None;
-    let mut keys = BTreeSet::new();
-    let mut pointer = (0, 0);
-    let mut held_buttons = 0;
-    #[derive(PartialEq)]
-    enum PointerControl {
-        Shared,
-        Drag,
-        Motion,
-    }
-    let mut control = PointerControl::Shared;
+    let mut held = HeldInput::default();
     let mut scroll_remainder = (0_i32, 0_i32);
     let mut subscribed = false;
     let mut renewal = tokio::time::interval(Duration::from_secs(10));
@@ -226,13 +290,7 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                         renewal.reset();
                     }
                     WriteCommand::Close(done) => {
-                        for key in &keys {
-                            write_key(&mut writer, *key, false, apple_input.as_ref()).await?;
-                        }
-                        write_pointer(&mut writer, pointer, 0, apple_input.as_mut()).await?;
-                        if control != PointerControl::Shared {
-                            writer.write_all(&[10, 0, 0, 1]).await?;
-                        }
+                        held.release(&mut writer, apple_input.as_mut()).await?;
                         writer.flush().await?;
                         finishing.cancel();
                         let _ = done.send(());
@@ -251,6 +309,7 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                     } => {
                         size = updated;
                         screen = updated_screen;
+                        scroll_remainder = (0, 0);
                         first_click = true;
                     }
                     WriteCommand::Input(command) => match command {
@@ -261,10 +320,9 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                             delta_y,
                             phase,
                         } => {
-                            pointer = (x.min(size.width - 1), y.min(size.height - 1));
-                            if let Some(message) = apple_input
-                                .as_ref()
-                                .and_then(|apple| apple.scroll(pointer, (delta_x, delta_y), phase))
+                            held.pointer = (x.min(size.width - 1), y.min(size.height - 1));
+                            if let Some(message) =
+                                capabilities.scroll(held.pointer, (delta_x, delta_y), phase)
                             {
                                 writer.write_all(&message).await?;
                             } else {
@@ -279,118 +337,117 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                                     while remainder.abs() >= 16 {
                                         let button =
                                             if *remainder > 0 { positive } else { negative };
-                                        write_pointer(&mut writer, pointer, button, None).await?;
-                                        write_pointer(&mut writer, pointer, 0, None).await?;
+                                        write_pointer(&mut writer, held.pointer, button, None)
+                                            .await?;
+                                        write_pointer(&mut writer, held.pointer, 0, None).await?;
                                         *remainder -= remainder.signum() * 16;
                                     }
                                 }
                             }
+                            if matches!(
+                                phase,
+                                crate::model::ScrollPhase::Ended
+                                    | crate::model::ScrollPhase::Cancelled
+                            ) {
+                                scroll_remainder = (0, 0);
+                            }
                         }
                         Command::Click { x, y, button } => {
-                            pointer = (x.min(size.width - 1), y.min(size.height - 1));
+                            held.pointer = (x.min(size.width - 1), y.min(size.height - 1));
                             // macOS suppresses shared pointer input briefly when capture starts
                             // or a display changes. Scope native control to this single click.
-                            let claim = first_click
-                                && apple_input.as_ref().is_some_and(|v| v.absolute_control);
+                            let claim = first_click && capabilities.absolute_control;
                             let mut click = Vec::with_capacity(62);
                             if claim {
-                                click.extend_from_slice(&[10, 0, 0, 2]);
+                                click.extend_from_slice(crate::apple::CLAIM_CONTROL);
                             }
-                            for buttons in [0, button, 0] {
-                                write_pointer(&mut click, pointer, buttons, apple_input.as_mut())
-                                    .await?;
+                            for buttons in [0, button.mask(), 0] {
+                                write_pointer(
+                                    &mut click,
+                                    held.pointer,
+                                    buttons,
+                                    apple_input.as_mut(),
+                                )
+                                .await?;
                             }
                             if claim {
-                                click.extend_from_slice(&[10, 0, 0, 1]);
+                                click.extend_from_slice(crate::apple::RELEASE_CONTROL);
                             }
                             writer.write_all(&click).await?;
-                            if control != PointerControl::Shared {
-                                writer.write_all(&[10, 0, 0, 1]).await?;
-                                control = PointerControl::Shared;
+                            if held.control != PointerControl::Shared {
+                                writer.write_all(crate::apple::RELEASE_CONTROL).await?;
+                                held.control = PointerControl::Shared;
                             }
-                            held_buttons = 0;
+                            held.buttons = 0;
                             first_click = false;
                         }
                         Command::PointerControl { active } => {
-                            if apple_input
-                                .as_ref()
-                                .is_some_and(|input| input.absolute_control)
-                            {
-                                if active && control == PointerControl::Shared {
-                                    writer.write_all(&[10, 0, 0, 2]).await?;
-                                    control = PointerControl::Motion;
-                                } else if !active && control == PointerControl::Motion {
-                                    writer.write_all(&[10, 0, 0, 1]).await?;
-                                    control = PointerControl::Shared;
+                            if capabilities.absolute_control {
+                                if active && held.control == PointerControl::Shared {
+                                    writer.write_all(crate::apple::CLAIM_CONTROL).await?;
+                                    held.control = PointerControl::Motion;
+                                } else if !active && held.control == PointerControl::Motion {
+                                    writer.write_all(crate::apple::RELEASE_CONTROL).await?;
+                                    held.control = PointerControl::Shared;
                                 }
                             }
                         }
                         Command::Pointer { x, y, buttons } => {
-                            pointer = (x.min(size.width - 1), y.min(size.height - 1));
-                            if held_buttons == 0
+                            let buttons = buttons.mask();
+                            held.pointer = (x.min(size.width - 1), y.min(size.height - 1));
+                            if held.buttons == 0
                                 && buttons != 0
                                 && let Some(apple) = apple_input.as_mut()
                             {
                                 // Position the Mac cursor before sending a down edge. macOS
                                 // otherwise starts a window drag at its previous cursor position.
-                                if first_click && apple.absolute_control {
-                                    writer.write_all(&[10, 0, 0, 2]).await?;
-                                    control = PointerControl::Drag;
+                                if first_click && capabilities.absolute_control {
+                                    writer.write_all(crate::apple::CLAIM_CONTROL).await?;
+                                    held.control = PointerControl::Drag;
                                 }
-                                write_pointer(&mut writer, pointer, 0, Some(apple)).await?;
+                                write_pointer(&mut writer, held.pointer, 0, Some(apple)).await?;
                                 first_click = false;
                             }
-                            write_pointer(&mut writer, pointer, buttons, apple_input.as_mut())
+                            write_pointer(&mut writer, held.pointer, buttons, apple_input.as_mut())
                                 .await?;
-                            held_buttons = buttons;
-                            if buttons == 0 && control == PointerControl::Drag {
-                                writer.write_all(&[10, 0, 0, 1]).await?;
-                                control = PointerControl::Shared;
+                            held.buttons = buttons;
+                            if buttons == 0 && held.control == PointerControl::Drag {
+                                writer.write_all(crate::apple::RELEASE_CONTROL).await?;
+                                held.control = PointerControl::Shared;
                             }
                         }
                         Command::Key { keysym, pressed } => {
                             if pressed {
-                                if keys.len() >= 256 && !keys.contains(&keysym) {
-                                    return Err(Error::Limit);
-                                }
-                                keys.insert(keysym);
+                                debug_assert!(held.keys.len() < 256 || held.keys.contains(&keysym));
+                                held.keys.insert(keysym);
                             } else {
-                                keys.remove(&keysym);
+                                held.keys.remove(&keysym);
                             }
                             write_key(&mut writer, keysym, pressed, apple_input.as_ref()).await?;
                         }
                         Command::Finish => {
-                            if control != PointerControl::Shared {
-                                writer.write_all(&[10, 0, 0, 1]).await?;
+                            if !held.keys.is_empty()
+                                || held.buttons != 0
+                                || held.control != PointerControl::Shared
+                            {
+                                held.release(&mut writer, apple_input.as_mut()).await?;
                             }
                             finishing.cancel();
                             if virtual_display_created && !high_performance {
                                 writer
-                                    .write_all(&crate::apple_display::release_request())
+                                    .write_all(&crate::apple_display::release_request()?)
                                     .await?;
                             }
                         }
                         Command::ReleaseInput => {
-                            for key in &keys {
-                                write_key(&mut writer, *key, false, apple_input.as_ref()).await?;
-                            }
-                            keys.clear();
-                            write_pointer(&mut writer, pointer, 0, apple_input.as_mut()).await?;
-                            held_buttons = 0;
-                            if control != PointerControl::Shared {
-                                writer.write_all(&[10, 0, 0, 1]).await?;
-                                control = PointerControl::Shared;
-                            }
+                            held.release(&mut writer, apple_input.as_mut()).await?;
                         }
                         Command::InsertText(text) => {
                             // One command per UIKit insertion preserves complete press/release pairs.
                             let mut encoded = Vec::with_capacity(4096);
                             for scalar in text.chars() {
-                                let value = u32::from(scalar);
-                                let key = match value {
-                                    10 => 0xff0d,
-                                    0..=255 => value,
-                                    _ => 0x0100_0000 | value,
+                                let Some(key) = text_keysym(scalar) else {
+                                    continue;
                                 };
                                 write_key(&mut encoded, key, true, apple_input.as_ref()).await?;
                                 write_key(&mut encoded, key, false, apple_input.as_ref()).await?;
@@ -414,7 +471,7 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                             writer.write_all(&bytes).await?;
                         }
                         Command::ResizeRetina { logical_size } => {
-                            if apple_input.as_ref().is_some_and(|v| v.virtual_display) {
+                            if capabilities.virtual_display {
                                 virtual_display_created = true;
                                 writer
                                     .write_all(&crate::apple_display::retina_configuration(
@@ -425,7 +482,7 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
                         }
                         Command::Resize(requested) => {
                             requested.pixel_count()?;
-                            if apple_input.as_ref().is_some_and(|v| v.virtual_display) {
+                            if capabilities.virtual_display {
                                 virtual_display_created = true;
                                 writer
                                     .write_all(&crate::apple_display::configuration(requested)?)
@@ -459,6 +516,19 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
             return Ok(());
         }
     }
+}
+
+fn text_keysym(scalar: char) -> Option<u32> {
+    Some(match scalar {
+        '\r' | '\n' => 0xff0d,
+        '\t' => 0xff09,
+        '\u{8}' => 0xff08,
+        '\u{1b}' => 0xff1b,
+        '\u{7f}' => 0xffff,
+        c if c.is_control() => return None,
+        c if u32::from(c) <= 255 => u32::from(c),
+        c => 0x0100_0000 | u32::from(c),
+    })
 }
 
 async fn write_key<W: AsyncWrite + Unpin>(
@@ -548,277 +618,273 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         } else {
             reader.read_u8().await?
         };
-        deadline
-            .run(async {
-                match kind {
-                    0 => {
-                        reader.read_u8().await?;
-                        let rectangles = reader.read_u16().await?;
-                        if rectangles > 4096 && rectangles != u16::MAX {
-                            return Err(Error::Limit);
-                        }
-                        // Pipeline one incremental request while this update is
-                        // decoded and presented. GPU work must not add to the RTT.
-                        let pipelined =
-                            media.is_none() && coverage.is_none() && !viewer.auto_updates;
-                        let mut layout_changed = false;
-                        if pipelined {
-                            queue_request(&commands, size, true).await?;
-                        }
-                        let mut patches = Vec::new();
-                        let mut patch_bytes = 0;
-                        for index in 0..rectangles {
-                            if index >= 4096 {
-                                return Err(Error::Limit);
-                            }
-                            let rect = Rect {
-                                x: reader.read_u16().await?,
-                                y: reader.read_u16().await?,
-                                width: reader.read_u16().await?,
-                                height: reader.read_u16().await?,
-                            };
-                            let encoding = reader.read_i32().await?;
-                            if media.is_some() {
-                                tracing::debug!(event = "vnc_media_rectangle", encoding);
-                            }
-                            if viewer.finishing.is_cancelled() && matches!(encoding, 1103 | -302) {
-                                return Err(Error::Closed);
-                            }
-                            if let Some(media) = media.as_mut() {
-                                match encoding {
-                                    crate::media::ENCODING | 1107 | 1109 | 1110 => {
-                                        let mut body =
-                                            vec![0; usize::from(reader.read_u16().await?)];
-                                        reader.read_exact(&mut body).await?;
-                                        media.set_resize_capability(can_resize);
-                                        if encoding == crate::media::ENCODING
-                                            && let Some(message) =
-                                                media.negotiate(&body, size, events).await?
-                                        {
-                                            commands
-                                                .send(WriteCommand::Media(message))
-                                                .await
-                                                .map_err(|_| Error::Closed)?;
-                                        }
-                                        continue;
-                                    }
-                                    -302 => continue,
-                                    _ => {}
-                                }
-                            }
-                            if encoding == -224 {
-                                break;
-                            }
-                            let display_size = if encoding == crate::apple_display::DISPLAY_INFO
-                                && virtual_display
-                            {
-                                let length = usize::from(reader.read_u16().await?);
-                                let mut body = vec![0; length];
-                                reader.read_exact(&mut body).await?;
-                                match crate::apple_display::single_display(&body)? {
-                                    Some(layout) if layout != size => Some(layout),
-                                    Some(_) if media.is_some() => {
-                                        // A new logical mode can keep the same pixel extent.
-                                        events
-                                            .send(Event::DesktopGeometry {
-                                                size,
-                                                can_resize,
-                                                requested: None,
-                                            })
-                                            .await
-                                            .map_err(|_| Error::Closed)?;
-                                        continue;
-                                    }
-                                    _ => continue,
-                                }
-                            } else {
-                                None
-                            };
-                            if display_size.is_some() || encoding == -223 || encoding == -308 {
-                                let new_size = display_size.unwrap_or(Size {
-                                    width: rect.width,
-                                    height: rect.height,
-                                });
-                                new_size.pixel_count()?;
-                                let mut screen = None;
-                                let mut accepted = true;
-                                if encoding == -308 {
-                                    let count = reader.read_u8().await?;
-                                    let mut padding = [0; 3];
-                                    reader.read_exact(&mut padding).await?;
-                                    if count == 0 || count > 32 {
-                                        return Err(Error::InvalidMessage);
-                                    }
-                                    for _ in 0..count {
-                                        let id = reader.read_u32().await?;
-                                        let screen_rect = Rect {
-                                            x: reader.read_u16().await?,
-                                            y: reader.read_u16().await?,
-                                            width: reader.read_u16().await?,
-                                            height: reader.read_u16().await?,
-                                        };
-                                        let flags = reader.read_u32().await?;
-                                        screen_rect.validate(new_size)?;
-                                        if count == 1 {
-                                            screen = Some((id, flags));
-                                        }
-                                    }
-                                    accepted = rect.x != 1 || rect.y == 0;
-                                    if !accepted {
-                                        events
-                                            .send(Event::ResizeRejected)
-                                            .await
-                                            .map_err(|_| Error::Closed)?;
-                                    }
-                                }
-                                if accepted {
-                                    publish_patches(events, size, &mut patches, can_resize).await?;
-                                    patch_bytes = 0;
-                                    layout_changed |= apple_capture || size != new_size;
-                                    replacing_surface |= size != new_size;
-                                    size = new_size;
-                                    if apple_capture || replacing_surface {
-                                        coverage = Some(crate::coverage::Coverage::new(size)?);
-                                    }
-                                    can_resize = virtual_display || screen.is_some();
-                                    let mut owned = decoder.take().ok_or(Error::Worker)?;
-                                    decoder = Some(
-                                        tokio::task::spawn_blocking(move || {
-                                            owned.resize(size)?;
-                                            Ok::<_, Error>(owned)
-                                        })
-                                        .await
-                                        .map_err(|_| Error::Worker)??,
-                                    );
+        let mut message = deadline.budget();
+        match kind {
+            0 => {
+                message.read(reader.read_u8()).await?;
+                let rectangles = message.read(reader.read_u16()).await?;
+                if rectangles > 4096 && rectangles != u16::MAX {
+                    return Err(Error::Limit);
+                }
+                // Pipeline one incremental request while this update is
+                // decoded and presented. GPU work must not add to the RTT.
+                let pipelined = media.is_none() && coverage.is_none() && !viewer.auto_updates;
+                let mut layout_changed = false;
+                if pipelined {
+                    queue_request(&commands, size, true).await?;
+                }
+                let mut patches = Vec::new();
+                let mut patch_bytes = 0;
+                for index in 0..rectangles {
+                    if index >= 4096 {
+                        return Err(Error::Limit);
+                    }
+                    let rect = Rect {
+                        x: message.read(reader.read_u16()).await?,
+                        y: message.read(reader.read_u16()).await?,
+                        width: message.read(reader.read_u16()).await?,
+                        height: message.read(reader.read_u16()).await?,
+                    };
+                    let encoding = message.read(reader.read_i32()).await?;
+                    if media.is_some() {
+                        tracing::debug!(event = "vnc_media_rectangle", encoding);
+                    }
+                    if viewer.finishing.is_cancelled() && matches!(encoding, 1103 | -302) {
+                        return Err(Error::Closed);
+                    }
+                    if let Some(media) = media.as_mut() {
+                        match encoding {
+                            crate::media::ENCODING | 1107 | 1109 | 1110 => {
+                                let mut body =
+                                    vec![0; usize::from(message.read(reader.read_u16()).await?)];
+                                message.read(reader.read_exact(&mut body)).await?;
+                                media.set_resize_capability(can_resize);
+                                if encoding == crate::media::ENCODING
+                                    && let Some(message) =
+                                        media.negotiate(&body, size, events).await?
+                                {
                                     commands
-                                        .send(WriteCommand::Layout { size, screen })
+                                        .send(WriteCommand::Media(message))
                                         .await
                                         .map_err(|_| Error::Closed)?;
-                                    let event = if media.is_some() {
-                                        Event::DesktopGeometry {
-                                            size,
-                                            can_resize,
-                                            requested: None,
-                                        }
-                                    } else {
-                                        Event::Frame(Frame {
-                                            size,
-                                            patches: Vec::new(),
-                                            can_resize,
-                                        })
-                                    };
-                                    events.send(event).await.map_err(|_| Error::Closed)?;
                                 }
                                 continue;
                             }
-                            let count = rect.validate(size)?;
-                            let encoded = match encoding {
-                                0 => {
-                                    let mut data = vec![0; count * pixel_format.bytes_per_pixel()];
-                                    reader.read_exact(&mut data).await?;
-                                    Encoded::Raw(data)
+                            -302 => continue,
+                            _ => {}
+                        }
+                    }
+                    if encoding == -224 {
+                        break;
+                    }
+                    let display_size =
+                        if encoding == crate::apple_display::DISPLAY_INFO && virtual_display {
+                            let length = usize::from(message.read(reader.read_u16()).await?);
+                            let mut body = vec![0; length];
+                            message.read(reader.read_exact(&mut body)).await?;
+                            match crate::apple_display::single_display(&body)? {
+                                Some(layout) if layout != size => Some(layout),
+                                Some(_) if media.is_some() => {
+                                    // A new logical mode can keep the same pixel extent.
+                                    events
+                                        .send(Event::DesktopGeometry {
+                                            size,
+                                            can_resize,
+                                            requested: None,
+                                        })
+                                        .await
+                                        .map_err(|_| Error::Closed)?;
+                                    continue;
                                 }
-                                1 => Encoded::Copy {
-                                    x: reader.read_u16().await?,
-                                    y: reader.read_u16().await?,
-                                },
-                                6 | 16 => {
-                                    let length = reader.read_u32().await? as usize;
-                                    if length > MAX_COMPRESSED_BYTES {
-                                        return Err(Error::Limit);
-                                    }
-                                    let mut data = vec![0; length];
-                                    reader.read_exact(&mut data).await?;
-                                    if encoding == 6 {
-                                        Encoded::Zlib(data)
-                                    } else {
-                                        Encoded::Zrle(data)
-                                    }
+                                _ => continue,
+                            }
+                        } else {
+                            None
+                        };
+                    if display_size.is_some() || encoding == -223 || encoding == -308 {
+                        let new_size = display_size.unwrap_or(Size {
+                            width: rect.width,
+                            height: rect.height,
+                        });
+                        new_size.pixel_count()?;
+                        let mut screen = None;
+                        let mut accepted = true;
+                        if encoding == -308 {
+                            let count = message.read(reader.read_u8()).await?;
+                            let mut padding = [0; 3];
+                            message.read(reader.read_exact(&mut padding)).await?;
+                            if count == 0 || count > 32 {
+                                return Err(Error::InvalidMessage);
+                            }
+                            for _ in 0..count {
+                                let id = message.read(reader.read_u32()).await?;
+                                let screen_rect = Rect {
+                                    x: message.read(reader.read_u16()).await?,
+                                    y: message.read(reader.read_u16()).await?,
+                                    width: message.read(reader.read_u16()).await?,
+                                    height: message.read(reader.read_u16()).await?,
+                                };
+                                let flags = message.read(reader.read_u32()).await?;
+                                if screen_rect.validate(new_size)? == 0 {
+                                    return Err(Error::InvalidMessage);
                                 }
-                                _ => return Err(Error::Unsupported),
-                            };
+                                if count == 1 {
+                                    screen = Some((id, flags));
+                                }
+                            }
+                            accepted = rect.x != 1 || rect.y == 0;
+                            if !accepted {
+                                events
+                                    .send(Event::ResizeRejected)
+                                    .await
+                                    .map_err(|_| Error::Closed)?;
+                            }
+                        }
+                        if accepted {
+                            publish_patches(events, size, &mut patches, can_resize).await?;
+                            patch_bytes = 0;
+                            layout_changed |= apple_capture || size != new_size;
+                            replacing_surface |= size != new_size;
+                            size = new_size;
+                            if apple_capture || replacing_surface {
+                                coverage = Some(crate::coverage::Coverage::new(size)?);
+                            }
+                            can_resize = virtual_display || screen.is_some();
                             let mut owned = decoder.take().ok_or(Error::Worker)?;
-                            let mut surface = coverage.take();
-                            let (next_decoder, patch, remaining) =
+                            decoder = Some(
                                 tokio::task::spawn_blocking(move || {
-                                    let patch = owned.decode(rect, encoded)?;
-                                    if encoding != 1
-                                        && surface.as_mut().is_some_and(|known| known.record(rect))
-                                    {
-                                        surface = None;
-                                    }
-                                    let ready = if !replacing_surface {
-                                        Some(patch)
-                                    } else if surface.is_none() {
-                                        Some(owned.complete_frame(patch))
-                                    } else {
-                                        None
-                                    };
-                                    Ok::<_, Error>((owned, ready, surface))
+                                    owned.resize(size)?;
+                                    Ok::<_, Error>(owned)
                                 })
                                 .await
-                                .map_err(|_| Error::Worker)??;
-                            decoder = Some(next_decoder);
-                            coverage = remaining;
-                            let Some(patch) = patch else { continue };
-                            replacing_surface = false;
-                            // Small rectangles share one GPU submission. A large
-                            // rectangle is published immediately without retaining
-                            // another full desktop worth of pending patches.
-                            if patch_bytes + patch.pixels.len() > 8 * 1024 * 1024 {
-                                publish_patches(events, size, &mut patches, can_resize).await?;
-                                patch_bytes = 0;
-                            }
-                            patch_bytes += patch.pixels.len();
-                            patches.push(patch);
-                            if patch_bytes >= 8 * 1024 * 1024 || patches.len() >= 64 {
-                                publish_patches(events, size, &mut patches, can_resize).await?;
-                                patch_bytes = 0;
-                            }
+                                .map_err(|_| Error::Worker)??,
+                            );
+                            commands
+                                .send(WriteCommand::Layout { size, screen })
+                                .await
+                                .map_err(|_| Error::Closed)?;
+                            let event = if media.is_some() {
+                                Event::DesktopGeometry {
+                                    size,
+                                    can_resize,
+                                    requested: None,
+                                }
+                            } else {
+                                Event::Frame(Frame {
+                                    size,
+                                    patches: Vec::new(),
+                                    can_resize,
+                                })
+                            };
+                            events.send(event).await.map_err(|_| Error::Closed)?;
                         }
-                        publish_patches(events, size, &mut patches, can_resize).await?;
-                        if media.is_some() {
-                            if subscription != Some(size) {
-                                commands
-                                    .send(WriteCommand::Subscribe(size))
-                                    .await
-                                    .map_err(|_| Error::Closed)?;
-                                subscription = Some(size);
-                            }
-                        } else if viewer.auto_updates && coverage.is_none() {
-                            if subscription != Some(size) || layout_changed {
-                                commands
-                                    .send(WriteCommand::Subscribe(size))
-                                    .await
-                                    .map_err(|_| Error::Closed)?;
-                                subscription = Some(size);
-                            }
-                        } else if layout_changed || !pipelined {
-                            subscription = None;
-                            queue_request(&commands, size, !layout_changed && coverage.is_none())
-                                .await?;
-                        }
+                        continue;
                     }
-                    2 => events.send(Event::Bell).await.map_err(|_| Error::Closed)?,
-                    3 => {
-                        let mut padding = [0; 3];
-                        reader.read_exact(&mut padding).await?;
-                        let length = reader.read_u32().await? as usize;
-                        if length > MAX_TEXT_BYTES {
-                            return Err(Error::Limit);
+                    let count = rect.validate(size)?;
+                    let encoded = match encoding {
+                        0 => {
+                            let mut data = vec![0; count * pixel_format.bytes_per_pixel()];
+                            message.read(reader.read_exact(&mut data)).await?;
+                            Encoded::Raw(data)
                         }
-                        let mut text = vec![0; length];
-                        reader.read_exact(&mut text).await?;
-                        events
-                            .send(Event::Clipboard(text.into_iter().map(char::from).collect()))
+                        1 => Encoded::Copy {
+                            x: message.read(reader.read_u16()).await?,
+                            y: message.read(reader.read_u16()).await?,
+                        },
+                        6 | 16 => {
+                            let length = message.read(reader.read_u32()).await? as usize;
+                            if length > MAX_COMPRESSED_BYTES {
+                                return Err(Error::Limit);
+                            }
+                            let mut data = vec![0; length];
+                            message.read(reader.read_exact(&mut data)).await?;
+                            if encoding == 6 {
+                                Encoded::Zlib(data)
+                            } else {
+                                Encoded::Zrle(data)
+                            }
+                        }
+                        _ => return Err(Error::Unsupported),
+                    };
+                    let mut owned = decoder.take().ok_or(Error::Worker)?;
+                    let mut surface = coverage.take();
+                    let (next_decoder, patch, remaining) = tokio::task::spawn_blocking(move || {
+                        let patch = owned.decode(rect, encoded)?;
+                        if count == 0 {
+                            return Ok((owned, None, surface));
+                        }
+                        if encoding != 1 && surface.as_mut().is_some_and(|known| known.record(rect))
+                        {
+                            surface = None;
+                        }
+                        let ready = if !replacing_surface {
+                            Some(patch)
+                        } else if surface.is_none() {
+                            Some(owned.complete_frame(patch))
+                        } else {
+                            None
+                        };
+                        Ok::<_, Error>((owned, ready, surface))
+                    })
+                    .await
+                    .map_err(|_| Error::Worker)??;
+                    decoder = Some(next_decoder);
+                    coverage = remaining;
+                    let Some(patch) = patch else { continue };
+                    replacing_surface = false;
+                    // Small rectangles share one GPU submission. A large
+                    // rectangle is published immediately without retaining
+                    // another full desktop worth of pending patches.
+                    if patch_bytes + patch.pixels.len() > 8 * 1024 * 1024 {
+                        publish_patches(events, size, &mut patches, can_resize).await?;
+                        patch_bytes = 0;
+                    }
+                    patch_bytes += patch.pixels.len();
+                    patches.push(patch);
+                    if patch_bytes >= 8 * 1024 * 1024 || patches.len() >= 64 {
+                        publish_patches(events, size, &mut patches, can_resize).await?;
+                        patch_bytes = 0;
+                    }
+                }
+                publish_patches(events, size, &mut patches, can_resize).await?;
+                if media.is_some() {
+                    if subscription != Some(size) {
+                        commands
+                            .send(WriteCommand::Subscribe(size))
                             .await
                             .map_err(|_| Error::Closed)?;
+                        subscription = Some(size);
                     }
-                    _ => return Err(Error::Unsupported),
+                } else if viewer.auto_updates && coverage.is_none() {
+                    if subscription != Some(size) || layout_changed {
+                        commands
+                            .send(WriteCommand::Subscribe(size))
+                            .await
+                            .map_err(|_| Error::Closed)?;
+                        subscription = Some(size);
+                    }
+                } else if layout_changed || !pipelined {
+                    subscription = None;
+                    queue_request(&commands, size, !layout_changed && coverage.is_none()).await?;
                 }
-                Ok(())
-            })
-            .await?;
+            }
+            2 => events.send(Event::Bell).await.map_err(|_| Error::Closed)?,
+            3 => {
+                let mut padding = [0; 3];
+                message.read(reader.read_exact(&mut padding)).await?;
+                let length = message.read(reader.read_u32()).await? as usize;
+                if length > MAX_TEXT_BYTES {
+                    return Err(Error::Limit);
+                }
+                let mut text = vec![0; length];
+                message.read(reader.read_exact(&mut text)).await?;
+                events
+                    .send(Event::Clipboard(text.into_iter().map(char::from).collect()))
+                    .await
+                    .map_err(|_| Error::Closed)?;
+            }
+            _ => return Err(Error::Unsupported),
+        }
     }
 }
 
@@ -855,6 +921,42 @@ async fn publish_patches(
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn inserted_text_uses_x11_navigation_symbols() {
+        for (ch, key) in [
+            ('\t', 0xff09),
+            ('\r', 0xff0d),
+            ('\n', 0xff0d),
+            ('\u{8}', 0xff08),
+            ('\u{1b}', 0xff1b),
+            ('\u{7f}', 0xffff),
+            ('ü', 0xfc),
+            ('界', 0x0100_754c),
+        ] {
+            assert_eq!(text_keysym(ch), Some(key));
+        }
+        assert_eq!(text_keysym('\u{1}'), None);
+        assert_eq!(text_keysym('\u{80}'), None);
+    }
+
+    #[tokio::test]
+    async fn local_consumer_delay_does_not_exhaust_the_message_budget() -> Result<(), Error> {
+        let (_sender, visible) = watch::channel(true);
+        let mut deadline = MessageDeadline::new(Duration::from_millis(10), visible);
+        let mut message = deadline.budget();
+        message.read(async { Ok(()) }).await?;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (mut peer, mut reader) = tokio::io::duplex(1);
+        let (result, sent) = tokio::join!(message.read(reader.read_u8()), peer.write_u8(1));
+        sent?;
+        assert_eq!(result?, 1);
+        assert!(matches!(
+            message.read(reader.read_u8()).await,
+            Err(Error::Timeout)
+        ));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn suspended_partial_message_resumes_at_the_original_byte() -> Result<(), Error> {

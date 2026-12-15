@@ -5,12 +5,23 @@ struct ComputerEditor: View {
   @Environment(\.dismiss) private var dismiss
   @State var profile: ComputerProfile
   let store: ProfileStore
-  let onSave: (ComputerProfile) async throws -> Void
+  let onSave: (ComputerProfile) -> Void
   @State private var password = ""
   @State private var port = ""
   @State private var saving = false
+  @State private var credentialsLoaded = false
   @State private var error: String?
   @State private var importingCertificate = false
+
+  init(
+    profile: ComputerProfile, store: ProfileStore,
+    onSave: @escaping (ComputerProfile) -> Void
+  ) {
+    _profile = State(initialValue: profile)
+    _port = State(initialValue: String(profile.port))
+    self.store = store
+    self.onSave = onSave
+  }
 
   var body: some View {
     NavigationStack {
@@ -63,12 +74,16 @@ struct ComputerEditor: View {
             save()
           } label: {
             if saving { ProgressView() } else { Text("Connect") }
-          }.disabled(profile.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
+          }.disabled(
+            profile.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving
+              || !credentialsLoaded)
         }
       }
       .task {
-        port = String(profile.port)
-        do { password = try await store.password(for: profile) } catch {
+        do {
+          password = try await store.password(for: profile)
+          credentialsLoaded = true
+        } catch {
           self.error = error.localizedDescription
         }
       }
@@ -81,7 +96,9 @@ struct ComputerEditor: View {
               defer { if access { url.stopAccessingSecurityScopedResource() } }
               let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
               guard size > 0, size <= 1_048_576 else { throw StoreError.invalidData }
-              return try Data(contentsOf: url, options: .mappedIfSafe)
+              let data = try Data(contentsOf: url, options: .mappedIfSafe)
+              try validateTrustedCertificate(pem: data)
+              return data
             }.value
           } catch {
             self.error = "The certificate could not be imported. Choose a PEM certificate file."
@@ -98,21 +115,24 @@ struct ComputerEditor: View {
     }
     profile.port = port
     profile.host = profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
-    if profile.security == .apple {
-      guard !profile.username.isEmpty, profile.username.utf8.count <= 63,
-        password.utf8.count <= 63, !profile.username.contains("\0"), !password.contains("\0")
-      else {
-        error = "Enter a Mac username and password of a length this connection supports."
-        return
-      }
+    do {
+      try validateCredentials(
+        security: profile.security.connectionSecurity, username: profile.username,
+        password: password)
+    } catch {
+      self.error =
+        profile.security == .tls
+        ? "Use a VNC password of up to eight ASCII characters."
+        : "Check the username and password for this connection."
+      return
     }
     if profile.name.isEmpty { profile.name = profile.host }
     saving = true
     Task {
       defer { saving = false }
       do {
-        try await store.savePassword(password, for: profile)
-        try await onSave(profile)
+        try await store.save(profile, password: password)
+        onSave(profile)
         password = ""
         dismiss()
       } catch { self.error = error.localizedDescription }

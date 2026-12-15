@@ -175,14 +175,19 @@ decoders. It does not wrap a C VNC client. The complete dependency graph is not
 exclusively Rust: the workspace's rustls AWS-LC provider includes native
 cryptographic code, and iOS presentation calls platform frameworks.
 
-Credentials and pinned identities use device-local, unlocked-only Keychain
-items. Saved host metadata uses UserDefaults. Logs contain lifecycle events,
+Passwords, imported CA certificates and pinned identities use device-local,
+unlocked-only Keychain items. On upgrade, the app moves each legacy CA into
+Keychain before clearing it from the saved profile. TLS validates the hostname
+and chain against the bundled Mozilla roots and the CA imported for that computer. Saved host metadata uses UserDefaults. Logs contain lifecycle events,
 not passwords, desktop pixels, clipboard contents, or server-provided strings.
 Deleting a saved computer also removes its password and identity pin.
 
 Discovery is untrusted. UPnP HTTP metadata requests are limited to the private
 or link-local IP that sent the SSDP response, with redirects and proxies disabled.
-SOAP control endpoints must have the same origin. Documents and results are
+SOAP control endpoints must have the same origin. Each listed VNC endpoint must
+use the responding device’s literal IP address. Documents and results are
 bounded. Discovery never authenticates, connects a desktop, or changes a router.
-HTTP here is unauthenticated discovery metadata required by UPnP, not desktop
-transport or Communicator component communication.
+
+A complete Standard-mode replacement can require a 64 MiB framebuffer and a second 64 MiB snapshot at the 16,777,216-pixel limit. Compressed input, pending patches and GPU upload storage have separate lifetimes. The peer’s partial-message deadline counts reads from the authenticated stream. Waiting for the renderer to consume a patch uses the local event queue.
+
+Native audio reaches the Swift player in network arrival order. The pinned player reorders RTP packets before it submits AAC access units. Adding another audio reorder buffer would add a second waiting period. [Audio player implementation](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBRendering/Audio/AppleRemoteAudioPlayer.swift)

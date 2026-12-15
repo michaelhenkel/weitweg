@@ -1,0 +1,105 @@
+import MetalKit
+
+@MainActor
+final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
+  private final class DrawableView: UIView {
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+  }
+
+  private var drawableView = DrawableView()
+  var metalLayer: CAMetalLayer { drawableView.metalLayer }
+
+  func installDrawableLayer(device: any MTLDevice, retaining previous: DesktopSurface? = nil) {
+    updateLink?.invalidate()
+    updateLink = nil
+    displayScene = nil
+    if drawableView.superview != nil {
+      drawableView.removeFromSuperview()
+      drawableView = DrawableView()
+    }
+    if let previous, previous !== self {
+      previous.updateLink?.invalidate()
+      previous.updateLink = nil
+      previous.displayScene = nil
+      drawableView = previous.drawableView
+      previous.drawableView = DrawableView()
+    }
+    drawableView.frame = bounds
+    drawableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    insertSubview(drawableView, at: 0)
+    drawableView.contentMode = .scaleAspectFill
+    drawableView.clipsToBounds = true
+    metalLayer.device = device
+    metalLayer.pixelFormat = .bgra8Unorm
+    metalLayer.framebufferOnly = true
+    metalLayer.maximumDrawableCount = 2
+    metalLayer.presentsWithTransaction = false
+    setNeedsLayout()
+  }
+
+  var displayUpdate: ((CAMetalDisplayLink.Update) -> Void)?
+  private var updateLink: CAMetalDisplayLink?
+  private weak var displayScene: UIWindowScene?
+
+  func setDisplayActive(_ active: Bool) {
+    guard active, let scene = window?.windowScene else {
+      updateLink?.isPaused = true
+      return
+    }
+    if scene !== displayScene {
+      updateLink?.invalidate()
+      let link = CAMetalDisplayLink(metalLayer: metalLayer)
+      link.preferredFrameLatency = 1
+      let maximum = Float(scene.screen.maximumFramesPerSecond)
+      link.preferredFrameRateRange = .init(
+        minimum: min(60, maximum), maximum: maximum, preferred: maximum)
+      link.delegate = self
+      link.add(to: .main, forMode: .common)
+      updateLink = link
+      displayScene = scene
+    }
+    updateLink?.isPaused = false
+  }
+
+  func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+    guard link === updateLink else { return }
+    displayUpdate?(update)
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      updateLink?.invalidate()
+      updateLink = nil
+      displayScene = nil
+    }
+  }
+
+  var fullSourceSize: CGSize? {
+    didSet { if fullSourceSize != oldValue { setNeedsLayout() } }
+  }
+
+  var pixelSize: CGSize {
+    let scale = traitCollection.displayScale
+    let panel = CGSize(
+      width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+    guard let source = fullSourceSize else { return panel }
+    // Preserve the source aspect with at most the panel's pixel budget.
+    let sameOrientation = (source.width >= source.height) == (panel.width >= panel.height)
+    let limit = sameOrientation ? panel : CGSize(width: panel.height, height: panel.width)
+    let density = min(limit.width / source.width, limit.height / source.height)
+    return CGSize(
+      width: max(1, (source.width * density).rounded()),
+      height: max(1, (source.height * density).rounded()))
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let size = pixelSize
+    if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
+      metalLayer.contentsScale = traitCollection.displayScale
+      metalLayer.drawableSize = size
+    }
+  }
+}

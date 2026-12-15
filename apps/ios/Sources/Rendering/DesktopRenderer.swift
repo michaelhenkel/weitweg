@@ -13,173 +13,10 @@ enum RenderError: Error, LocalizedError {
   }
 }
 
-/// Buffer ownership moves from the staging worker to the GPU. The renderer
-/// returns it to the worker only after the preceding blit completes.
-private struct StagingBuffer: @unchecked Sendable { let metal: any MTLBuffer }
-
-private struct UploadRegion {
-  let rect: MTLRegion
-  let offset: Int
-  let rowBytes: Int
-}
-
-private struct UploadBatch: @unchecked Sendable {
-  let staging: StagingBuffer
-  let regions: [UploadRegion]
-
-  init(frame: Frame, device: any MTLDevice, reusing previous: StagingBuffer?) throws {
-    var length = 0
-    var regions: [UploadRegion] = []
-    regions.reserveCapacity(frame.patches.count)
-    for patch in frame.patches {
-      let width = Int(patch.width)
-      let height = Int(patch.height)
-      guard width > 0, height > 0, patch.pixels.count == width * height * 4,
-        Int(patch.x) + width <= Int(frame.width), Int(patch.y) + height <= Int(frame.height)
-      else { throw RenderError.invalidFrame }
-      let rowBytes = (width * 4 + 255) & ~255
-      regions.append(
-        UploadRegion(
-          rect: MTLRegionMake2D(Int(patch.x), Int(patch.y), width, height),
-          offset: length, rowBytes: rowBytes))
-      length += rowBytes * height
-    }
-    if let previous, previous.metal.length >= length {
-      staging = previous
-    } else {
-      guard
-        let buffer = device.makeBuffer(
-          length: length, options: [.storageModeShared, .cpuCacheModeWriteCombined])
-      else { throw RenderError.allocation }
-      staging = StagingBuffer(metal: buffer)
-    }
-    self.regions = regions
-    for (patch, region) in zip(frame.patches, regions) {
-      let destination = staging.metal.contents().advanced(by: region.offset)
-      let stride = region.rect.size.width * 4
-      patch.pixels.withUnsafeBytes { bytes in
-        guard let source = bytes.baseAddress else { return }
-        if stride == region.rowBytes {
-          destination.copyMemory(from: source, byteCount: bytes.count)
-        } else {
-          for row in 0..<region.rect.size.height {
-            destination.advanced(by: row * region.rowBytes).copyMemory(
-              from: source.advanced(by: row * stride), byteCount: stride)
-          }
-        }
-      }
-    }
-  }
-}
-
 /// MTLDevice supports buffer allocation on the staging worker.
 private struct DeviceFactory: @unchecked Sendable { let device: any MTLDevice }
 
 /// UIKit supplies the exact pixel dimensions of the current pane.
-@MainActor
-final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
-  private final class DrawableView: UIView {
-    override class var layerClass: AnyClass { CAMetalLayer.self }
-    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
-  }
-
-  private var drawableView = DrawableView()
-  var metalLayer: CAMetalLayer { drawableView.metalLayer }
-
-  func installDrawableLayer(device: any MTLDevice, retaining previous: DesktopSurface? = nil) {
-    updateLink?.invalidate()
-    updateLink = nil
-    displayScene = nil
-    if drawableView.superview != nil {
-      drawableView.removeFromSuperview()
-      drawableView = DrawableView()
-    }
-    if let previous, previous !== self {
-      previous.updateLink?.invalidate()
-      previous.updateLink = nil
-      previous.displayScene = nil
-      drawableView = previous.drawableView
-      previous.drawableView = DrawableView()
-    }
-    drawableView.frame = bounds
-    drawableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    insertSubview(drawableView, at: 0)
-    drawableView.contentMode = .scaleAspectFill
-    drawableView.clipsToBounds = true
-    metalLayer.device = device
-    metalLayer.pixelFormat = .bgra8Unorm
-    metalLayer.framebufferOnly = true
-    metalLayer.maximumDrawableCount = 2
-    metalLayer.presentsWithTransaction = false
-    setNeedsLayout()
-  }
-
-  var displayUpdate: ((CAMetalDisplayLink.Update) -> Void)?
-  private var updateLink: CAMetalDisplayLink?
-  private weak var displayScene: UIWindowScene?
-
-  func setDisplayActive(_ active: Bool) {
-    guard active, let scene = window?.windowScene else {
-      updateLink?.isPaused = true
-      return
-    }
-    if scene !== displayScene {
-      updateLink?.invalidate()
-      let link = CAMetalDisplayLink(metalLayer: metalLayer)
-      link.preferredFrameLatency = 1
-      let maximum = Float(scene.screen.maximumFramesPerSecond)
-      link.preferredFrameRateRange = .init(
-        minimum: min(60, maximum), maximum: maximum, preferred: maximum)
-      link.delegate = self
-      link.add(to: .main, forMode: .common)
-      updateLink = link
-      displayScene = scene
-    }
-    updateLink?.isPaused = false
-  }
-
-  func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-    guard link === updateLink else { return }
-    displayUpdate?(update)
-  }
-
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    if window == nil {
-      updateLink?.invalidate()
-      updateLink = nil
-      displayScene = nil
-    }
-  }
-
-  var fullSourceSize: CGSize? {
-    didSet { if fullSourceSize != oldValue { setNeedsLayout() } }
-  }
-
-  var pixelSize: CGSize {
-    let scale = traitCollection.displayScale
-    let panel = CGSize(
-      width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
-    guard let source = fullSourceSize else { return panel }
-    // Preserve the source aspect with at most the panel's pixel budget.
-    let sameOrientation = (source.width >= source.height) == (panel.width >= panel.height)
-    let limit = sameOrientation ? panel : CGSize(width: panel.height, height: panel.width)
-    let density = min(limit.width / source.width, limit.height / source.height)
-    return CGSize(
-      width: max(1, (source.width * density).rounded()),
-      height: max(1, (source.height * density).rounded()))
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let size = pixelSize
-    if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
-      metalLayer.contentsScale = traitCollection.displayScale
-      metalLayer.drawableSize = size
-    }
-  }
-}
-
 private struct DesktopDraw {
   let queue: any MTLCommandQueue
   let pipeline: any MTLRenderPipelineState
@@ -284,11 +121,7 @@ final class DesktopRenderer: NSObject {
     private let samplesTaps =
       ProcessInfo.processInfo.arguments.contains("--measure-taps")
       || ProcessInfo.processInfo.arguments.contains("--measure-first-presentation")
-    private lazy var markerPipeline: (any MTLComputePipelineState)? = {
-      guard let shader = device.makeDefaultLibrary()?.makeFunction(name: "classifyClickTarget")
-      else { return nil }
-      return try? device.makeComputePipelineState(function: shader)
-    }()
+    private let markerPipeline: (any MTLComputePipelineState)?
     private var contentSequence: UInt64 = 0
     private var nextVideoSequence: UInt64 = 0
     let latency = ClickLatency()
@@ -321,6 +154,16 @@ final class DesktopRenderer: NSObject {
     self.videoColorSpace = colorSpace
     self.queue = queue
     self.pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    #if REMOTE_MEASUREMENT
+      if samplesTaps {
+        guard let shader = library.makeFunction(name: "classifyClickTarget") else {
+          throw RenderError.unavailable
+        }
+        markerPipeline = try device.makeComputePipelineState(function: shader)
+      } else {
+        markerPipeline = nil
+      }
+    #endif
     super.init()
     attach(to: view)
   }
@@ -554,14 +397,23 @@ final class DesktopRenderer: NSObject {
   }
 
   func upload(_ frame: Frame) async throws {
+    guard viewerVisible else { return }
     guard !frame.patches.isEmpty else { return }
     let received = frameRate.enabled ? CACurrentMediaTime() : nil
     let factory = DeviceFactory(device: device)
     let staging = reusableStaging
     reusableStaging = nil
+    var returned = staging
+    defer {
+      // Every path after GPU submission awaits its completion before reaching here.
+      if let returned, returned.metal.length > (reusableStaging?.metal.length ?? 0) {
+        reusableStaging = returned
+      }
+    }
     let batch = try await Task.detached(priority: .userInitiated) {
       try UploadBatch(frame: frame, device: factory.device, reusing: staging)
     }.value
+    returned = batch.staging
     try Task.checkCancellation()
     let target: any MTLTexture
     if let texture, texture.width == Int(frame.width), texture.height == Int(frame.height) {
@@ -632,7 +484,6 @@ final class DesktopRenderer: NSObject {
       redraw()
     }
     try Task.checkCancellation()
-    reusableStaging = batch.staging
   }
 
   private func redraw() {
@@ -739,7 +590,7 @@ final class DesktopRenderer: NSObject {
     #endif
     let completed: @Sendable (Bool) -> Void = { [weak self] success in
       #if REMOTE_MEASUREMENT
-        let completedAt = Date().timeIntervalSince1970
+        let completedAt = CACurrentMediaTime()
       #endif
       Task { @MainActor in
         guard let self else { return }

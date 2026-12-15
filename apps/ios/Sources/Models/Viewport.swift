@@ -57,9 +57,10 @@ struct DesktopMode: Equatable {
   var pixels: CGSize {
     CGSize(width: logical.width * backingScale, height: logical.height * backingScale)
   }
-  var command: Command {
-    let width = UInt16(logical.width)
-    let height = UInt16(logical.height)
+  var command: Command? {
+    guard let width = UInt16(exactly: logical.width), width > 0,
+      let height = UInt16(exactly: logical.height), height > 0
+    else { return nil }
     return retina
       ? .resizeRetina(logicalSize: DesktopSize(width: width, height: height))
       : .resize(width: width, height: height)

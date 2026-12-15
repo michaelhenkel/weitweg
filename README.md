@@ -55,7 +55,7 @@ In **Display**, you can refresh the desktop and check its size. High Performance
 
 Switching apps pauses audio and drawing and releases held keys and buttons. On return, Weitweg requests a fresh picture over the existing connection. It retries recoverable network interruptions. If iOS terminates the app, opening the computer starts a new session.
 
-Saved passwords and Mac key fingerprints live in the Duo’s Keychain. A changed Mac key stops the connection. Removing a saved computer deletes its password and identity pin.
+Saved passwords, imported CA certificates and Mac key fingerprints live in the Duo’s Keychain. A changed Mac key stops the connection. Removing a saved computer deletes its password and identity pin.
 
 For a VNC server, choose **VNC with TLS** or **VNC with VeNCrypt** under **Advanced → Connection**. Weitweg checks the certificate chain and hostname in both modes. Use **Import trusted certificate** if the server uses a private certificate authority. [How Weitweg verifies a server](docs/guide.md#security-boundaries)
 
@@ -64,6 +64,7 @@ For a VNC server, choose **VNC with TLS** or **VNC with VeNCrypt** under **Advan
 Use a Mac with Xcode and the iOS 27.1 SDK or later, Rust with Cargo, XcodeGen and the protobuf compiler (`protoc`). The build targets arm64 devices and Apple silicon simulators.
 
 ```sh
+cargo install cargo-about --version 0.9.3 --locked --features cli
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 ./scripts/build-ios.sh
 open apps/ios/Weitweg.xcodeproj
@@ -79,9 +80,8 @@ Select the **Weitweg** scheme and your signing team. For Bonjour discovery on a 
 | [Apple media schema](proto/apple) | Protobuf messages for negotiating native Mac media |
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
+cargo install cargo-audit --locked
+./scripts/check.sh
 ```
 
 Run the **Weitweg** scheme’s unit tests on a Duo simulator. The live and interaction suites use an authorized Mac session. [Playback tests](docs/playback-tests.md) · [Coding rules](docs/coding-style.md) · [User guide](docs/guide.md)

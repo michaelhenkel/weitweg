@@ -251,35 +251,6 @@ enum LaptopInputMode: Int {
 }
 
 @MainActor
-class RemoteKeyResponder: UIView {
-  weak var session: SessionModel?
-  override var canBecomeFirstResponder: Bool { true }
-  private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
-  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses {
-      guard let key = press.key, let symbol = KeyMap.keysym(key) else { continue }
-      pressedKeys[key.keyCode] = symbol
-      session?.send(.key(keysym: symbol, pressed: true))
-    }
-  }
-  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses {
-      if let key = press.key, let symbol = pressedKeys.removeValue(forKey: key.keyCode) {
-        session?.send(.key(keysym: symbol, pressed: false))
-      }
-    }
-  }
-  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    pressesEnded(presses, with: event)
-  }
-  override func resignFirstResponder() -> Bool {
-    session?.send(.releaseInput)
-    pressedKeys.removeAll()
-    return super.resignFirstResponder()
-  }
-}
-
-@MainActor
 final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   weak var renderer: DesktopRenderer?
   var relative = false
@@ -414,11 +385,11 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     guard let target = session.pointer.position(in: session.remoteSize) else { return nil }
     return (UInt16(target.x.rounded()), UInt16(target.y.rounded()))
   }
-  private func sendPointer(_ point: CGPoint, buttons: UInt8) {
+  private func sendPointer(_ point: CGPoint, buttons: PointerButtons) {
     guard let target = serverPoint(point) else { return }
     session?.send(.pointer(x: target.x, y: target.y, buttons: buttons))
   }
-  private func click(_ point: CGPoint, button: UInt8) {
+  private func click(_ point: CGPoint, button: PointerButton) {
     guard let target = serverPoint(point) else { return }
     session?.send(.click(x: target.x, y: target.y, button: button))
   }
@@ -427,13 +398,13 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       renderer?.latency.touch(
         at: point(gesture.location(in: self)), down: gesture.startTime, up: gesture.endTime)
     #endif
-    click(point(gesture.location(in: self)), button: 1)
+    click(point(gesture.location(in: self)), button: .primary)
   }
   #if REMOTE_MEASUREMENT
     func measureFirstClick(at point: CGPoint) {
       let now = CACurrentMediaTime()
       renderer?.latency.touch(at: point, down: now, up: now)
-      click(point, button: 1)
+      click(point, button: .primary)
     }
   #endif
   @objc private func held(_ gesture: DesktopHoldRecognizer) {
@@ -451,22 +422,22 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
           x: hold.anchor.x + (location.x - hold.start.x) / scale,
           y: hold.anchor.y + (location.y - hold.start.y) / scale)
         : point(location)
-      if hold.beginDrag(at: location) { sendPointer(hold.anchor, buttons: 1) }
+      if hold.beginDrag(at: location) { sendPointer(hold.anchor, buttons: .primaryOnly) }
       if hold.dragging {
-        sendPointer(destination, buttons: 1)
-        if gesture.state == .ended { sendPointer(destination, buttons: 0) }
+        sendPointer(destination, buttons: .primaryOnly)
+        if gesture.state == .ended { sendPointer(destination, buttons: .released) }
       } else if gesture.state == .ended {
-        click(hold.anchor, button: 4)
+        click(hold.anchor, button: .secondary)
       }
       self.hold = gesture.state == .ended ? nil : hold
     case .cancelled, .failed:
-      if hold?.dragging == true { sendPointer(pointer, buttons: 0) }
+      if hold?.dragging == true { sendPointer(pointer, buttons: .released) }
       hold = nil
     default: break
     }
   }
   @objc private func secondaryClick(_ gesture: UITapGestureRecognizer) {
-    click(point(gesture.location(in: self)), button: 4)
+    click(point(gesture.location(in: self)), button: .secondary)
   }
   @objc private func hover(_ gesture: UIHoverGestureRecognizer) {
     guard !mouseDragging, hold?.dragging != true else { return }
@@ -479,9 +450,9 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
         CGPoint(
           x: pointer.x + (location.x - lastHover.x) / scale,
           y: pointer.y + (location.y - lastHover.y) / scale),
-        buttons: 0)
+        buttons: .released)
     } else {
-      sendPointer(point(location), buttons: 0)
+      sendPointer(point(location), buttons: .released)
     }
   }
 
@@ -491,7 +462,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     if gesture.state == .began {
       let travel = gesture.translation(in: self)
       let origin = point(CGPoint(x: location.x - travel.x, y: location.y - travel.y))
-      sendPointer(origin, buttons: 1)
+      sendPointer(origin, buttons: .primaryOnly)
       mouseDragging = true
     }
     guard mouseDragging else { return }
@@ -503,10 +474,10 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
         CGPoint(
           x: pointer.x + delta.x / scale,
           y: pointer.y + delta.y / scale),
-        buttons: mouseDragging ? 1 : 0)
+        buttons: mouseDragging ? .primaryOnly : .released)
       gesture.setTranslation(.zero, in: self)
     } else {
-      sendPointer(point(location), buttons: mouseDragging ? 1 : 0)
+      sendPointer(point(location), buttons: mouseDragging ? .primaryOnly : .released)
     }
   }
 
@@ -543,7 +514,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       sendPointer(
         CGPoint(
           x: pointer.x + travel.x / scale,
-          y: pointer.y + travel.y / scale), buttons: 0)
+          y: pointer.y + travel.y / scale), buttons: .released)
       gesture.setTranslation(.zero, in: self)
     } else if pansMagnifiedDesktop {
       if gesture.state == .began {
@@ -571,7 +542,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       phase = .began
       let location = gesture.location(in: self)
       let anchor = point(CGPoint(x: location.x - delta.x, y: location.y - delta.y))
-      sendPointer(anchor, buttons: 0)
+      sendPointer(anchor, buttons: .released)
       scrollRemainder = .zero
     case .ended: phase = .ended
     case .cancelled, .failed: phase = .cancelled
@@ -605,116 +576,18 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   }
   @objc private func accessibleClick() -> Bool {
     guard renderer?.presentedViewport != nil else { return false }
-    click(pointer, button: 1)
+    click(pointer, button: .primary)
     return true
   }
   @objc private func accessibleRightClick() -> Bool {
     guard renderer?.presentedViewport != nil else { return false }
-    click(pointer, button: 4)
+    click(pointer, button: .secondary)
     return true
   }
 
 }
 
-final class DesktopPanRecognizer: UIPanGestureRecognizer {
-  private(set) var origin = CGPoint.zero
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    if let touch = touches.first { origin = touch.location(in: view) }
-    super.touchesBegan(touches, with: event)
-  }
-}
-
-final class DesktopHoldRecognizer: UILongPressGestureRecognizer {
-  private(set) var origin = CGPoint.zero
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    if state == .possible, let touch = touches.first { origin = touch.location(in: view) }
-    super.touchesBegan(touches, with: event)
-  }
-}
-
-/// A stationary hold becomes a context click on release. Crossing the touch
-/// tolerance starts one primary drag at the original remote pixel.
-struct HeldPointer {
-  let start: CGPoint
-  let anchor: CGPoint
-  private(set) var dragging = false
-
-  mutating func beginDrag(at point: CGPoint) -> Bool {
-    guard !dragging, hypot(point.x - start.x, point.y - start.y) >= 3 else { return false }
-    dragging = true
-    return true
-  }
-}
-
-/// UIKit creates a text input session only while the remote keyboard is open.
-@MainActor
-final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    superview?.setNeedsLayout()
-  }
-  var hasText: Bool { true }
-  var autocorrectionType: UITextAutocorrectionType = .no
-  var autocapitalizationType: UITextAutocapitalizationType = .none
-  var spellCheckingType: UITextSpellCheckingType = .no
-  var smartQuotesType: UITextSmartQuotesType = .no
-  var smartDashesType: UITextSmartDashesType = .no
-
-  func insertText(_ text: String) {
-    session?.send(.insertText(text: text))
-  }
-  func deleteBackward() {
-    session?.sendKeystroke(0xff08)
-  }
-}
-
-@MainActor enum KeyMap {
-  static func keysym(_ key: UIKey) -> UInt32? {
-    switch key.keyCode {
-    case .keyboardLeftGUI: return 0xffe7
-    case .keyboardRightGUI: return 0xffe8
-    case .keyboardLeftAlt: return 0xffe9
-    case .keyboardRightAlt: return 0xffea
-    case .keyboardLeftControl: return 0xffe3
-    case .keyboardRightControl: return 0xffe4
-    case .keyboardLeftShift: return 0xffe1
-    case .keyboardRightShift: return 0xffe2
-    case .keyboardReturnOrEnter: return 0xff0d
-    case .keyboardEscape: return 0xff1b
-    case .keyboardDeleteOrBackspace: return 0xff08
-    case .keyboardTab: return 0xff09
-    case .keyboardUpArrow: return DesktopArrow.up.keysym
-    case .keyboardDownArrow: return DesktopArrow.down.keysym
-    case .keyboardLeftArrow: return DesktopArrow.left.keysym
-    case .keyboardRightArrow: return DesktopArrow.right.keysym
-    case .keyboardHome: return 0xff50
-    case .keyboardEnd: return 0xff57
-    case .keyboardPageUp: return 0xff55
-    case .keyboardPageDown: return 0xff56
-    case .keyboardDeleteForward: return 0xffff
-    default:
-      guard let scalar = key.charactersIgnoringModifiers.unicodeScalars.first else { return nil }
-      return scalar.value <= 255 ? scalar.value : 0x0100_0000 | scalar.value
-    }
-  }
-}
-
-final class DesktopTapRecognizer: UITapGestureRecognizer {
-  var contactBegan: (() -> Void)?
-  #if REMOTE_MEASUREMENT
-    private(set) var startTime: TimeInterval = 0
-    private(set) var endTime: TimeInterval = 0
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-      endTime = touches.first?.timestamp ?? event.timestamp
-      super.touchesEnded(touches, with: event)
-    }
-  #endif
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    #if REMOTE_MEASUREMENT
-      startTime = touches.first?.timestamp ?? event.timestamp
-    #endif
-    contactBegan?()
-    super.touchesBegan(touches, with: event)
-  }
+extension PointerButtons {
+  static let primaryOnly = Self(primary: true, middle: false, secondary: false)
+  static let released = Self(primary: false, middle: false, secondary: false)
 }

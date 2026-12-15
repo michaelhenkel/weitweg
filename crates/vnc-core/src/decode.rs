@@ -63,6 +63,21 @@ impl Decoder {
 
     pub(crate) fn decode(&mut self, rect: Rect, encoded: Encoded) -> Result<Patch, Error> {
         let count = rect.validate(self.size)?;
+        if count == 0 {
+            match encoded {
+                Encoded::Zlib(data) => inflate(&mut self.zlib, &data, &mut self.tile_bytes, 0)?,
+                Encoded::Zrle(data) => inflate(&mut self.zrle, &data, &mut self.tile_bytes, 0)?,
+                Encoded::Copy { x, y } => {
+                    Rect { x, y, ..rect }.validate(self.size)?;
+                }
+                Encoded::Raw(bytes) if !bytes.is_empty() => return Err(Error::InvalidMessage),
+                Encoded::Raw(_) => {}
+            }
+            return Ok(Patch {
+                rect,
+                pixels: Vec::new(),
+            });
+        }
         let pixels = match encoded {
             Encoded::Raw(wire) => self.format.decode(wire, count)?,
             Encoded::Copy { x, y } => {

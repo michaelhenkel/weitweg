@@ -11,6 +11,14 @@ pub struct Size {
 }
 
 impl Size {
+    pub(crate) fn validate_apple_display(self) -> Result<(), Error> {
+        if self.width.is_multiple_of(2) && self.height.is_multiple_of(2) {
+            Ok(())
+        } else {
+            Err(Error::Configuration)
+        }
+    }
+
     pub(crate) fn retina_pixels(self) -> Result<Self, Error> {
         let pixels = Self {
             width: self.width.checked_mul(2).ok_or(Error::Limit)?,
@@ -44,22 +52,20 @@ impl Rect {
         {
             return Err(Error::InvalidMessage);
         }
-        Size {
-            width: self.width,
-            height: self.height,
+        let count = usize::from(self.width) * usize::from(self.height);
+        if count > MAX_PIXELS {
+            return Err(Error::Limit);
         }
-        .pixel_count()
+        Ok(count)
     }
 }
 
 /// Tightly packed BGRA8 pixels for a dirty rectangle.
-#[derive(Debug)]
 pub struct Patch {
     pub rect: Rect,
     pub pixels: Vec<u8>,
 }
 
-#[derive(Debug)]
 pub struct Frame {
     pub size: Size,
     pub patches: Vec<Patch>,
@@ -91,7 +97,6 @@ impl MediaKind {
     }
 }
 
-#[derive(Debug)]
 pub enum Event {
     DesktopGeometry {
         size: Size,
@@ -99,6 +104,7 @@ pub enum Event {
         requested: Option<Size>,
     },
     MediaClock {
+        kind: MediaKind,
         ssrc: u32,
         rtp_timestamp: u32,
         ntp_timestamp: u64,
@@ -124,8 +130,46 @@ pub enum Event {
     Failed(Error),
 }
 
-/// RFB pointer buttons use bits 0..7; wheel events are press/release pairs.
-#[derive(Clone, Debug)]
+/// Physical mouse buttons. Scrolling has its own ordered command.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,
+    Middle,
+    Secondary,
+}
+
+impl PointerButton {
+    pub(crate) fn mask(self) -> u8 {
+        match self {
+            Self::Primary => 1,
+            Self::Middle => 2,
+            Self::Secondary => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct PointerButtons {
+    pub primary: bool,
+    pub middle: bool,
+    pub secondary: bool,
+}
+impl PointerButtons {
+    pub const RELEASED: Self = Self {
+        primary: false,
+        middle: false,
+        secondary: false,
+    };
+    pub const PRIMARY: Self = Self {
+        primary: true,
+        ..Self::RELEASED
+    };
+    pub(crate) fn mask(self) -> u8 {
+        u8::from(self.primary) | (u8::from(self.middle) << 1) | (u8::from(self.secondary) << 2)
+    }
+}
+
+#[derive(Clone)]
 pub enum Command {
     Scroll {
         x: u16,
@@ -137,12 +181,12 @@ pub enum Command {
     Click {
         x: u16,
         y: u16,
-        button: u8,
+        button: PointerButton,
     },
     Pointer {
         x: u16,
         y: u16,
-        buttons: u8,
+        buttons: PointerButtons,
     },
     Key {
         keysym: u32,

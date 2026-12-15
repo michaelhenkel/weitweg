@@ -37,3 +37,25 @@ Each movie frame contains a binary number and its inverse. The test reconstructs
 For native HEVC and stereo audio, prepare a clip with `marked_video.py "$MOVIE" --input "$VIDEO_PATH" --fps 25`, choosing the input’s actual frame rate from 24, 25, 30 or 60. Play the numbered file full screen with sound. In the command above select `WeitwegTests/VideoReplayTests/testNativeMovieCadence`. The native test opens the saved Mac through the app’s session and uses the active pane and zoom. Setting `TEST_RUNNER_REMOTE_MOVIE_ZOOM=1` measures 100% zoom for this test only.
 
 The GPU reads sixteen marker cells from each converted video texture. The test matches these to Metal’s actual presentation timestamps and reports distinct pictures, median and 95th-percentile picture intervals, and renderer-entry-to-presentation latency. Enable `TEST_RUNNER_REMOTE_MOVIE_TRACE=1` for per-picture arrival, refresh target, presentation time, estimated period and queue depth. Set `TEST_RUNNER_REMOTE_MOVIE_FPS` to the marked clip’s source rate. The acceptance test requires at least 98% of source pictures, a p99 gap of at most 1.6 source-frame periods, and a longest gap of at most 2.1 periods. A stable media generation also reports the largest source timestamp interval and the largest interval at the Swift receiver. `TEST_RUNNER_REMOTE_MOVIE_LANDSCAPE=1` holds the test window in landscape for comparisons. The test counts frames across media profile changes. A change of desktop size or VNC connection invalidates the sample. To measure playback after a live quality upgrade, set `TEST_RUNNER_REMOTE_MOVIE_VERIFY_PROFILE_CHANGE=1` on a fast connection. The test waits for the replacement decoder to produce five pictures at the same desktop size before measuring. The test disconnects and restores the Mac’s display size when finished.
+
+## Mac input and display fixture
+
+Build the AppKit fixture on the Mac used for testing. It covers the desktop while running. Press Escape or Command-Q with the fixture active to quit. From a terminal, Control-C in its launching shell also closes both windows.
+
+```sh
+mkdir -p build
+xcrun swiftc apps/ios/MacTestSupport/ClickTarget.swift -o build/ClickTarget
+build/ClickTarget --gestures
+```
+
+| Fixture option | What it displays |
+| --- | --- |
+| No option | Two-color click target for input-to-picture timing |
+| `--gestures` | Scrollable target in a movable window |
+| `--trackpad` | Pointer position and button feedback |
+| `--arrows` | Text editor for checking remote arrow keys |
+| `--edges` | Corner markers for checking desktop coverage |
+| `--orientation` | Orientation markers and a movable target |
+| `--animate` | Moving tile for motion tests |
+
+Use the **WeitwegInteraction** scheme with a saved fixture Mac for touch, trackpad and posture tests. The corresponding XCTest runner flags include `REMOTE_TEST_ARROWS`, `REMOTE_TEST_TRACKPAD`, `REMOTE_TEST_ROTATION` and `REMOTE_TEST_EDGES`. Set the relevant flag to `1` for that case. Tests covering folding and physical touches require the indicated posture or gesture. The **WeitwegLive** scheme uses a trusted Mac profile for session recovery and native media tests. Select a dedicated test desktop because these suites send real input and can resize the Mac display. The default **Weitweg** suite runs independently.

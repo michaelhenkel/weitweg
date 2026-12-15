@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Asynchronous RFB client with pinned Apple encryption or validated TLS.
 //!
 //! A session has one ordered input stream and one backpressured event stream.

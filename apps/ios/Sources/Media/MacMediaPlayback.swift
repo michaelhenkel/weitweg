@@ -1,4 +1,5 @@
 import AVFoundation
+import OSLog
 import RFBRendering
 
 /// VideoToolbox returns an immutable image owned by Core Video. The stream
@@ -49,8 +50,13 @@ final class MacAudioOutput: @unchecked Sendable {
       lock.withLock {
         players -= 1
         if players == 0 {
-          try? AVAudioSession.sharedInstance().setActive(
-            false, options: [.notifyOthersOnDeactivation])
+          do {
+            try AVAudioSession.sharedInstance().setActive(
+              false, options: [.notifyOthersOnDeactivation])
+          } catch {
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Audio")
+              .error("Audio session deactivation failed")
+          }
         }
       }
     }
@@ -135,8 +141,8 @@ actor MacMediaPlayback {
           }
         #endif
         receive(packets, kind: kind)
-      case .mediaClock(let source, let rtp, let ntp):
-        clock.update(source: source, rtp: rtp, ntp: ntp)
+      case .mediaClock(let kind, let source, let rtp, let ntp):
+        clock.update(kind: kind, source: source, rtp: rtp, ntp: ntp)
       case let control: return control
       }
     }
@@ -193,6 +199,8 @@ actor MacMediaPlayback {
     }
   }
 
+  // RFBRendering returns the number of complete access units submitted. Most RTP
+  // fragments complete no picture. Decoder recovery arrives through its callbacks.
   private func submitVideo(_ packets: [Data]) {
     var start = packets.startIndex
     while start < packets.endIndex {
@@ -265,6 +273,7 @@ actor MacMediaPlayback {
       let delay = first.deadline - now
       wake = Task { [weak self] in
         do { try await Task.sleep(nanoseconds: delay) } catch { return }
+        guard !Task.isCancelled else { return }
         await self?.drainVideo()
       }
     }

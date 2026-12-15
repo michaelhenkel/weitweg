@@ -1,5 +1,5 @@
 //! Screen Sharing command 29 and DisplayInfo2, in network byte order.
-//! See the wire-format attribution in docs/vnc-third-party.md.
+//! See the wire-format attribution in THIRD_PARTY_NOTICES.md.
 
 use crate::{error::Error, model::Size};
 
@@ -8,7 +8,7 @@ pub(crate) const DISPLAY_INFO: i32 = 1105;
 /// Standard Screen Sharing retains a viewer's virtual display after an abrupt
 /// close. An encrypted media offer acknowledges its release on disconnect.
 /// The viewer closes at that offer and never opens media ports.
-pub(crate) fn release_request() -> Vec<u8> {
+pub(crate) fn release_request() -> Result<Vec<u8>, Error> {
     let encodings = [
         1010_i32,
         16,
@@ -23,12 +23,10 @@ pub(crate) fn release_request() -> Vec<u8> {
         1103,
         -302,
     ];
-    let mut message = vec![2, 0, 0, encodings.len() as u8];
-    for encoding in encodings {
-        message.extend_from_slice(&encoding.to_be_bytes());
-    }
-    message.extend_from_slice(&[18, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 10, 0, 0, 1]);
-    message
+    let mut message = crate::protocol::set_encodings(&encodings)?;
+    message.extend_from_slice(crate::apple::REQUEST_STREAM_ENCRYPTION);
+    message.extend_from_slice(crate::apple::RELEASE_CONTROL);
+    Ok(message)
 }
 
 /// One SDR display with one native pixel mode, sized in framebuffer pixels.
@@ -42,9 +40,7 @@ pub(crate) fn retina_configuration(logical: Size) -> Result<Vec<u8>, Error> {
 
 fn display_mode(size: Size, logical: Size) -> Result<Vec<u8>, Error> {
     size.pixel_count()?;
-    if !size.width.is_multiple_of(2) || !size.height.is_multiple_of(2) {
-        return Err(Error::Configuration);
-    }
+    size.validate_apple_display()?;
     let points = [logical.width, logical.height];
     let mut data = Vec::with_capacity(196);
     // Header length excludes its first four bytes; display record includes its own length.

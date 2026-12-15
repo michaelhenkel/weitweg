@@ -21,6 +21,8 @@ xcodebuild -create-xcframework \
   -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libvnc_ffi.a" -headers build/Headers \
   -library "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libvnc_ffi.a" -headers build/Headers \
   -output build/WeitwegCore.xcframework
+cargo about generate --fail --locked --manifest-path crates/vnc-ffi/Cargo.toml \
+  -c about.toml -o build/RustLicenses.html scripts/rust-notices.hbs
 xcodegen generate --spec apps/ios/project.yml
 swiftpm=apps/ios/Weitweg.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 mkdir -p "$swiftpm"

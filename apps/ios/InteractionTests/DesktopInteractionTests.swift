@@ -83,13 +83,6 @@ final class DesktopInteractionTests: XCTestCase {
     if laptop {
       XCTAssertGreaterThanOrEqual(top, desktopFrame.maxY)
     }
-    func capture(_ name: String) {
-      let attachment = XCTAttachment(screenshot: drawer.screenshot())
-      attachment.name = name
-      attachment.lifetime = .keepAlways
-      add(attachment)
-    }
-    capture("Session controls")
     print(
       "DUO_DRAWER desktop=\(desktopFrame) header=\(close.frame) footer=\(disconnect.frame) laptop=\(app.buttons["Trackpad"].exists)"
     )
@@ -116,7 +109,6 @@ final class DesktopInteractionTests: XCTestCase {
       case "Display":
         XCTAssertTrue(app.switches["Match screen size"].exists)
         XCTAssertTrue(app.switches["Show FPS"].exists)
-        capture("Display controls")
       case "Shortcuts":
         XCTAssertTrue(app.buttons["Escape"].exists)
       default:
@@ -417,9 +409,6 @@ final class DesktopInteractionTests: XCTestCase {
     let ready = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "exists == YES AND hittable == YES"), object: surface)
     guard XCTWaiter.wait(for: [ready], timeout: timeout) == .completed else {
-      let failure = XCTAttachment(screenshot: app.screenshot())
-      failure.name = "Viewer awaiting input"
-      add(failure)
       print(
         "DUO_VIEWER_STATE surface=\(surface.exists) opening=\(app.staticTexts["Opening desktop…"].exists) reconnect=\(app.buttons["Reconnect"].exists) sidebar=\(app.buttons["Add computer"].exists)"
       )
@@ -850,7 +839,6 @@ final class DesktopInteractionTests: XCTestCase {
     // Accessibility bounds and the screen can report orientation changes on
     // different ticks. Measure the physical screen without cropping to an element.
     let shot = XCUIScreen.main.screenshot()
-    add(XCTAttachment(screenshot: shot))
     let pixels = try DesktopScreenshot(shot.image)
     let circle = try XCTUnwrap(pixels.magentaBounds())
     XCTAssertGreaterThan(circle.width, min(pixels.size.width, pixels.size.height) * 0.08)
@@ -886,7 +874,6 @@ final class DesktopInteractionTests: XCTestCase {
       CGPoint(x: bounds.midX, y: bounds.maxY - 2),
     ] {
       let rgb = try screenshot.rgb(at: point)
-      print("DUO_EDGE size=\(screenshot.size) point=\(point) rgb=\(rgb[0]),\(rgb[1]),\(rgb[2])")
       XCTAssertGreaterThan(max(rgb[0], rgb[1], rgb[2]), 16, "Empty desktop edge at \(point)")
     }
   }

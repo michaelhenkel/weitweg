@@ -1,10 +1,23 @@
 # Third-party notices
 
+The app bundle includes RustLicenses.html with license texts and links to the exact Rust crate sources used in the build.
+
 The Apple wire-format implementation was informed by the `MacAuthenticator`,
 `AppleComCryptionChannel`, `AppleEncryptedInput`, `AppleServerCapabilities`,
 `AppleDisplayConfiguration`, `AppleControlModeProtocol`, and session negotiation code in
-[rootshell-vnc](https://github.com/kitknox/rootshell-vnc). The native media negotiation formats follow the same project's AppleMediaNegotiation and TransportSession implementations. Weitweg links its RFBRendering Swift package for VideoToolbox HEVC decoding and AVFoundation AAC playback. The package revision is pinned in the XcodeGen project. Rust owns TCP, UDP and SRTP/SRTCP, using the webrtc-srtp crate for the negotiated AES-256-CM/HMAC-SHA1-80 profile. [Rendering source at the pinned revision](https://github.com/kitknox/rootshell-vnc/tree/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBRendering) Its license notice
-is retained here for the protocol adaptation.
+[rootshell-vnc](https://github.com/kitknox/rootshell-vnc). The native media negotiation formats follow the same project's AppleMediaNegotiation and TransportSession implementations. Weitweg links its RFBRendering Swift package for VideoToolbox HEVC decoding and AVFoundation AAC playback. The package revision is pinned in the XcodeGen project. Rust owns TCP, UDP and SRTP/SRTCP, using the webrtc-srtp crate for the negotiated AES-256-CM/HMAC-SHA1-80 profile. [Rendering source at the pinned revision](https://github.com/kitknox/rootshell-vnc/tree/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBRendering)
+
+| Wire format | Reference at the pinned revision |
+| --- | --- |
+| Authentication | [MacAuthenticator.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Crypto/MacAuthenticator.swift) |
+| Encrypted records | [AppleComCryptionChannel.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Crypto/AppleComCryptionChannel.swift) |
+| Pointer, keyboard and scroll | [AppleEncryptedInput.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleEncryptedInput.swift) |
+| Control ownership | [AppleControlModeProtocol.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleControlModeProtocol.swift) |
+| Capability bitmap | [AppleServerCapabilities.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBProtocol/Types/AppleServerCapabilities.swift) |
+| Virtual display | [AppleDisplayConfiguration.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBProtocol/Messages/AppleDisplayConfiguration.swift) |
+| Media offer and answer | [AppleMediaNegotiation.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleMediaNegotiation.swift) |
+
+The following notice covers the protocol adaptation and the linked rendering package.
 
 ```text
 MIT License

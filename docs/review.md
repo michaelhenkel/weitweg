@@ -1,5 +1,17 @@
 # Weitweg engineering review
 
+## December 14 code review follow-up
+
+| Changed area | Rules | What was checked |
+| --- | --- | --- |
+| Cargo, TLS and discovery | R2–6, R11–13 | Validated configs, distinct handshake failure categories, certificate-authenticated VeNCrypt subtypes, bounded SSDP replies and respondent-only endpoint selection. Reviewed the release dependency graph and ran the RustSec audit. |
+| RFB reader, session and input | R1–6, R10–13 | Local work is outside the partial-message timeout. Zero-area rectangles preserve compressed stream framing. Input bounds apply before delivery, held keys release on close and stale keypresses cannot survive a reconnect. |
+| Apple control and media | R1–6, R10–14 | Negotiated capabilities are separate from the input cipher. The active stream owns its clock and presentation state. Receiver errors during replacement, kernel timestamps and sender-clock rollover have explicit handling. |
+| UniFFI and iOS | R1–2, R5, R7–13 | Regenerated bindings for typed input and clock messages. Exercised Keychain migration, preferences, resize confirmation, key mapping and Metal patch validation on the simulator. Reviewed GPU staging lifetime through completion and cancellation. |
+| Build, tests and documentation | R5, R8–14 | The release bundle includes notices from the locked Rust graph. The synthetic replay uses one host clock across Python, Swift and Metal. The interaction suite no longer writes explicit desktop-image attachments. |
+
+The [review follow-up](code-review-2026-12-14.md#maintainer-follow-up) records the changes by finding ID, validation results and open items. Physical-device latency, live Mac interoperability and App Store distribution were not measured in this pass.
+
 ## Standalone release
 
 | Files | Coding rules | Review |

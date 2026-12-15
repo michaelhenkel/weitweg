@@ -63,6 +63,7 @@ impl PixelFormat {
 
     /// Input and destination lengths are validated by the ZRLE row parser.
     pub(crate) fn expand_compact(self, source: &[u8], destination: &mut [[u8; 4]]) {
+        debug_assert_eq!(source.len(), destination.len() * self.compact_bytes());
         match self {
             Self::Rgb888 => {
                 for (pixel, &[b, g, r]) in destination.iter_mut().zip(source.as_chunks::<3>().0) {

@@ -104,37 +104,6 @@ final class ViewportTests: XCTestCase {
     XCTAssertFalse(native.displayMode(at: 1.1).retina)
   }
 
-  func testSavedComputerColorPreferenceSurvivesRelaunch() throws {
-    let encoder = JSONEncoder()
-    let decoder = JSONDecoder()
-    var profile = ComputerProfile(name: "Test", host: "localhost")
-    let existing = try encoder.encode(profile)
-    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: existing) as? [String: Any])
-    XCTAssertNil(fields["reducedColor"])
-    XCTAssertEqual(try decoder.decode(ComputerProfile.self, from: existing).pixelFormat, .rgb888)
-    profile.reducedColor = true
-    let reduced = try decoder.decode(ComputerProfile.self, from: encoder.encode(profile))
-    XCTAssertEqual(reduced.pixelFormat, .rgb565)
-  }
-
-  func testSavedMacMediaPreferenceSurvivesMigrationAndRelaunch() throws {
-    let encoder = JSONEncoder()
-    let decoder = JSONDecoder()
-    var profile = ComputerProfile(name: "Office", host: "localhost")
-    let legacy = try encoder.encode(profile)
-    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
-    XCTAssertNil(fields["highPerformance"])
-    XCTAssertTrue(try decoder.decode(ComputerProfile.self, from: legacy).usesMacMedia)
-    profile.highPerformance = false
-    let standard = try decoder.decode(ComputerProfile.self, from: encoder.encode(profile))
-    XCTAssertFalse(standard.usesMacMedia)
-    for security in [SavedSecurity.tls, .veNCrypt] {
-      profile.security = security
-      profile.highPerformance = true
-      XCTAssertFalse(profile.usesMacMedia)
-    }
-  }
-
   func testNativeMediaZoomFitsOneHEVCPictureAcrossPaneShapes() throws {
     for size in [
       CGSize(width: 951, height: 669), CGSize(width: 415, height: 669),
@@ -295,12 +264,13 @@ final class ViewportTests: XCTestCase {
     }
   }
 
-  @MainActor func testTrackingSeparatesPreviewCommitAndCancellation() {
-    let session = SessionModel(store: ProfileStore())
+  @MainActor func testTrackingSeparatesPreviewCommitAndCancellation() throws {
+    let suite = "ZoomTests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = ProfileStore(suiteName: suite)
+    let session = SessionModel(store: store, defaults: defaults)
     let original = session.displayZoom
-    let defaults = UserDefaults.standard
-    let saved = defaults.object(forKey: "remote.displayZoom")
-    defer { defaults.set(saved, forKey: "remote.displayZoom") }
     session.beginZoomTracking()
     for value: CGFloat in [1.2, 2, 5, 4.5] {
       session.previewZoom(value)
@@ -315,7 +285,7 @@ final class ViewportTests: XCTestCase {
     session.commitZoom(5)
     XCTAssertNil(session.trackingZoom)
     XCTAssertEqual(session.displayZoom, 5)
-    XCTAssertEqual(SessionModel(store: ProfileStore()).effectiveZoom, 5)
+    XCTAssertEqual(SessionModel(store: store, defaults: defaults).effectiveZoom, 5)
     session.previewZoom(2)
     XCTAssertEqual(session.displayZoom, 5)
   }

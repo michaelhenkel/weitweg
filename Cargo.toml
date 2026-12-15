@@ -11,10 +11,9 @@ version = "0.1.0"
 prost = "0.14"
 futures-util = "0.3"
 bytes = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }
 roxmltree = "0.20"
 rustls = "0.23"
-rustls-pemfile = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = "0.26"
@@ -22,3 +21,27 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
 uuid = "1"
+plist = "1"
+webrtc-srtp = "0.17.3"
+aes = { version = "0.8", features = ["zeroize"] }
+cbc = { version = "0.1", features = ["zeroize"] }
+rand = "0.8"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+getrandom = "0.4"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+socket2 = { version = "0.6", features = ["all"] }
+des = "0.8"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+tokio-util = "0.7"
+webpki-roots = "1"
+zeroize = "1"
+nix = { version = "0.31", features = ["socket", "uio"] }
+rcgen = "0.14"
+prost-build = "0.14"
+uniffi = "0.33"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

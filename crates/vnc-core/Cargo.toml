@@ -5,49 +5,44 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-plist = "1"
+plist.workspace = true
 prost.workspace = true
 uuid = { workspace = true, features = ["v4"] }
-webrtc-srtp = "0.17.3"
-aes = { version = "0.8", features = ["zeroize"] }
+webrtc-srtp.workspace = true
+aes.workspace = true
 bytes.workspace = true
-cbc = { version = "0.1", features = ["zeroize"] }
+cbc.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
-rand = "0.8"
-rsa = "0.9"
-sha1 = "0.10"
-sha2 = "0.10"
-subtle = "2"
-socket2 = { version = "0.6", features = ["all"] }
-des = "0.8"
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+rand.workspace = true
+rsa.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+socket2.workspace = true
+des.workspace = true
+flate2.workspace = true
 reqwest.workspace = true
 roxmltree.workspace = true
 rustls.workspace = true
-rustls-pemfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-util = { version = "0.7", features = ["rt", "codec", "io", "io-util"] }
+tokio-util = { workspace = true, features = ["rt", "codec", "io", "io-util"] }
 tracing.workspace = true
 url.workspace = true
-webpki-roots = "1"
-zeroize = "1"
+webpki-roots.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["socket", "uio"] }
+nix.workspace = true
 
 [dev-dependencies]
-rcgen = "0.14"
+getrandom.workspace = true
+rcgen.workspace = true
 tracing-subscriber.workspace = true
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-
+[lints]
+workspace = true
 
 [build-dependencies]
-prost-build = "0.14"
+prost-build.workspace = true

@@ -273,7 +273,7 @@ final class MacSessionTests: XCTestCase {
     let store = ProfileStore()
     let config = try await savedMac()
     let profiles = try await store.load()
-    let profile = try XCTUnwrap(profiles.first { $0.host == config.host })
+    let profile = try XCTUnwrap(profiles.first { $0.host == config.host && $0.security == .apple })
     let session = SessionModel(store: store)
     let scene = try XCTUnwrap(
       UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -370,7 +370,10 @@ final class MacSessionTests: XCTestCase {
           while !Task.isCancelled {
             switch try await connection.nextEvent() {
             case .state(.connected):
-              guard !connected else { throw Failure.Closed }
+              guard !connected else {
+                XCTFail("Media recovery opened a second control connection")
+                throw Failure.Closed
+              }
               connected = true
             case .mediaStarted(let width, let height, let tiles, _, let feedback):
               let now = ContinuousClock.now
@@ -441,8 +444,8 @@ final class MacSessionTests: XCTestCase {
               await playback.start(width: w, height: h, tiles: tiles, playback: feedback)
             case .mediaPackets(let kind, let batch):
               await playback.receive(try batch.datagrams(), kind: kind)
-            case .mediaClock(let source, let rtp, let ntp):
-              playback.clock.update(source: source, rtp: rtp, ntp: ntp)
+            case .mediaClock(let kind, let source, let rtp, let ntp):
+              playback.clock.update(kind: kind, source: source, rtp: rtp, ntp: ntp)
             case .failed(let error): throw error
             case .state(.disconnected): throw Failure.Closed
             default: continue
@@ -512,8 +515,8 @@ final class MacSessionTests: XCTestCase {
             switch try await connection.nextEvent() {
             case .mediaStarted(let width, let height, let tiles, _, let feedback):
               await playback.start(width: width, height: height, tiles: tiles, playback: feedback)
-            case .mediaClock(let source, let rtp, let ntp):
-              playback.clock.update(source: source, rtp: rtp, ntp: ntp)
+            case .mediaClock(let kind, let source, let rtp, let ntp):
+              playback.clock.update(kind: kind, source: source, rtp: rtp, ntp: ntp)
             case .mediaPackets(let kind, let batch):
               let packets = try batch.datagrams()
               if case .audio = kind, !stereoConfirmed, let tones {

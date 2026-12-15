@@ -1,10 +1,17 @@
 //! Display feedback scoped to one authenticated media generation.
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use tokio::{
     sync::{Notify, watch},
     time::Instant,
 };
+
+const CONTINUOUS_PICTURE_GAP: Duration = Duration::from_millis(500);
+const PRESENTATION_TIMEOUT: Duration = Duration::from_secs(1);
+const INPUT_PRIORITY_WINDOW: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Default)]
 pub struct Playback {
@@ -18,9 +25,10 @@ pub struct Playback {
 impl Playback {
     /// A drawable carrying a picture from this generation reached the display.
     pub fn presented(&self) {
-        if let Ok(mut pending) = self.waiting_since.lock() {
-            *pending = None;
-        }
+        *self
+            .waiting_since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         self.displayed.send_if_modified(|shown| {
             let changed = !*shown;
             *shown = true;
@@ -34,13 +42,17 @@ impl Playback {
         if !*self.displayed.borrow() {
             return;
         }
-        let stalled = self.waiting_since.lock().is_ok_and(|mut pending| {
+        let stalled = {
+            let mut pending = self
+                .waiting_since
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let (since, previous) = pending.unwrap_or((now, now));
-            let continuous = now.saturating_duration_since(previous) < Duration::from_millis(500);
+            let continuous = now.saturating_duration_since(previous) < CONTINUOUS_PICTURE_GAP;
             let start = if continuous { since } else { now };
             *pending = Some((start, now));
-            now.saturating_duration_since(start) >= Duration::from_secs(1)
-        });
+            now.saturating_duration_since(start) >= PRESENTATION_TIMEOUT
+        };
         if stalled {
             self.request_keyframe();
         }
@@ -56,10 +68,14 @@ impl Playback {
     }
 
     pub fn prioritize_input(&self) {
-        if let Ok(mut until) = self.interactive_until.lock() {
+        {
+            let mut until = self
+                .interactive_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
             let starting = until.is_none_or(|t| t <= now);
-            *until = Some(now + Duration::from_millis(250));
+            *until = Some(now + INPUT_PRIORITY_WINDOW);
             if starting {
                 self.interaction.notify_one();
             }
@@ -69,7 +85,8 @@ impl Playback {
     pub(crate) fn interactive(&self) -> bool {
         self.interactive_until
             .lock()
-            .is_ok_and(|until| until.is_some_and(|t| t > Instant::now()))
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|t| t > Instant::now())
     }
 }
 

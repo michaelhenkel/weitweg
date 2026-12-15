@@ -17,11 +17,47 @@ use vnc_core::{config, error, model, session::Session};
 
 uniffi::setup_scaffolding!();
 
+#[uniffi::export]
+pub fn enable_diagnostics() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::INFO)
+        .try_init();
+}
+
+/// Validate an imported trust anchor before the editor stores it.
+#[uniffi::export]
+pub fn validate_trusted_certificate(pem: Vec<u8>) -> Result<(), Failure> {
+    if pem.is_empty() {
+        return Err(Failure::Certificate);
+    }
+    config::tls_config(&pem)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum Security {
     Apple,
     VeNCrypt,
     Tls,
+}
+
+impl From<Security> for config::Security {
+    fn from(value: Security) -> Self {
+        match value {
+            Security::Apple => Self::Apple,
+            Security::Tls => Self::Tls,
+            Security::VeNCrypt => Self::VeNCrypt,
+        }
+    }
+}
+
+#[uniffi::export]
+pub fn validate_credentials(
+    security: Security,
+    username: String,
+    password: String,
+) -> Result<(), Failure> {
+    config::validate_credentials(security.into(), &username, &password).map_err(Into::into)
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
@@ -63,45 +99,37 @@ pub enum ConnectionState {
     WaitingForMedia,
 }
 
-#[derive(Clone, Copy, Debug, thiserror::Error, uniffi::Error)]
+#[derive(Clone, Copy, Debug, uniffi::Error)]
 pub enum Failure {
-    #[error("The computer's identity must be verified.")]
     TrustRequired,
-    #[error("The computer's identity has changed.")]
     HostKeyChanged,
-    #[error("Check the connection settings.")]
     Configuration,
-    #[error("This computer does not offer supported encryption.")]
     Security,
-    #[error("The computer's certificate could not be verified.")]
     Certificate,
-    #[error("Check your username and password.")]
     Authentication,
-    #[error("This computer uses an unsupported remote desktop feature.")]
     Unsupported,
-    #[error("The computer sent an invalid message.")]
+    ConsoleSelectionRequired,
     InvalidMessage,
-    #[error("The remote desktop exceeds the resource limit.")]
     Limit,
-    #[error("The Mac media stream did not start.")]
     MediaUnavailable,
-    #[error("The connection timed out.")]
     Timeout,
-    #[error("The connection closed.")]
     Closed,
-    #[error("Input could not be delivered. Reconnect to continue.")]
     Backpressure,
-    #[error("The remote desktop worker stopped.")]
     Worker,
-    #[error("The network connection failed.")]
     Network,
-    #[error("Computer discovery failed.")]
     Discovery,
-    #[error("Only one event consumer is allowed.")]
     Busy,
-    #[error("Another Screen Sharing session is using High Performance mode.")]
     MediaInUse,
 }
+
+// The bridge carries stable categories. Each client supplies its own localized text.
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, formatter)
+    }
+}
+
+impl std::error::Error for Failure {}
 
 impl From<error::Error> for Failure {
     fn from(error: error::Error) -> Self {
@@ -113,6 +141,7 @@ impl From<error::Error> for Failure {
             error::Error::Certificate => Self::Certificate,
             error::Error::Authentication => Self::Authentication,
             error::Error::Unsupported => Self::Unsupported,
+            error::Error::ConsoleSelectionRequired => Self::ConsoleSelectionRequired,
             error::Error::InvalidMessage => Self::InvalidMessage,
             error::Error::Limit => Self::Limit,
             error::Error::MediaUnavailable => Self::MediaUnavailable,
@@ -127,7 +156,7 @@ impl From<error::Error> for Failure {
     }
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(uniffi::Record)]
 pub struct Patch {
     pub x: u16,
     pub y: u16,
@@ -136,7 +165,7 @@ pub struct Patch {
     pub pixels: Vec<u8>,
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(uniffi::Record)]
 pub struct Frame {
     pub width: u16,
     pub height: u16,
@@ -150,6 +179,15 @@ pub enum MediaKind {
     Video,
 }
 
+impl From<model::MediaKind> for MediaKind {
+    fn from(kind: model::MediaKind) -> Self {
+        match kind {
+            model::MediaKind::Audio => Self::Audio,
+            model::MediaKind::Video => Self::Video,
+        }
+    }
+}
+
 /// Ticks per second on the native Mac RTP clock for this stream kind.
 #[uniffi::export]
 pub fn media_clock_rate_hz(kind: MediaKind) -> u32 {
@@ -161,7 +199,7 @@ pub fn media_clock_rate_hz(kind: MediaKind) -> u32 {
 }
 
 /// Concatenated authenticated datagrams in wire order, with one length per datagram.
-#[derive(Debug, uniffi::Record)]
+#[derive(uniffi::Record)]
 pub struct PacketBatch {
     pub payload: Vec<u8>,
     pub lengths: Vec<u32>,
@@ -185,7 +223,7 @@ impl Playback {
     }
 }
 
-#[derive(Debug, uniffi::Enum)]
+#[derive(uniffi::Enum)]
 pub enum Event {
     DesktopGeometry {
         width: u16,
@@ -194,6 +232,7 @@ pub enum Event {
         requested: Option<DesktopSize>,
     },
     MediaClock {
+        kind: MediaKind,
         ssrc: u32,
         rtp_timestamp: u32,
         ntp_timestamp: u64,
@@ -228,6 +267,22 @@ pub enum Event {
     },
 }
 
+type PointerButton = model::PointerButton;
+#[uniffi::remote(Enum)]
+pub enum PointerButton {
+    Primary,
+    Middle,
+    Secondary,
+}
+
+type PointerButtons = model::PointerButtons;
+#[uniffi::remote(Record)]
+pub struct PointerButtons {
+    pub primary: bool,
+    pub middle: bool,
+    pub secondary: bool,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Command {
     Scroll {
@@ -240,12 +295,12 @@ pub enum Command {
     Click {
         x: u16,
         y: u16,
-        button: u8,
+        button: PointerButton,
     },
     Pointer {
         x: u16,
         y: u16,
-        buttons: u8,
+        buttons: PointerButtons,
     },
     Key {
         keysym: u32,
@@ -287,16 +342,16 @@ pub struct Computer {
     pub port: u16,
 }
 
-type EventReceiver = Arc<Mutex<Option<mpsc::Receiver<model::Event>>>>;
+type ReceiverSlot<T> = Arc<Mutex<Option<mpsc::Receiver<T>>>>;
 
 /// Returns the receiver on completion or cancellation, without holding a lock
 /// across an await. Cancellation cannot orphan the sole event consumer.
-struct ReceiverLease {
-    owner: EventReceiver,
-    receiver: Option<mpsc::Receiver<model::Event>>,
+struct ReceiverLease<T> {
+    owner: ReceiverSlot<T>,
+    receiver: Option<mpsc::Receiver<T>>,
 }
 
-impl Drop for ReceiverLease {
+impl<T> Drop for ReceiverLease<T> {
     fn drop(&mut self) {
         if let Ok(mut slot) = self.owner.lock() {
             *slot = self.receiver.take();
@@ -304,10 +359,23 @@ impl Drop for ReceiverLease {
     }
 }
 
+async fn receive_next<T>(slot: &ReceiverSlot<T>) -> Result<Option<T>, Failure> {
+    let receiver = slot
+        .lock()
+        .map_err(|_| Failure::Worker)?
+        .take()
+        .ok_or(Failure::Busy)?;
+    let mut lease = ReceiverLease {
+        owner: Arc::clone(slot),
+        receiver: Some(receiver),
+    };
+    Ok(lease.receiver.as_mut().ok_or(Failure::Worker)?.recv().await)
+}
+
 #[derive(uniffi::Object)]
 pub struct Connection {
     session: Arc<Session>,
-    events: EventReceiver,
+    events: ReceiverSlot<model::Event>,
     runtime: Option<Runtime>,
 }
 
@@ -316,12 +384,6 @@ impl Connection {
     /// Construct off the main actor; network work starts on the owned runtime.
     #[uniffi::constructor]
     pub fn new(configuration: ConnectionConfig) -> Result<Arc<Self>, Failure> {
-        if std::env::var_os("REMOTE_MEDIA_DIAGNOSTICS").is_some() {
-            let _ = tracing_subscriber::fmt()
-                .with_env_filter("vnc_core=debug")
-                .with_ansi(false)
-                .try_init();
-        }
         let tls = config::tls_config(&configuration.ca_pem)?;
         let config = config::Config {
             host: configuration.host,
@@ -331,11 +393,7 @@ impl Connection {
                 PixelFormat::Rgb565 => vnc_core::pixel::PixelFormat::Rgb565,
             },
             port: configuration.port,
-            security: match configuration.security {
-                Security::Apple => config::Security::Apple,
-                Security::VeNCrypt => config::Security::VeNCrypt,
-                Security::Tls => config::Security::Tls,
-            },
+            security: configuration.security.into(),
             trusted_server_key: configuration.trusted_server_key,
             credentials: config::Credentials {
                 username: configuration.username,
@@ -345,7 +403,6 @@ impl Connection {
             connect_timeout: Duration::from_millis(u64::from(configuration.connect_timeout_ms)),
             message_timeout: Duration::from_millis(u64::from(configuration.message_timeout_ms)),
         };
-        config.validate()?;
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(2)
@@ -430,23 +487,7 @@ impl Connection {
     }
 
     pub async fn next_event(&self) -> Result<Event, Failure> {
-        let receiver = self
-            .events
-            .lock()
-            .map_err(|_| Failure::Worker)?
-            .take()
-            .ok_or(Failure::Busy)?;
-        let mut lease = ReceiverLease {
-            owner: Arc::clone(&self.events),
-            receiver: Some(receiver),
-        };
-        let event = lease
-            .receiver
-            .as_mut()
-            .ok_or(Failure::Worker)?
-            .recv()
-            .await
-            .ok_or(Failure::Closed)?;
+        let event = receive_next(&self.events).await?.ok_or(Failure::Closed)?;
         Ok(match event {
             model::Event::DesktopGeometry {
                 size,
@@ -462,10 +503,12 @@ impl Connection {
                 }),
             },
             model::Event::MediaClock {
+                kind,
                 ssrc,
                 rtp_timestamp,
                 ntp_timestamp,
             } => Event::MediaClock {
+                kind: kind.into(),
                 ssrc,
                 rtp_timestamp,
                 ntp_timestamp,
@@ -483,10 +526,7 @@ impl Connection {
                 playback: Arc::new(Playback { inner: playback }),
             },
             model::Event::MediaPackets { kind, packets } => Event::MediaPackets {
-                kind: match kind {
-                    model::MediaKind::Audio => MediaKind::Audio,
-                    model::MediaKind::Video => MediaKind::Video,
-                },
+                kind: kind.into(),
                 batch: {
                     let mut payload = Vec::with_capacity(packets.iter().map(|p| p.len()).sum());
                     let mut lengths = Vec::with_capacity(packets.len());
@@ -583,42 +623,23 @@ impl Discovery {
         });
         Ok(Arc::new(DiscoverySearch {
             _discovery: self,
-            results: tokio::sync::Mutex::new(rx),
+            results: Arc::new(Mutex::new(Some(rx))),
             task,
         }))
-    }
-
-    pub async fn discover_upnp(&self) -> Result<Vec<Computer>, Failure> {
-        let task = self
-            .runtime
-            .as_ref()
-            .ok_or(Failure::Worker)?
-            .spawn(vnc_core::discovery::discover_upnp());
-        let computers = tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(|_| Failure::Worker)??;
-        Ok(computers
-            .into_iter()
-            .map(|computer| Computer {
-                name: computer.name,
-                host: computer.host,
-                port: computer.port,
-            })
-            .collect())
     }
 }
 
 #[derive(uniffi::Object)]
 pub struct DiscoverySearch {
     _discovery: Arc<Discovery>,
-    results: tokio::sync::Mutex<mpsc::Receiver<Result<Computer, Failure>>>,
+    results: ReceiverSlot<Result<Computer, Failure>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 #[uniffi::export]
 impl DiscoverySearch {
     pub async fn next_computer(&self) -> Result<Option<Computer>, Failure> {
-        self.results.lock().await.recv().await.transpose()
+        receive_next(&self.results).await?.transpose()
     }
     pub fn cancel(&self) {
         self.task.abort();

@@ -63,6 +63,7 @@ kernel void classifyClickTarget(texture2d<float, access::read> desktop [[texture
                                 device uchar *grid [[buffer(0)]],
                                 constant uint2 &extent [[buffer(1)]],
                                 uint2 cell [[thread_position_in_grid]]) {
+    if (any(cell >= uint2(128))) return;
     uint2 point = cell * 8;
     uchar color = 0;
     if (all(point < extent)) {

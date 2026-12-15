@@ -36,7 +36,13 @@ impl Session {
         if let Some(size) = initial {
             size.pixel_count()?;
         }
-        config.validate()?;
+        let config = crate::config::ValidatedConfig::try_from(config)?;
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::Worker)?;
+        if config.high_performance
+            && let Some(size) = initial
+        {
+            size.validate_apple_display()?;
+        }
         let (commands, receiver) = mpsc::channel(128);
         let (events, updates) = mpsc::channel(2);
         let cancellation = CancellationToken::new();
@@ -45,13 +51,13 @@ impl Session {
         let input = Arc::new(crate::input::InputQueue::default());
         let queued = input.clone();
         let (visible, visibility) = watch::channel(true);
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             tokio::select! {
                 biased;
                 () = token.cancelled() => {},
                 result = run(config, receiver, writer, &events, &queued, initial, visibility) => {
                     if let Err(error) = result {
-                        tracing::warn!(event = "vnc_connection_failed", retryable = error.retryable());
+                        tracing::warn!(event = "vnc_connection_failed", category = %error, retryable = error.retryable());
                         let event = if let Error::TrustRequired { fingerprint } = error {
                             Event::TrustRequired { fingerprint }
                         } else {
@@ -99,9 +105,6 @@ impl Session {
             }
             Command::Clipboard(text) if text.chars().any(|ch| u32::from(ch) > 255) => {
                 return Err(Error::Unsupported);
-            }
-            Command::Click { button, .. } if !matches!(button, 1 | 2 | 4) => {
-                return Err(Error::Configuration);
             }
             Command::Resize(size) => {
                 size.pixel_count()?;
@@ -172,7 +175,7 @@ impl RetryBudget {
 }
 
 async fn run(
-    config: Config,
+    config: crate::config::ValidatedConfig,
     mut receiver: mpsc::Receiver<WriteCommand>,
     commands: mpsc::Sender<WriteCommand>,
     events: &mpsc::Sender<Event>,
@@ -192,11 +195,11 @@ async fn run(
             .map_err(|_| Error::Closed)?;
         let attempt = async {
             let mut connection = transport::connect(&config).await?;
-            let apple = connection.apple_input.as_ref();
+            let apple = connection.apple.as_ref();
             let apple_capture = apple.is_some();
-            let virtual_display = apple.is_some_and(|viewer| viewer.virtual_display);
-            let media_peer = apple.and_then(|viewer| viewer.media_peer);
-            let auto_updates = apple.is_some_and(|viewer| viewer.auto_updates);
+            let virtual_display = apple.is_some_and(|viewer| viewer.capabilities.virtual_display);
+            let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
+            let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
             let requested = initial_desktop.filter(|size| {
                 virtual_display && media_peer.is_some() && Some(*size) != connection.initial_size
             });
@@ -216,9 +219,16 @@ async fn run(
             })
             .await
             .map_err(|_| Error::Timeout)??;
-            // Never replay input intended for a previous desktop connection.
-            while receiver.try_recv().is_ok() {}
-            input.clear()?;
+            // Wire replies belong to the old socket. Honor a close queued during setup.
+            while let Ok(command) = receiver.try_recv() {
+                if let WriteCommand::Close(done) = command {
+                    let _ = done.send(());
+                    return Ok(());
+                }
+            }
+            if !input.begin_connection(virtual_display)? {
+                return Ok(());
+            }
             events
                 .send(Event::State(ConnectionState::Connected))
                 .await
@@ -258,7 +268,7 @@ async fn run(
                 &mut receiver,
                 size,
                 protocol::MessageDeadline::new(config.message_timeout, visibility.clone()),
-                connection.apple_input,
+                connection.apple,
                 &viewer.finishing,
                 input,
             );

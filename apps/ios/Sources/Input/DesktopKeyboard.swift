@@ -1,0 +1,104 @@
+import UIKit
+
+class RemoteKeyResponder: UIView {
+  weak var session: SessionModel?
+  override var canBecomeFirstResponder: Bool { true }
+  private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    for press in presses {
+      guard let key = press.key, let symbol = KeyMap.keysym(key) else { continue }
+      pressedKeys[key.keyCode] = symbol
+      session?.send(.key(keysym: symbol, pressed: true))
+    }
+  }
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    for press in presses {
+      if let key = press.key, let symbol = pressedKeys.removeValue(forKey: key.keyCode) {
+        session?.send(.key(keysym: symbol, pressed: false))
+      }
+    }
+  }
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    pressesEnded(presses, with: event)
+  }
+  override func resignFirstResponder() -> Bool {
+    session?.send(.releaseInput)
+    pressedKeys.removeAll()
+    return super.resignFirstResponder()
+  }
+}
+
+@MainActor
+final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    superview?.setNeedsLayout()
+  }
+  var hasText: Bool { true }
+  var autocorrectionType: UITextAutocorrectionType = .no
+  var autocapitalizationType: UITextAutocapitalizationType = .none
+  var spellCheckingType: UITextSpellCheckingType = .no
+  var smartQuotesType: UITextSmartQuotesType = .no
+  var smartDashesType: UITextSmartDashesType = .no
+
+  func insertText(_ text: String) {
+    session?.send(.insertText(text: text))
+  }
+  func deleteBackward() {
+    session?.sendKeystroke(0xff08)
+  }
+}
+
+@MainActor enum KeyMap {
+  static func keysym(_ key: UIKey) -> UInt32? {
+    keysym(code: key.keyCode, characters: key.charactersIgnoringModifiers)
+  }
+  static func keysym(code: UIKeyboardHIDUsage, characters: String) -> UInt32? {
+    switch code {
+    case .keyboardLeftGUI: return 0xffe7
+    case .keyboardRightGUI: return 0xffe8
+    case .keyboardLeftAlt: return 0xffe9
+    case .keyboardRightAlt: return 0xffea
+    case .keyboardLeftControl: return 0xffe3
+    case .keyboardRightControl: return 0xffe4
+    case .keyboardLeftShift: return 0xffe1
+    case .keyboardRightShift: return 0xffe2
+    case .keyboardReturnOrEnter: return 0xff0d
+    case .keyboardEscape: return 0xff1b
+    case .keyboardDeleteOrBackspace: return 0xff08
+    case .keyboardTab: return 0xff09
+    case .keyboardUpArrow: return DesktopArrow.up.keysym
+    case .keyboardDownArrow: return DesktopArrow.down.keysym
+    case .keyboardLeftArrow: return DesktopArrow.left.keysym
+    case .keyboardRightArrow: return DesktopArrow.right.keysym
+    case .keyboardHome: return 0xff50
+    case .keyboardEnd: return 0xff57
+    case .keyboardPageUp: return 0xff55
+    case .keyboardPageDown: return 0xff56
+    case .keyboardDeleteForward: return 0xffff
+    case _
+    where (UIKeyboardHIDUsage.keyboardF1.rawValue...UIKeyboardHIDUsage.keyboardF12.rawValue)
+      .contains(code.rawValue):
+      return 0xffbe + UInt32(code.rawValue - UIKeyboardHIDUsage.keyboardF1.rawValue)
+    case _
+    where (UIKeyboardHIDUsage.keypad1.rawValue...UIKeyboardHIDUsage.keypad9.rawValue).contains(
+      code.rawValue):
+      return 0xffb1 + UInt32(code.rawValue - UIKeyboardHIDUsage.keypad1.rawValue)
+    case .keypad0: return 0xffb0
+    case .keypadEnter: return 0xff8d
+    case .keypadSlash: return 0xffaf
+    case .keypadAsterisk: return 0xffaa
+    case .keypadHyphen: return 0xffad
+    case .keypadPlus: return 0xffab
+    case .keypadPeriod: return 0xffae
+    case .keypadEqualSign: return 0xffbd
+    case .keypadNumLock: return 0xff7f
+    default:
+      guard characters.unicodeScalars.count == 1, let scalar = characters.unicodeScalars.first,
+        !CharacterSet.controlCharacters.contains(scalar)
+      else { return nil }
+      return scalar.value <= 255 ? scalar.value : 0x0100_0000 | scalar.value
+    }
+  }
+}

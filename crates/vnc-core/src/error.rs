@@ -17,6 +17,8 @@ pub enum Error {
     Authentication,
     #[error("The computer uses an unsupported RFB version or encoding.")]
     Unsupported,
+    #[error("The Mac requires console selection in High Performance mode.")]
+    ConsoleSelectionRequired,
     #[error("The computer sent an invalid remote desktop message.")]
     InvalidMessage,
     #[error("The remote desktop exceeds the configured resource limit.")]
@@ -34,9 +36,19 @@ pub enum Error {
     #[error("The remote desktop worker stopped.")]
     Worker,
     #[error("The network operation failed.")]
-    Network(#[from] std::io::Error),
+    Network(#[source] std::io::Error),
     #[error("Remote desktop discovery failed.")]
     Discovery,
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            Self::InvalidMessage
+        } else {
+            Self::Network(error)
+        }
+    }
 }
 
 impl Error {
@@ -47,7 +59,21 @@ impl Error {
                 std::io::ErrorKind::InvalidData | std::io::ErrorKind::PermissionDenied
             ),
             Self::Timeout | Self::Closed => true,
-            _ => false,
+            Self::TrustRequired { .. }
+            | Self::HostKeyChanged
+            | Self::Configuration
+            | Self::Security
+            | Self::Certificate
+            | Self::Authentication
+            | Self::ConsoleSelectionRequired
+            | Self::Unsupported
+            | Self::InvalidMessage
+            | Self::Limit
+            | Self::MediaUnavailable
+            | Self::MediaInUse
+            | Self::Backpressure
+            | Self::Worker
+            | Self::Discovery => false,
         }
     }
 }

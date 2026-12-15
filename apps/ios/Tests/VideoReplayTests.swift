@@ -370,7 +370,7 @@
       while frames < count {
         switch try await connection.nextEvent() {
         case .frame(let frame) where !frame.patches.isEmpty:
-          received.append(Date().timeIntervalSince1970)
+          received.append(CACurrentMediaTime())
           XCTAssertEqual(frame.patches.count, 1)
           try await renderer.upload(frame)
           frames += 1
