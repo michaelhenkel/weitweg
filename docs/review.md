@@ -16,6 +16,8 @@ On the Mac, the Screen Sharing trace showed 108 ms from receiving the command to
 
 On the final LAN run at 314%, UIKit reported the keyboard hidden after 22 ms. Metal presented the retained image at full pane size after 46 ms and the restored 1816 × 1276 backing pixels after 1.82 s. At 400% those three measurements were 417 ms, 50 ms and 1.89 s. Each starts at the hide action. The last measurement times a presented frame of the correct size. An individual Mac application can continue rearranging its windows afterward. The separate UI tests checked the four corners and circle on the restored Mac window.
 
+On that same 314% dismissal, the Mac logged the end of the display change 145 ms after receiving the resize request. Another 1,492 ms elapsed before Screen Sharing flagged the video stream for reinitialization, and the video stream started at 1,692 ms. Most of the Duo’s 1.82 s wait occurred between the Mac finishing the display change and Screen Sharing restarting media. These host intervals use the Mac’s clock. The presentation measurements use the Duo’s clock.
+
 The app suite passed 59 tests on the physical Duo and 58 on the simulator. The Rust suite passed 84 tests with two ignored. Rust formatting, Clippy with warnings denied and strict Swift formatting passed. The dependency audit retained its existing unmaintained-package advisories for `basic-toml` and `pin-utils`.
 
 ## Landscape keyboard and desktop resizing
