@@ -1,0 +1,365 @@
+import SwiftUI
+import UIKit
+import XCTest
+
+@testable import Weitweg
+
+final class ViewportTests: XCTestCase {
+  func testPaneResizesUseNegotiatedBackingAndLargerLayoutsCanRequestRetina() {
+    var history = DesktopModeHistory()
+    let tall = CGSize(width: 502, height: 714)
+    let wide = CGSize(width: 714, height: 502)
+    let keyboard = CGSize(width: 502, height: 432)
+    history.record(DesktopMode(logical: tall))
+    for size in [wide, keyboard] {
+      let retina = DesktopMode(logical: size, retina: true)
+      XCTAssertFalse(history.preferred(retina, resizingPane: true).retina)
+      XCTAssertTrue(history.preferred(retina, resizingPane: false).retina)
+    }
+    let larger = DesktopMode(logical: CGSize(width: 952, height: 670), retina: true)
+    XCTAssertEqual(history.preferred(larger, resizingPane: true), larger)
+    history.record(DesktopMode(logical: wide, retina: true))
+    history.record(DesktopMode(logical: tall))
+    XCTAssertTrue(
+      history.preferred(DesktopMode(logical: wide, retina: true), resizingPane: true).retina)
+  }
+
+  func testReflowKeepsTheSamePixelsUnderTouchesBeforeTheNewPictureArrives() {
+    let original = CGSize(width: 951, height: 669)
+    let rotated = CGSize(width: 669, height: 951)
+    let remote = CGSize(width: 1428, height: 1004)
+    var viewport = Viewport()
+    viewport.resize(view: original, remote: remote)
+    viewport.magnify(by: 2, at: CGPoint(x: 290, y: 220))
+    viewport.pan(by: CGPoint(x: -75, y: 14))
+    for size in [rotated, CGSize(width: 669, height: 576), original] {
+      let presented = viewport.aspectFilled(to: size)
+      let layerScale = max(size.width / original.width, size.height / original.height)
+      XCTAssertEqual(presented.pointScale, viewport.pointScale * layerScale, accuracy: 0.0001)
+      for unit in [CGPoint.zero, CGPoint(x: 0.76, y: 0.31), CGPoint(x: 1, y: 1)] {
+        let touch = CGPoint(x: unit.x * size.width, y: unit.y * size.height)
+        let source = CGPoint(
+          x: original.width / 2 + (touch.x - size.width / 2) / layerScale,
+          y: original.height / 2 + (touch.y - size.height / 2) / layerScale)
+        let before = viewport.remotePoint(source)
+        let after = presented.remotePoint(touch)
+        XCTAssertEqual(before.x, after.x, accuracy: 0.001)
+        XCTAssertEqual(before.y, after.y, accuracy: 0.001)
+      }
+    }
+    viewport.fit()
+    viewport.resize(view: rotated, remote: remote, displayScale: .resizing)
+    let rect = viewport.desktopRect
+    XCTAssertEqual(rect.height, rotated.height, accuracy: 0.001)
+    XCTAssertGreaterThan(rect.width, rotated.width)
+    XCTAssertEqual(rect.width / rect.height, remote.width / remote.height, accuracy: 0.0001)
+    let restored = viewport.aspectFilled(to: original)
+    XCTAssertTrue(restored.drawsFullSource)
+    XCTAssertEqual(
+      restored.pointScale, max(original.width / remote.width, original.height / remote.height),
+      accuracy: 0.0001)
+    let anchor = CGPoint(x: 180, y: 270)
+    let pixel = viewport.remotePoint(anchor)
+    viewport.magnify(by: 1.5, at: anchor)
+    XCTAssertEqual(viewport.remotePoint(anchor).x, pixel.x, accuracy: 0.001)
+    XCTAssertEqual(viewport.remotePoint(anchor).y, pixel.y, accuracy: 0.001)
+  }
+
+  @MainActor
+  func testDrawerFitsTheActivePaneAndExpandsForLargerText() throws {
+    let window = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let hinge = CGRect(x: 0, y: 455, width: 669, height: 40)
+    let panes = CanvasLayout.regions(in: window, division: hinge)
+    let lower = try XCTUnwrap(panes.trackpad)
+    for region in [lower, window, CGRect(x: 480, y: 24, width: 235, height: 360)] {
+      let drawer = SessionDrawer.frame(in: region, division: nil, typeSize: .large)
+      XCTAssertTrue(region.contains(drawer))
+      XCTAssertEqual(drawer.maxX, region.maxX)
+      XCTAssertEqual(drawer.height, region.height)
+      XCTAssertEqual(
+        SessionDrawer.frame(in: region, division: nil, typeSize: .accessibility3), region)
+    }
+    XCTAssertEqual(SessionDrawer.frame(in: window, division: hinge, typeSize: .large), lower)
+  }
+
+  func testRelativePointerStartsInViewAndSurvivesFramebufferChanges() {
+    var viewport = Viewport()
+    viewport.resize(view: CGSize(width: 400, height: 300), remote: CGSize(width: 800, height: 600))
+    var pointer = DesktopPointer()
+    XCTAssertEqual(pointer.position(in: viewport), CGPoint(x: 400, y: 300))
+    pointer.record(CGPoint(x: 199.75, y: 700), in: viewport.remoteSize)
+    viewport.resize(view: viewport.viewSize, remote: CGSize(width: 1601, height: 1201))
+    XCTAssertEqual(pointer.position(in: viewport), CGPoint(x: 400, y: 1200))
+  }
+
+  func testDesktopLayoutAndBackingDensityAreIndependent() throws {
+    let size = CGSize(width: 951, height: 669)
+    let native = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+    let standard = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3))
+    let mode = native.displayMode(at: 3)
+    XCTAssertEqual(mode.logical, native.pixels(at: 3))
+    XCTAssertEqual(mode.pixels, CGSize(width: 1904, height: 1340))
+    XCTAssertFalse(native.displayMode(at: 1).retina)
+    XCTAssertFalse(standard.displayMode(at: 3).retina)
+    XCTAssertFalse(native.displayMode(at: 1.1).retina)
+  }
+
+  func testSavedComputerColorPreferenceSurvivesRelaunch() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    var profile = ComputerProfile(name: "Test", host: "localhost")
+    let existing = try encoder.encode(profile)
+    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: existing) as? [String: Any])
+    XCTAssertNil(fields["reducedColor"])
+    XCTAssertEqual(try decoder.decode(ComputerProfile.self, from: existing).pixelFormat, .rgb888)
+    profile.reducedColor = true
+    let reduced = try decoder.decode(ComputerProfile.self, from: encoder.encode(profile))
+    XCTAssertEqual(reduced.pixelFormat, .rgb565)
+  }
+
+  func testSavedMacMediaPreferenceSurvivesMigrationAndRelaunch() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    var profile = ComputerProfile(name: "Office", host: "localhost")
+    let legacy = try encoder.encode(profile)
+    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
+    XCTAssertNil(fields["highPerformance"])
+    XCTAssertTrue(try decoder.decode(ComputerProfile.self, from: legacy).usesMacMedia)
+    profile.highPerformance = false
+    let standard = try decoder.decode(ComputerProfile.self, from: encoder.encode(profile))
+    XCTAssertFalse(standard.usesMacMedia)
+    for security in [SavedSecurity.tls, .veNCrypt] {
+      profile.security = security
+      profile.highPerformance = true
+      XCTAssertFalse(profile.usesMacMedia)
+    }
+  }
+
+  func testNativeMediaZoomFitsOneHEVCPictureAcrossPaneShapes() throws {
+    for size in [
+      CGSize(width: 951, height: 669), CGSize(width: 415, height: 669),
+      CGSize(width: 390, height: 844), CGSize(width: 1200, height: 900),
+    ] {
+      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+      for zoom in [pane.zoomRange.lowerBound, 1, pane.zoomRange.upperBound] {
+        let pixels = pane.pixels(at: zoom)
+        XCTAssertLessThanOrEqual(pixels.width * pixels.height, 8_912_896)
+        XCTAssertLessThanOrEqual(max(pixels.width, pixels.height), 4096)
+        XCTAssertEqual(pixels.width / pixels.height, size.width / size.height, accuracy: 0.004)
+      }
+    }
+  }
+
+  func testZoomKeepsAnchorOnSameRemotePixel() {
+    var viewport = Viewport()
+    viewport.resize(
+      view: CGSize(width: 800, height: 600), remote: CGSize(width: 1600, height: 1200))
+    let anchor = CGPoint(x: 200, y: 200)
+    let before = viewport.remotePoint(anchor)
+    viewport.magnify(by: 2, at: anchor)
+    let after = viewport.remotePoint(anchor)
+    XCTAssertEqual(before.x, after.x, accuracy: 0.001)
+    XCTAssertEqual(before.y, after.y, accuracy: 0.001)
+  }
+  func testResizingPreservesZoomAndBoundsCoordinates() {
+    var viewport = Viewport()
+    viewport.resize(
+      view: CGSize(width: 800, height: 600), remote: CGSize(width: 1600, height: 1200))
+    viewport.magnify(by: 3, at: CGPoint(x: 400, y: 300))
+    viewport.resize(view: CGSize(width: 400, height: 600), remote: viewport.remoteSize)
+    XCTAssertEqual(viewport.zoom, 3)
+    XCTAssertEqual(viewport.remotePoint(CGPoint(x: -10000, y: 10000)), CGPoint(x: 0, y: 1199))
+  }
+
+  func testMovingPinchKeepsTheDesktopPointUnderBothFingers() {
+    var viewport = Viewport()
+    viewport.resize(
+      view: CGSize(width: 800, height: 600), remote: CGSize(width: 1600, height: 1200))
+    var midpoint = CGPoint(x: 370, y: 260)
+    let pixel = viewport.remotePoint(midpoint)
+    for (factor, next): (CGFloat, CGPoint) in [
+      (2, CGPoint(x: 430, y: 315)), (1, CGPoint(x: 505, y: 360)),
+      (8, CGPoint(x: 470, y: 310)), (2, CGPoint(x: 390, y: 220)),
+    ] {
+      viewport.magnify(by: factor, at: midpoint, movingTo: next)
+      midpoint = next
+      XCTAssertEqual(viewport.remotePoint(next).x, pixel.x, accuracy: 0.001)
+      XCTAssertEqual(viewport.remotePoint(next).y, pixel.y, accuracy: 0.001)
+    }
+    XCTAssertEqual(viewport.zoom, 8)
+    viewport.pan(by: CGPoint(x: -10_000, y: 10_000))
+    XCTAssertEqual(viewport.desktopRect.maxX, viewport.viewSize.width, accuracy: 0.001)
+    XCTAssertEqual(viewport.desktopRect.minY, 0, accuracy: 0.001)
+    viewport.fit()
+    XCTAssertFalse(viewport.isMagnified)
+    viewport.resize(view: viewport.viewSize, remote: viewport.remoteSize, displayScale: .local(2))
+    XCTAssertTrue(viewport.isMagnified)
+  }
+  func testResolutionUsesOneDensityForFoldedUnfoldedAndSplitPanes() throws {
+    for size in [
+      CGSize(width: 380, height: 790), CGSize(width: 875, height: 605),
+      CGSize(width: 410, height: 605), CGSize(width: 875, height: 290),
+      CGSize(width: 1400, height: 1100),
+    ] {
+      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3))
+      var previous = pane.pixels(at: pane.zoomRange.lowerBound)
+      for step in 0...40 {
+        let zoom =
+          pane.zoomRange.lowerBound + (pane.zoomRange.upperBound - pane.zoomRange.lowerBound)
+          * CGFloat(step) / 40
+        let pixels = pane.pixels(at: zoom)
+        XCTAssertLessThanOrEqual(pixels.width, previous.width)
+        XCTAssertLessThanOrEqual(pixels.height, previous.height)
+        XCTAssertLessThanOrEqual(max(pixels.width, pixels.height), 4096)
+        let density = min(3, 4096 / max(size.width, size.height)) / zoom
+        XCTAssertEqual(pixels.width, size.width * density, accuracy: 1)
+        XCTAssertEqual(pixels.height, size.height * density, accuracy: 1)
+        previous = pixels
+      }
+    }
+    XCTAssertNil(DesktopPane(size: .zero, nativeScale: 3))
+  }
+
+  func testDrawingAndHitTestingStayEdgeToEdgeDuringModeChanges() throws {
+    var viewport = Viewport()
+    for view in [CGSize(width: 800, height: 300), CGSize(width: 300, height: 800)] {
+      let pane = try XCTUnwrap(DesktopPane(size: view, nativeScale: 3))
+      let target = pane.pixels(at: 1.3)
+      for remote in [CGSize(width: 1920, height: 1080), target] {
+        for mode in [
+          DesktopScale.matching(pixelsPerPoint: pane.presentationDensity(at: 1.3)), .local(2),
+        ] {
+          viewport.resize(view: view, remote: remote, displayScale: mode)
+          for offset in [CGFloat(-5000), 0, 5000] {
+            viewport.pan(by: CGPoint(x: offset, y: -offset))
+            let rect = viewport.desktopRect
+            XCTAssertLessThanOrEqual(rect.minX, 0.0001)
+            XCTAssertLessThanOrEqual(rect.minY, 0.0001)
+            XCTAssertGreaterThanOrEqual(rect.maxX, view.width - 0.0001)
+            XCTAssertGreaterThanOrEqual(rect.maxY, view.height - 0.0001)
+            let tap = CGPoint(x: view.width * 0.3, y: view.height * 0.7)
+            let pixel = viewport.remotePoint(tap)
+            XCTAssertEqual(rect.minX + pixel.x * viewport.pointScale, tap.x, accuracy: 0.0001)
+            XCTAssertEqual(
+              rect.minY + pixel.y * viewport.pointScale, tap.y, accuracy: 0.0001)
+          }
+        }
+      }
+    }
+  }
+  func testZoomPreviewCoversThePaneAtEveryThumbPosition() throws {
+    let pane = try XCTUnwrap(DesktopPane(size: CGSize(width: 600, height: 450), nativeScale: 3))
+    var viewport = Viewport()
+    let original = pane.pixels(at: 1)
+    for value: CGFloat in [1.4, 1.15, 0.8, 0.65, 0.9, 1.6] {
+      viewport.resize(
+        view: pane.size, remote: original,
+        displayScale: .matching(pixelsPerPoint: pane.presentationDensity(at: value)))
+      XCTAssertEqual(viewport.desktopRect.width / pane.size.width, max(1, value), accuracy: 0.0001)
+      XCTAssertEqual(
+        viewport.desktopRect.height / pane.size.height, max(1, value), accuracy: 0.0001)
+      XCTAssertEqual(viewport.remoteSize, original)
+    }
+  }
+
+  func testHighZoomResizesTheWholeDesktopAcrossPaneShapes() throws {
+    for size in [
+      CGSize(width: 951, height: 669), CGSize(width: 380, height: 790),
+      CGSize(width: 415, height: 669), CGSize(width: 875, height: 290),
+    ] {
+      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+      XCTAssertEqual(pane.zoomRange.upperBound, 5)
+      var viewport = Viewport()
+      var previous = pane.pixels(at: 3)
+      for zoom: CGFloat in [3.5, 4, 4.5, 5] {
+        let remote = pane.pixels(at: zoom)
+        XCTAssertLessThan(remote.width, previous.width)
+        XCTAssertLessThan(remote.height, previous.height)
+        XCTAssertEqual(remote.width, size.width * 3 / zoom, accuracy: 1)
+        XCTAssertEqual(remote.height, size.height * 3 / zoom, accuracy: 1)
+        previous = remote
+        viewport.resize(
+          view: size, remote: remote,
+          displayScale: .matching(pixelsPerPoint: pane.presentationDensity(at: zoom)))
+        let rect = viewport.desktopRect
+        // Rounding each framebuffer axis to an even pixel can trim an edge.
+        let rounding =
+          viewport.pointScale * (1 + max(size.width / size.height, size.height / size.width))
+        XCTAssertEqual(rect.width, size.width, accuracy: rounding)
+        XCTAssertEqual(rect.height, size.height, accuracy: rounding)
+        let tap = CGPoint(x: size.width / 4, y: size.height / 3)
+        let pixel = viewport.remotePoint(tap)
+        XCTAssertEqual(rect.minX + pixel.x * viewport.pointScale, tap.x, accuracy: 0.001)
+        XCTAssertEqual(rect.minY + pixel.y * viewport.pointScale, tap.y, accuracy: 0.001)
+      }
+    }
+  }
+
+  @MainActor func testTrackingSeparatesPreviewCommitAndCancellation() {
+    let session = SessionModel(store: ProfileStore())
+    let original = session.displayZoom
+    let defaults = UserDefaults.standard
+    let saved = defaults.object(forKey: "remote.displayZoom")
+    defer { defaults.set(saved, forKey: "remote.displayZoom") }
+    session.beginZoomTracking()
+    for value: CGFloat in [1.2, 2, 5, 4.5] {
+      session.previewZoom(value)
+      XCTAssertEqual(session.effectiveZoom, value)
+      XCTAssertEqual(session.displayZoom, original)
+    }
+    session.cancelZoomTracking()
+    XCTAssertNil(session.trackingZoom)
+    XCTAssertEqual(session.displayZoom, original)
+    session.beginZoomTracking()
+    session.previewZoom(5)
+    session.commitZoom(5)
+    XCTAssertNil(session.trackingZoom)
+    XCTAssertEqual(session.displayZoom, 5)
+    XCTAssertEqual(SessionModel(store: ProfileStore()).effectiveZoom, 5)
+    session.previewZoom(2)
+    XCTAssertEqual(session.displayZoom, 5)
+  }
+
+  @MainActor func testTwoFingerControlsAndVoiceOverPreserveTheDesktop() throws {
+    let session = SessionModel(store: ProfileStore())
+    let input = InputSurface()
+    input.session = session
+    XCTAssertFalse(session.controlsVisible)
+    let tap = try XCTUnwrap(
+      input.gestureRecognizers?.compactMap { $0 as? UITapGestureRecognizer }
+        .first { $0.numberOfTouchesRequired == 2 })
+    XCTAssertTrue(tap.isEnabled)
+    let action = try XCTUnwrap(
+      input.accessibilityCustomActions?.first { $0.name == "Session controls" })
+    let handler = try XCTUnwrap(action.actionHandler)
+    XCTAssertTrue(handler(action))
+    XCTAssertTrue(session.controlsVisible)
+    XCTAssertTrue(handler(action))
+    XCTAssertFalse(session.controlsVisible)
+    XCTAssertTrue(input.accessibilityPerformEscape())
+    XCTAssertTrue(session.controlsVisible)
+  }
+
+  func testHeldPointerStartsOneDragAtTheOriginalTouch() {
+    let anchor = CGPoint(x: 120, y: 83)
+    var press = HeldPointer(start: .zero, anchor: anchor)
+    XCTAssertFalse(press.beginDrag(at: CGPoint(x: 1, y: 1)))
+    XCTAssertFalse(press.dragging)
+    XCTAssertTrue(press.beginDrag(at: CGPoint(x: 0, y: 4)))
+    XCTAssertTrue(press.dragging)
+    XCTAssertFalse(press.beginDrag(at: CGPoint(x: 20, y: 40)))
+    XCTAssertEqual(press.anchor, anchor)
+  }
+
+  func testDesktopAndTrackpadAvoidBothFoldDirections() {
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    for division in [
+      CGRect(x: 480, y: 0, width: 40, height: 800), CGRect(x: 0, y: 380, width: 1000, height: 40),
+    ] {
+      let regions = CanvasLayout.regions(in: bounds, division: division)
+      XCTAssertFalse(regions.desktop.intersects(division))
+      XCTAssertNotNil(regions.trackpad)
+      XCTAssertFalse(regions.trackpad?.intersects(division) ?? true)
+    }
+  }
+}

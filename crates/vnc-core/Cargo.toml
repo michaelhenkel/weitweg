@@ -1,0 +1,53 @@
+[package]
+name = "vnc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+plist = "1"
+prost.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+webrtc-srtp = "0.17.3"
+aes = { version = "0.8", features = ["zeroize"] }
+bytes.workspace = true
+cbc = { version = "0.1", features = ["zeroize"] }
+futures-util = { workspace = true, features = ["sink"] }
+rand = "0.8"
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+socket2 = { version = "0.6", features = ["all"] }
+des = "0.8"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+reqwest.workspace = true
+roxmltree.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util = { version = "0.7", features = ["rt", "codec", "io", "io-util"] }
+tracing.workspace = true
+url.workspace = true
+webpki-roots = "1"
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["socket", "uio"] }
+
+[dev-dependencies]
+rcgen = "0.14"
+tracing-subscriber.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+
+[build-dependencies]
+prost-build = "0.14"

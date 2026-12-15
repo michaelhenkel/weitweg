@@ -1,0 +1,10 @@
+/target/
+/build/
+/apps/ios/Generated/
+/apps/ios/*.xcodeproj/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+.DS_Store
+__pycache__/

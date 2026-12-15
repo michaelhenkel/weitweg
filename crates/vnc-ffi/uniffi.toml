@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "WeitwegCore"
+ffi_module_name = "WeitwegCoreFFI"
+generate_module_map = true

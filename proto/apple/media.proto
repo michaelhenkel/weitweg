@@ -1,0 +1,60 @@
+// Apple Screen Sharing's version 2 media capability blob, inside a binary plist.
+// Field presence and the order of repeated capabilities matter to the Mac.
+syntax = "proto2";
+package apple.media;
+
+message Endpoint {
+  required uint32 role = 1;
+  required uint32 schema_version = 2;
+  required string product = 3;
+  required string software = 4;
+  required string os = 5;
+}
+message Capabilities {
+  required bool dynamic_bitrate = 1;
+  required bool preserve_aspect = 2;
+  optional Audio audio = 3;
+  optional Screen screen = 5;
+  required string version = 6;
+  required uint32 baseband_rate = 8;
+  repeated Bandwidth bandwidth = 9;
+  required uint64 ntp_time = 13;
+  required uint32 schema_version = 14;
+  required uint32 control_version = 16;
+  required uint32 network_type = 18;
+}
+message Audio {
+  required uint32 ssrc = 1;
+  required uint32 unit_model = 2;
+  required uint32 flags = 3;
+  required uint32 payload_mask = 4;
+  required uint32 secondary_flags = 5;
+  required bool use_sbr = 6;
+}
+message Screen {
+  required uint32 ssrc = 1;
+  required bool rtcp_feedback = 2;
+  repeated Payload payloads = 3;
+  required uint32 tiles = 6;
+  required bool long_term_reference = 7;
+  required uint32 pixel_formats = 8;
+  required uint32 hdr_modes = 9;
+  required bool clear_screen = 12;
+}
+message Payload {
+  required uint32 payload_type = 1;
+  repeated VideoRule rules = 2;
+  required string features = 3;
+  required uint32 subtype = 4;
+}
+message VideoRule {
+  required uint32 transport = 1;
+  required uint32 operation = 2;
+  required uint32 formats = 3;
+  required uint32 preferred = 4;
+}
+message Bandwidth {
+  required uint32 legacy = 1;
+  required uint32 maximum = 2;
+  optional uint32 extended = 3;
+}

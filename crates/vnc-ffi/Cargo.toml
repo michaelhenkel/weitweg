@@ -1,0 +1,24 @@
+[package]
+name = "vnc-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "vnc-bindgen"
+path = "src/bin/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+vnc-core = { path = "../vnc-core" }
+uniffi = "0.33"
+thiserror.workspace = true
+tracing-subscriber.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["rt"] }

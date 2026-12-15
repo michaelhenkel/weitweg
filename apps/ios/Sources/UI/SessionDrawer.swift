@@ -1,0 +1,370 @@
+import SwiftUI
+
+struct SessionDrawer: View {
+  @Bindable var session: SessionModel
+  @Binding var columns: NavigationSplitViewVisibility
+  @State private var page: Page = .session
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @AccessibilityFocusState private var titleFocused: Bool
+
+  private enum Page: String {
+    case session = "Session"
+    case display = "Display"
+    case shortcuts = "Shortcuts"
+    case gestures = "Gestures"
+  }
+
+  static func frame(in region: CGRect, division: CGRect?, typeSize: DynamicTypeSize) -> CGRect {
+    if let input = CanvasLayout.regions(in: region, division: division).trackpad { return input }
+    let width =
+      typeSize.isAccessibilitySize
+      ? region.width : min(region.width, min(400, max(320, region.width * 0.38)))
+    return CGRect(x: region.maxX - width, y: region.minY, width: width, height: region.height)
+  }
+
+  private var title: String {
+    guard page == .session, let profile = session.profile else { return page.rawValue }
+    return profile.name.isEmpty ? profile.host : profile.name
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(alignment: .top, spacing: 8) {
+        if page == .session {
+          Image(systemName: "desktopcomputer")
+            .frame(minHeight: 44).foregroundStyle(.secondary).accessibilityHidden(true)
+        } else {
+          Button {
+            page = .session
+          } label: {
+            Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(
+              Rectangle())
+          }.accessibilityLabel("Back")
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title).font(.headline).lineLimit(2)
+            .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused)
+          if page == .session && session.showFPS {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+              let fps = session.renderer?.frameRate.count(at: CACurrentMediaTime()) ?? 0
+              Text("\(fps) FPS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .accessibilityIdentifier("desktop-fps")
+            }
+          }
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        Spacer(minLength: 0)
+        Button {
+          session.controlsVisible = false
+        } label: {
+          Image(systemName: "xmark")
+            .font(.subheadline.weight(.semibold))
+            .frame(width: 32, height: 32)
+            .background(.quaternary, in: Circle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel("Close menu")
+      }
+      .buttonStyle(.plain)
+      .padding(.leading, page == .session ? 20 : 4).padding(.trailing, 8)
+      .padding(.vertical, 6)
+      Divider()
+      GeometryReader { geometry in
+        if page == .session, geometry.size.width >= 560, !typeSize.isAccessibilitySize {
+          HStack(spacing: 0) {
+            controlList { inputControls }
+            controlList { displayAndTools }
+          }
+        } else {
+          controlList {
+            switch page {
+            case .session:
+              inputControls
+              displayAndTools
+            case .display: displayControls
+            case .shortcuts: shortcuts
+            case .gestures: gestures
+            }
+          }.id(page)
+        }
+      }.clipped()
+      if page == .session {
+        Divider()
+        ViewThatFits(in: .horizontal) {
+          HStack {
+            computersButton
+            Spacer(minLength: 12)
+            disconnectButton
+          }
+          VStack(spacing: 0) {
+            computersButton
+            disconnectButton
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+        .padding(.horizontal, 16).padding(.vertical, 2)
+      }
+    }
+    .background(Color(uiColor: .systemGroupedBackground))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("session-drawer")
+    .accessibilityAddTraits(.isModal)
+    .onAppear { titleFocused = true }
+    .onChange(of: page) { titleFocused = true }
+    .onDisappear { session.cancelZoomTracking() }
+    .simultaneousGesture(
+      DragGesture(minimumDistance: 28, coordinateSpace: .named("session-drawer"))
+        .onEnded { drag in
+          // Leave horizontal tracking to the zoom slider throughout its entire row.
+          if drag.startLocation.x < 20 && drag.translation.width > 48
+            && drag.translation.width > abs(drag.translation.height)
+          {
+            session.controlsVisible = false
+          }
+        }
+    )
+    .coordinateSpace(name: "session-drawer")
+  }
+
+  private var computersButton: some View {
+    Button {
+      columns = columns == .detailOnly ? .all : .detailOnly
+      session.controlsVisible = false
+    } label: {
+      Text("Computers").fixedSize().frame(minHeight: 44).contentShape(Rectangle())
+    }.accessibilityLabel(columns == .detailOnly ? "Show computers" : "Hide computers")
+  }
+
+  private var disconnectButton: some View {
+    Button(role: .destructive) {
+      session.finishSession()
+    } label: {
+      Text("Disconnect").fixedSize().frame(minHeight: 44).contentShape(Rectangle())
+    }
+  }
+
+  private func controlList<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        ForEach(sections: content()) { section in
+          VStack(alignment: .leading, spacing: 6) {
+            if !section.header.isEmpty {
+              section.header.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+              ForEach(section.content) { row in
+                if row.id != section.content.first?.id {
+                  Divider().padding(.leading, 14)
+                }
+                row.frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 44)
+                  .padding(.horizontal, 14)
+              }
+            }
+            .background(
+              Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+          }
+        }
+      }.padding(12)
+    }
+    .toggleStyle(DrawerSwitchStyle())
+    .buttonStyle(DrawerRowButtonStyle())
+  }
+
+  @ViewBuilder private var inputControls: some View {
+    Section {
+      if let mode = session.laptopInput {
+        let layout =
+          typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        layout { inputChoices(mode) }
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.vertical, 4)
+      } else {
+        Button(session.showKeyboard ? "Hide keyboard" : "Keyboard", systemImage: "keyboard") {
+          session.toggleKeyboard()
+          session.controlsVisible = false
+        }.foregroundStyle(.primary)
+      }
+      if session.laptopInput != nil {
+        ArrowKeyRow(includesReturn: true, press: session.sendKeystroke)
+      }
+      if session.profile?.usesMacMedia == true {
+        Toggle(isOn: Binding(get: { !session.audioMuted }, set: { session.setAudioMuted(!$0) })) {
+          Label("Mac audio", systemImage: "speaker.wave.2")
+        }.accessibilityIdentifier("mac-sound")
+      }
+    }
+    Section {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack {
+          Text("Zoom").fontWeight(.medium)
+          Text(Double(session.effectiveZoom).formatted(.percent.precision(.fractionLength(0))))
+            .foregroundStyle(.secondary).monospacedDigit()
+          Spacer()
+          Button {
+            session.commitZoom(1)
+            session.fitGeneration += 1
+          } label: {
+            Text("Fit").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }
+          .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+          .accessibilityLabel("Fit desktop")
+          .accessibilityValue(
+            session.canResize && session.resizeToWindow ? session.resolutionText : "")
+        }
+        DesktopZoomSlider(session: session).frame(height: 44)
+      }.padding(.vertical, 2)
+    }
+  }
+
+  @ViewBuilder private var displayAndTools: some View {
+    Section {
+      destination(.display, symbol: "display")
+      destination(.shortcuts, symbol: "command")
+      destination(.gestures, symbol: "hand.draw")
+    }
+    if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+  }
+
+  @ViewBuilder private func inputChoices(_ mode: LaptopInputMode) -> some View {
+    ForEach([LaptopInputMode.keyboard, .trackpad], id: \.self) { choice in
+      let selected = mode == choice
+      Button {
+        session.selectLaptopInput(choice)
+      } label: {
+        Text(choice == .keyboard ? "Keyboard" : "Trackpad")
+          .font(.subheadline.weight(.medium))
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .background(
+            selected ? Color.accentColor.opacity(0.14) : .clear, in: .rect(cornerRadius: 9)
+          )
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).foregroundStyle(selected ? Color.accentColor : .primary)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+  }
+
+  private func destination(_ destination: Page, symbol: String) -> some View {
+    Button {
+      page = destination
+    } label: {
+      HStack {
+        Label(destination.rawValue, systemImage: symbol)
+        Spacer()
+        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary).accessibilityHidden(true)
+      }.contentShape(Rectangle())
+    }.foregroundStyle(.primary)
+  }
+
+  @ViewBuilder private var displayControls: some View {
+    Section {
+      Toggle(
+        "Match screen size",
+        isOn: Binding(get: { session.resizeToWindow }, set: session.setMatchResolution)
+      )
+      .disabled(!session.canResize)
+      Toggle("Show FPS", isOn: $session.showFPS).disabled(!FrameRate.isSupported)
+    }
+    Section {
+      LabeledContent("Desktop size") {
+        Text(verbatim: session.resolutionText).foregroundStyle(.secondary).accessibilityIdentifier(
+          "desktop-resolution")
+      }
+      if let pixels = session.videoPixels {
+        LabeledContent("Video pixels") {
+          Text(verbatim: "\(Int(pixels.width)) × \(Int(pixels.height))")
+            .accessibilityIdentifier("desktop-video-pixels")
+        }
+      }
+      if session.showFPS {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+          let milliseconds = session.renderer?.frameRate.medianRenderMilliseconds(
+            at: CACurrentMediaTime())
+          let value = milliseconds.map { "\(Int($0.rounded())) ms" } ?? "—"
+          LabeledContent("Frame to screen", value: value)
+            .accessibilityElement(children: .ignore).accessibilityLabel("Frame to screen")
+            .accessibilityValue(value).accessibilityIdentifier("desktop-render-time")
+            .accessibilityHint(
+              "Median time from a decoded frame to the display in the past second.")
+        }
+      }
+    }.monospacedDigit()
+    Section {
+      Button("Refresh desktop", systemImage: "arrow.clockwise") { session.send(.refresh) }
+    }
+  }
+
+  @ViewBuilder private var shortcuts: some View {
+    Section("Clipboard") {
+      Button("Copy remote text", systemImage: "doc.on.doc") {
+        UIPasteboard.general.string = session.remoteClipboard
+      }.disabled(session.remoteClipboard.isEmpty)
+      PasteButton(payloadType: String.self) { values in
+        if let text = values.first { session.paste(text) }
+      }.buttonStyle(.borderless)
+    }
+    Section("Keys and shortcuts") {
+      ForEach(Self.keys, id: \.0) { label, keys in
+        Button(label) {
+          for key in keys { session.send(.key(keysym: key, pressed: true)) }
+          for key in keys.reversed() { session.send(.key(keysym: key, pressed: false)) }
+        }
+      }
+    }
+  }
+
+  private static let keys: [(String, [UInt32])] = [
+    ("Escape", [0xff1b]), ("Tab", [0xff09]), ("Return", [0xff0d]),
+    ("Copy", [0xffe7, 0x63]), ("Paste", [0xffe7, 0x76]), ("Undo", [0xffe7, 0x7a]),
+    ("Switch app", [0xffe7, 0xff09]), ("Spotlight", [0xffe7, 0x20]),
+    ("Force Quit", [0xffe7, 0xffe9, 0xff1b]), ("Control-Alt-Delete", [0xffe3, 0xffe9, 0xffff]),
+  ]
+
+  @ViewBuilder private var gestures: some View {
+    Section("Desktop") {
+      LabeledContent("Click", value: "Tap")
+      LabeledContent("Scroll", value: "Swipe with two fingers")
+      LabeledContent("Move a window", value: "Hold its title bar, then drag")
+      LabeledContent("Right-click", value: "Hold still, then lift")
+      LabeledContent("Zoom", value: "Pinch")
+      LabeledContent("Pan while zoomed", value: "Drag with one finger")
+      LabeledContent("Open controls", value: "Swipe in from the right edge")
+    }
+    Section("Trackpad") {
+      LabeledContent("Move the pointer", value: "Slide one finger")
+      LabeledContent("Scroll", value: "Slide two fingers")
+      LabeledContent("Right-click", value: "Hold still, then lift")
+      LabeledContent("Drag", value: "Hold, then slide")
+    }
+  }
+}
+
+/// Both the row label and the native switch accept touch; VoiceOver sees one switch.
+private struct DrawerSwitchStyle: ToggleStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 0) {
+      Button {
+        configuration.isOn.toggle()
+      } label: {
+        configuration.label.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      Toggle(isOn: configuration.$isOn) { configuration.label }
+        .toggleStyle(.switch).labelsHidden()
+    }
+    .accessibilityRepresentation {
+      Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+    }
+  }
+}
+
+private struct DrawerRowButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle()).opacity(enabled ? (configuration.isPressed ? 0.55 : 1) : 0.4)
+  }
+}

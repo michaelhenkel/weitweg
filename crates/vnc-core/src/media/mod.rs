@@ -1,0 +1,466 @@
+//! Native macOS High Performance media on the authenticated control peer.
+//! See docs/vnc-third-party.md for the negotiation format.
+mod feedback;
+mod offer;
+mod profile;
+mod receiver;
+mod reception;
+mod reorder;
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use socket2::{Domain, Protocol, Socket, Type};
+use tokio::{net::UdpSocket, sync::mpsc, task::JoinSet, time};
+use zeroize::Zeroizing;
+
+use crate::{
+    error::Error,
+    model::{Event, MediaKind, Size},
+};
+use offer::{MediaKeys, Offer};
+use profile::{PathSample, ProfileSelection};
+
+use receiver::{Handoff, MediaSocket, Receiver};
+
+pub(crate) const ENCODING: i32 = 1010;
+const KEEPALIVE: [u8; 8] = [128, 201, 0, 1, 0, 0, 0, 0];
+
+pub(crate) fn viewer_info() -> [u8; 66] {
+    let mut data = [0; 66];
+    data[0] = 33;
+    data[3] = 62;
+    data[5] = 1;
+    data[9] = 2; // viewer application identifier
+    data[13] = 1; // application version
+    data[25] = 27; // iOS viewer protocol generation
+    for message in [0u8, 2, 3] {
+        data[34 + usize::from(message / 8)] |= 128 >> (message % 8);
+    }
+    data
+}
+
+pub(crate) struct Media {
+    visibility: tokio::sync::watch::Receiver<bool>,
+    peer: SocketAddr,
+    tasks: JoinSet<Result<(MediaKind, MediaSocket), Error>>,
+    handoff: Handoff,
+    pending_offer: Option<Offer>,
+    ports: Option<[u16; 2]>,
+    answered: bool,
+    selection: ProfileSelection,
+    path: Option<mpsc::Receiver<PathSample>>,
+    startup_timeout: Duration,
+    deadline: time::Instant,
+    display: tokio::sync::watch::Receiver<bool>,
+    recovery_at: time::Instant,
+    restart_requested: bool,
+    can_resize: bool,
+    playing: bool,
+}
+
+impl Media {
+    pub(crate) fn new(
+        peer: SocketAddr,
+        startup_timeout: Duration,
+        visibility: tokio::sync::watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            visibility,
+            peer,
+            tasks: JoinSet::new(),
+            handoff: Handoff::default(),
+            pending_offer: None,
+            ports: None,
+            answered: false,
+            selection: ProfileSelection::new(time::Instant::now()),
+            path: None,
+            startup_timeout,
+            deadline: time::Instant::now() + startup_timeout,
+            display: tokio::sync::watch::channel(false).1,
+            recovery_at: time::Instant::now(),
+            restart_requested: false,
+            can_resize: false,
+            playing: false,
+        }
+    }
+
+    pub(crate) fn set_resize_capability(&mut self, supported: bool) {
+        self.can_resize = supported;
+    }
+
+    pub(crate) async fn negotiate(
+        &mut self,
+        body: &[u8],
+        size: Size,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
+        let word = |offset| {
+            body.get(offset..offset + 2)
+                .and_then(|s| <[u8; 2]>::try_from(s).ok())
+                .map(u16::from_be_bytes)
+                .ok_or(Error::InvalidMessage)
+        };
+        // A Mac can reply to the first media request with a refusal instead of
+        // a port offer. Both records carry a 1 in the second header word.
+        if word(0)? == 3 {
+            if word(2)? != 1 {
+                return Err(Error::Unsupported);
+            }
+            if body.len() != 16 {
+                return Err(Error::InvalidMessage);
+            }
+            if body[8..12] == 1_u32.to_be_bytes() && body[12..16] == 1_u32.to_be_bytes() {
+                return Err(Error::MediaInUse);
+            }
+            return Err(Error::MediaUnavailable);
+        }
+        let kind = word(2)?;
+        tracing::debug!(event = "vnc_media_negotiation", kind);
+        match kind {
+            2 => {
+                if word(8)? == 0 || word(10)? == 0 {
+                    if self.pending_offer.take().is_some() {
+                        self.handoff.staging.send_replace(false);
+                        self.selection.rejected(time::Instant::now());
+                        tracing::info!(event = "vnc_media_profile_declined");
+                        return Ok(None);
+                    }
+                    return Err(Error::Unsupported);
+                }
+                if let Some(offer) = self.pending_offer.take() {
+                    let ports = self.ports.ok_or(Error::InvalidMessage)?;
+                    let mode = self.selection.begin_offer(time::Instant::now());
+                    self.start_streams(ports, size, events, offer.keys).await?;
+                    tracing::info!(event = "vnc_media_profile_accepted", ?mode);
+                }
+                self.answered = true;
+                Ok(Some(Zeroizing::new(viewer_info().to_vec())))
+            }
+            1 => {
+                let ports = [word(8)?, word(14)?];
+                if !self.answered && self.ports == Some(ports) {
+                    return Ok(None);
+                }
+                self.pending_offer = None;
+                self.handoff.staging.send_replace(false);
+                self.answered = false;
+                if ports[0] < 1024 || ports[1] < 1024 || ports[0] == ports[1] {
+                    return Err(Error::InvalidMessage);
+                }
+                // The renderer accepts a complete HEVC picture. Advertise one
+                // source, including when connecting to a large physical screen.
+                let tiles = 1;
+                let mode = self.selection.begin_offer(time::Instant::now());
+                let offer = Offer::new(tiles, mode)?;
+                tracing::debug!(
+                    event = "vnc_media_offer",
+                    ?mode,
+                    audio_port = ports[0],
+                    video_port = ports[1]
+                );
+                self.ports = Some(ports);
+                self.start_streams(ports, size, events, offer.keys).await?;
+                Ok(Some(offer.message))
+            }
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    async fn start_streams(
+        &mut self,
+        ports: [u16; 2],
+        size: Size,
+        events: &mpsc::Sender<Event>,
+        keys: MediaKeys,
+    ) -> Result<(), Error> {
+        self.handoff.accepted.cancel();
+        let mut previous = [None, None];
+        while let Some(result) = self.tasks.join_next().await {
+            let (kind, input) = result.map_err(|_| Error::Worker)??;
+            let index = usize::from(kind == MediaKind::Video);
+            if input.socket.peer_addr()?.port() == ports[index] {
+                previous[index] = Some(input);
+            }
+        }
+        self.handoff = Handoff::default();
+        self.display = self.handoff.playback.displayed.subscribe();
+        events
+            .send(Event::MediaStarted {
+                size,
+                tiles: 1,
+                can_resize: self.can_resize,
+                playback: Arc::clone(&self.handoff.playback),
+            })
+            .await
+            .map_err(|_| Error::Closed)?;
+        self.playing = false;
+        self.deadline = time::Instant::now() + self.startup_timeout;
+        self.recovery_at = time::Instant::now() + Duration::from_secs(1);
+        let (path_tx, path_rx) = mpsc::channel(1);
+        self.path = Some(path_rx);
+        for ((previous, port), (keys, kind)) in previous.into_iter().zip(ports).zip([
+            (keys.audio, MediaKind::Audio),
+            (keys.video, MediaKind::Video),
+        ]) {
+            let input = match previous {
+                Some(input) => input,
+                None => MediaSocket::new(self.socket(port).await?)?,
+            };
+            let stream = Receiver::new(input, keys, kind)?;
+            let path = (kind == MediaKind::Video).then(|| path_tx.clone());
+            self.tasks.spawn(stream.run(
+                events.clone(),
+                path,
+                self.handoff.clone(),
+                self.visibility.clone(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn next_request(&mut self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        loop {
+            let started = self.path.is_some();
+            let visible = *self.visibility.borrow();
+            let sample = async {
+                match &mut self.path {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                changed = self.visibility.changed() => {
+                    changed.map_err(|_| Error::Closed)?;
+                    if *self.visibility.borrow_and_update() {
+                        let now = time::Instant::now();
+                        self.deadline = now + self.startup_timeout;
+                        self.recovery_at = now + Duration::from_secs(1);
+                        self.restart_requested = false;
+                        if started {
+                            self.playing = false;
+                            self.handoff.playback.request_keyframe();
+                        }
+                    }
+                }
+                value = sample, if visible && self.playing && self.answered => {
+                    let value = value.ok_or(Error::Worker)?;
+                    if value.is_recent(time::Instant::now()) && let Some(mode) = self.selection.observe(value) {
+                        tracing::info!(event = "vnc_media_profile_requested", ?mode);
+
+                        // Answers carry no transaction ID. Retain exactly one key set until
+                        // the answer or a replacement server offer arrives. A late quality
+                        // change must not tear down working video or the input connection.
+                        return self.configuration_offer(mode);
+                    }
+                }
+                () = time::sleep_until(self.deadline), if visible && !self.playing => {
+                    if self.restart_requested || !self.answered {
+                        return Err(Error::MediaUnavailable);
+                    }
+                    self.restart_requested = true;
+                    self.deadline = time::Instant::now() + self.startup_timeout;
+                    tracing::info!(event = "vnc_media_restart_requested");
+                    // SetEncryption would rotate the TCP record cipher. Renegotiate
+                    // only the two UDP streams. Reuse an outstanding offer verbatim
+                    // because the answer has no transaction identifier.
+                    return self.configuration_offer(self.selection.current());
+                }
+                result = self.display.changed(), if started => {
+                    result.map_err(|_| Error::Closed)?;
+                    self.playing = *self.display.borrow_and_update();
+                    if self.playing {
+                        self.restart_requested = false;
+                    } else {
+                        self.deadline = time::Instant::now() + self.startup_timeout;
+                        self.recovery_at = time::Instant::now() + Duration::from_secs(1);
+                    }
+                }
+                () = time::sleep_until(self.recovery_at), if visible && !self.playing && started => {
+                    self.handoff.playback.recovery.notify_one();
+                    self.recovery_at = time::Instant::now() + Duration::from_secs(1);
+                }
+                result = self.tasks.join_next(), if !self.tasks.is_empty() => {
+                    return Err(match result {
+                        Some(Ok(Err(error))) => error,
+                        _ => Error::Worker,
+                    });
+                }
+            }
+        }
+    }
+
+    fn configuration_offer(
+        &mut self,
+        mode: profile::ScreenMode,
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        if self.pending_offer.is_none() {
+            self.pending_offer = Some(Offer::new(1, mode)?);
+            self.handoff.staging.send_replace(true);
+        }
+        self.pending_offer
+            .as_ref()
+            .map(|offer| offer.message.clone())
+            .ok_or(Error::Worker)
+    }
+
+    async fn socket(&self, port: u16) -> Result<UdpSocket, Error> {
+        let mut peer = self.peer;
+        peer.set_port(port);
+        let domain = Domain::for_address(peer);
+        let raw = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+        raw.set_nonblocking(true)?;
+        raw.set_reuse_address(true)?;
+        #[cfg(unix)]
+        raw.set_reuse_port(true)?;
+        raw.set_recv_buffer_size(4 * 1024 * 1024)
+            .or_else(|_| raw.set_recv_buffer_size(1024 * 1024))?;
+        let local = SocketAddr::new(
+            if peer.is_ipv4() {
+                std::net::Ipv4Addr::UNSPECIFIED.into()
+            } else {
+                std::net::Ipv6Addr::UNSPECIFIED.into()
+            },
+            port,
+        );
+        raw.bind(&local.into())?;
+        let socket = UdpSocket::from_std(raw.into())?;
+        socket.connect(peer).await?;
+        socket.send(&KEEPALIVE).await?;
+        Ok(socket)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unanswered_quality_offer_keeps_the_active_stream_and_late_answer_keys()
+    -> Result<(), Error> {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::ZERO,
+            visible,
+        );
+        let (_samples, path) = mpsc::channel(1);
+        media.path = Some(path);
+        media.display = media.handoff.playback.displayed.subscribe();
+        media.playing = true;
+        media.answered = true;
+        media.configuration_offer(profile::ScreenMode::Full)?;
+        assert!(
+            time::timeout(Duration::from_millis(10), media.next_request())
+                .await
+                .is_err()
+        );
+        assert!(media.pending_offer.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn background_time_does_not_exhaust_the_media_startup_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (visibility, visible) = tokio::sync::watch::channel(false);
+        let budget = Duration::from_millis(30);
+        let mut media = Media::new(SocketAddr::from(([127, 0, 0, 1], 5900)), budget, visible);
+        media.answered = true;
+        assert!(
+            time::timeout(budget * 2, media.next_request())
+                .await
+                .is_err()
+        );
+        visibility.send_replace(true);
+        assert!(
+            time::timeout(Duration::from_millis(5), media.next_request())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            time::timeout(budget * 4, media.next_request()).await??[0],
+            28
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_video_requests_one_new_stream_on_the_same_connection() -> Result<(), Error> {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::ZERO,
+            visible,
+        );
+        media.answered = true;
+        let outstanding = media.configuration_offer(profile::ScreenMode::Full)?;
+        let recovery = media.next_request().await?;
+        assert_eq!(recovery[0], 28);
+        assert_eq!(recovery, outstanding);
+        assert!(matches!(
+            media.next_request().await,
+            Err(Error::MediaUnavailable)
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn media_refusals_do_not_open_ports_or_start_playback() -> Result<(), Error> {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::from_secs(5),
+            visible,
+        );
+        let (events, mut output) = mpsc::channel(2);
+        let size = Size {
+            width: 632,
+            height: 430,
+        };
+        let mut refusal = [0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+        assert!(matches!(
+            media.negotiate(&refusal, size, &events).await,
+            Err(Error::MediaInUse)
+        ));
+        refusal[15] = 2;
+        assert!(matches!(
+            media.negotiate(&refusal, size, &events).await,
+            Err(Error::MediaUnavailable)
+        ));
+        assert!(matches!(
+            media.negotiate(&refusal[..15], size, &events).await,
+            Err(Error::InvalidMessage)
+        ));
+        assert!(media.tasks.is_empty());
+        assert!(media.ports.is_none());
+        assert!(matches!(
+            output.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_or_shared_media_ports_before_opening_sockets() -> Result<(), Error> {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::from_secs(5),
+            visible,
+        );
+        let (tx, _rx) = mpsc::channel(2);
+        let size = Size {
+            width: 1024,
+            height: 768,
+        };
+        for body in [
+            &[0, 0, 0, 1][..],
+            &[0, 0, 0, 1, 0, 0, 0, 0, 0, 80, 0, 0, 0, 0, 0, 80],
+            &[0, 0, 0, 2],
+        ] {
+            assert!(media.negotiate(body, size, &tx).await.is_err());
+        }
+        assert!(media.tasks.is_empty());
+        Ok(())
+    }
+}
