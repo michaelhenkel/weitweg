@@ -296,9 +296,13 @@ private struct SessionView: View {
           Color.clear.contentShape(Rectangle()).onTapGesture { session.controlsVisible = false }
             .accessibilityHidden(true)
           let drawer = SessionDrawer.frame(in: bounds, division: division, typeSize: typeSize)
-          SessionDrawer(session: session, columns: $columns)
-            .frame(width: drawer.width, height: drawer.height)
-            .position(x: drawer.midX, y: drawer.midY)
+          SessionDrawer(
+            session: session, columns: $columns,
+            desktopTouchMode: .undivided(
+              in: bounds, division: division, preferred: session.preferredTouchMode)
+          )
+          .frame(width: drawer.width, height: drawer.height)
+          .position(x: drawer.midX, y: drawer.midY)
         }
         .accessibilityAction(.escape) { session.controlsVisible = false }
         .transition(.move(edge: layoutDirection == .rightToLeft ? .leading : .trailing))

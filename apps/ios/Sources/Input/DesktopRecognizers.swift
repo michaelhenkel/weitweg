@@ -33,6 +33,7 @@ struct HeldPointer {
 /// UIKit creates a text input session only while the remote keyboard is open.
 @MainActor
 final class DesktopTapRecognizer: UITapGestureRecognizer {
+  private(set) var fromMouse = false
   var contactBegan: (() -> Void)?
   #if REMOTE_MEASUREMENT
     private(set) var startTime: TimeInterval = 0
@@ -46,6 +47,7 @@ final class DesktopTapRecognizer: UITapGestureRecognizer {
     #if REMOTE_MEASUREMENT
       startTime = touches.first?.timestamp ?? event.timestamp
     #endif
+    fromMouse = touches.first?.type == .indirectPointer
     contactBegan?()
     super.touchesBegan(touches, with: event)
   }

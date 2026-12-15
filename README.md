@@ -30,7 +30,9 @@ High Performance is the default for Mac connections. It requires a Mac with Appl
 
 Swipe in from the right edge to open the session drawer. In VoiceOver, choose the **Session controls** action. In laptop posture the keyboard opens automatically below the desktop. Choose **Trackpad** in the drawer to move the pointer, or **Keyboard** to resume typing. With the panes side by side, the second pane acts as a trackpad.
 
-| Action | On the desktop | On the trackpad |
+In undivided landscape the desktop itself is a trackpad. Slide one finger to move the Mac pointer, lift to leave it in place, and tap anywhere to click there. To reveal the window buttons in a full-screen Mac app, slide the pointer to the top edge near the left and leave it there. Move onto the green button and tap. The drawer offers **Use direct touch** and **Use trackpad**. An explicit choice is remembered for undivided screens. Portrait starts in direct touch until you choose a mode.
+
+| Action | With direct touch | On the trackpad |
 | --- | --- | --- |
 | Click | Tap the item. | Slide one finger to position the pointer, then tap. |
 | Right-click | Touch and hold the item until you feel a tap, then lift. | At the pointer, hold one finger still until you feel a tap, then lift. |
@@ -43,7 +45,7 @@ Tap an arrow key to move one step or hold it to repeat. In laptop posture the ar
 
 ## Display and zoom
 
-Pinch to enlarge part of the desktop, then drag one finger to pan. This gesture changes only your view on the Duo.
+Pinch to enlarge part of the desktop. In direct touch, drag one finger to pan. In trackpad mode, one finger moves the pointer and a three-finger drag pans the view. These gestures leave the Mac’s resolution unchanged.
 
 - **Match screen size** adjusts a supported remote desktop to the space available as you rotate, fold, open the keyboard or resize a pane. Metal keeps the previous picture visible at its original proportions while the new one arrives. If a fixed-size desktop has a different aspect ratio, the viewer crops the edges to fill the pane.
 - **Zoom** enlarges controls up to 500%. Metal previews the change as you move the slider. With display matching enabled and supported, lifting your finger requests a new desktop resolution at that scale. When the Mac and picture size allow it, High Performance requests a 2× Retina image to keep text sharp at the larger size.

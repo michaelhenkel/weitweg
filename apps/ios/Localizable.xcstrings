@@ -298,7 +298,7 @@
     "Slide one finger" : {
 
     },
-    "Slide to move the pointer. Hold and drag to grab. Swipe with two fingers to scroll." : {
+    "Slide to move the pointer. Tap to click. Swipe with two fingers to scroll." : {
 
     },
     "Slide two fingers" : {
@@ -425,6 +425,12 @@
 
     },
     "Up arrow" : {
+
+    },
+    "Use direct touch" : {
+
+    },
+    "Use trackpad" : {
 
     },
     "Use Standard mode" : {

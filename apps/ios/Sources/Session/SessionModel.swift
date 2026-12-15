@@ -53,6 +53,10 @@ final class SessionModel: DesktopDisplayHost {
   private(set) var notice: String?
   var trustFingerprint: String?
   var showKeyboard = false
+  var preferredTouchMode: DesktopTouchMode? {
+    get { preferences.touchMode }
+    set { preferences.touchMode = newValue }
+  }
   var laptopInput: LaptopInputMode?
   var controlsVisible = false
   @ObservationIgnored var pointer = DesktopPointer()

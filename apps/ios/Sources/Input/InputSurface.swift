@@ -3,7 +3,37 @@ import UIKit
 @MainActor
 final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   weak var renderer: DesktopRenderer?
-  var relative = false
+  enum Mode { case direct, desktopTrackpad, separateTrackpad }
+
+  var mode: Mode = .direct {
+    willSet {
+      guard mode != newValue else { return }
+      // Cancel in the coordinate system where the gesture began.
+      for recognizer in gestureRecognizers ?? [] where recognizer.isEnabled {
+        recognizer.isEnabled = false
+        recognizer.isEnabled = true
+      }
+      endPointerMotion()
+      lastHover = nil
+    }
+    didSet {
+      if mode != oldValue { updateAccessibility() }
+    }
+  }
+
+  private var relative: Bool { mode != .direct }
+  private func updateAccessibility() {
+    accessibilityLabel =
+      relative ? String(localized: "Trackpad") : String(localized: "Remote desktop")
+    accessibilityHint =
+      relative
+      ? String(
+        localized: "Slide to move the pointer. Tap to click. Swipe with two fingers to scroll.")
+      : String(
+        localized:
+          "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu."
+      )
+  }
   #if REMOTE_MEASUREMENT
     private let measuringResume = ProcessInfo.processInfo.arguments.contains("--measure-app-switch")
     override var accessibilityValue: String? {
@@ -39,11 +69,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     super.init(frame: frame)
     isMultipleTouchEnabled = true
     isAccessibilityElement = true
-    accessibilityLabel = String(localized: "Remote desktop")
-    accessibilityHint = String(
-      localized:
-        "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu."
-    )
+    updateAccessibility()
     let touch = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     let mouse = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
     let tap = DesktopTapRecognizer(target: self, action: #selector(tap(_:)))
@@ -133,12 +159,17 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   }
 
   private func point(_ location: CGPoint) -> CGPoint { target?.point(at: location) ?? .zero }
+  private func mousePoint(_ location: CGPoint) -> CGPoint {
+    mode == .separateTrackpad ? pointer : renderer?.inputViewport.remotePoint(location) ?? .zero
+  }
   @objc private func tap(_ gesture: DesktopTapRecognizer) {
+    let location = gesture.location(in: self)
+    let destination = gesture.fromMouse ? mousePoint(location) : point(location)
     #if REMOTE_MEASUREMENT
       renderer?.latency.touch(
-        at: point(gesture.location(in: self)), down: gesture.startTime, up: gesture.endTime)
+        at: destination, down: gesture.startTime, up: gesture.endTime)
     #endif
-    target?.click(point(gesture.location(in: self)), button: .primary)
+    target?.click(destination, button: .primary)
   }
   #if REMOTE_MEASUREMENT
     func measureFirstClick(at point: CGPoint) {
@@ -177,13 +208,13 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     }
   }
   @objc private func secondaryClick(_ gesture: UITapGestureRecognizer) {
-    target?.click(point(gesture.location(in: self)), button: .secondary)
+    target?.click(mousePoint(gesture.location(in: self)), button: .secondary)
   }
   @objc private func hover(_ gesture: UIHoverGestureRecognizer) {
     guard !mouseDragging, hold?.dragging != true else { return }
     let location = gesture.location(in: self)
     defer { lastHover = gesture.state == .ended || gesture.state == .cancelled ? nil : location }
-    if relative {
+    if mode == .separateTrackpad {
       guard let lastHover, let renderer else { return }
       let scale = renderer.inputViewport.pointScale
       target?.move(
@@ -192,7 +223,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
           y: pointer.y + (location.y - lastHover.y) / scale),
         buttons: .released)
     } else {
-      target?.move(point(location), buttons: .released)
+      target?.move(mousePoint(location), buttons: .released)
     }
   }
 
@@ -201,13 +232,13 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     let location = gesture.location(in: self)
     if gesture.state == .began {
       let travel = gesture.translation(in: self)
-      let origin = point(CGPoint(x: location.x - travel.x, y: location.y - travel.y))
+      let origin = mousePoint(CGPoint(x: location.x - travel.x, y: location.y - travel.y))
       target?.move(origin, buttons: .primaryOnly)
       mouseDragging = true
     }
     guard mouseDragging else { return }
     mouseDragging = gesture.state == .began || gesture.state == .changed
-    if relative, let renderer {
+    if mode == .separateTrackpad, let renderer {
       let delta = gesture.translation(in: self)
       let scale = renderer.inputViewport.pointScale
       target?.move(
@@ -217,7 +248,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
         buttons: mouseDragging ? .primaryOnly : .released)
       gesture.setTranslation(.zero, in: self)
     } else {
-      target?.move(point(location), buttons: mouseDragging ? .primaryOnly : .released)
+      target?.move(mousePoint(location), buttons: mouseDragging ? .primaryOnly : .released)
     }
   }
 
@@ -241,6 +272,11 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     case .pointer:
       guard let renderer else { return }
       if !movingPointer && (gesture.state == .began || gesture.state == .changed) {
+        // UIKit starts reporting pan translation after the recognition threshold.
+        // Include the travel from touch-down when moving the remote cursor.
+        let location = gesture.location(in: self)
+        gesture.setTranslation(
+          CGPoint(x: location.x - gesture.origin.x, y: location.y - gesture.origin.y), in: self)
         session?.send(.pointerControl(active: true))
         movingPointer = true
       }
@@ -276,7 +312,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     case .began:
       phase = .began
       let location = gesture.location(in: self)
-      let anchor = point(CGPoint(x: location.x - delta.x, y: location.y - delta.y))
+      let origin = CGPoint(x: location.x - delta.x, y: location.y - delta.y)
+      let anchor = gesture.allowedScrollTypesMask.isEmpty ? point(origin) : mousePoint(origin)
       target?.move(anchor, buttons: .released)
       scrollRemainder = .zero
     case .ended: phase = .ended

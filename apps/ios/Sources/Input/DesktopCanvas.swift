@@ -6,6 +6,7 @@ struct CanvasConfiguration: Equatable {
   let connected: Bool
   let desktopDescription: String
   let menuOpen: Bool
+  let preferredTouchMode: DesktopTouchMode?
   let showKeyboard: Bool
   let fitGeneration: Int
   let resizeToWindow: Bool
@@ -17,6 +18,7 @@ struct CanvasConfiguration: Equatable {
     connected = rendering && session.desktopReady
     desktopDescription = session.display.desktopAccessibilityValue
     menuOpen = session.controlsVisible
+    preferredTouchMode = session.preferredTouchMode
     showKeyboard = session.showKeyboard
     fitGeneration = session.display.fitGeneration
     resizeToWindow = session.display.resizeToWindow
@@ -76,11 +78,7 @@ final class CanvasContainer: UIView {
     ])
     trackpad.accessibilityIdentifier = "remote-trackpad"
     trackpad.backgroundColor = .secondarySystemBackground
-    trackpad.relative = true
-    trackpad.accessibilityLabel = String(localized: "Trackpad")
-    trackpad.accessibilityHint = String(
-      localized:
-        "Slide to move the pointer. Hold and drag to grab. Swipe with two fingers to scroll.")
+    trackpad.mode = .separateTrackpad
     input.accessibilityIdentifier = "remote-input-surface"
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
@@ -158,6 +156,9 @@ final class CanvasContainer: UIView {
       arrows.removeFromSuperview()
     }
     desktop.frame = upper
+    let touchMode = DesktopTouchMode.undivided(
+      in: bounds, division: division, preferred: configuration.preferredTouchMode)
+    input.mode = touchMode == .trackpad ? .desktopTrackpad : .direct
     input.frame = upper
     trackpad.isHidden =
       !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
@@ -193,6 +194,9 @@ final class CanvasContainer: UIView {
       #else
         input.accessibilityValue = configuration.desktopDescription
       #endif
+    }
+    if configuration.preferredTouchMode != self.configuration.preferredTouchMode {
+      setNeedsLayout()
     }
     self.configuration = configuration
     desktop.isHidden = !configuration.rendering
@@ -240,6 +244,7 @@ final class CanvasContainer: UIView {
   func detachCanvas() {
     focusUpdate?.cancel()
     isUserInteractionEnabled = false
+    input.endPointerMotion()
     input.renderer = nil
     trackpad.endPointerMotion()
     trackpad.renderer = nil

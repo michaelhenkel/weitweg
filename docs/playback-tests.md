@@ -67,6 +67,8 @@ Use the **WeitwegInteraction** scheme with a saved fixture Mac for touch, trackp
 3. On the selected device or simulator, launch Weitweg, allow local network access, save the test computer, sign in and verify its identity. Confirm the desktop opens. Use the same app bundle and destination for the test. The credentials and pinned key stay in that installation’s Keychain.
 4. For an interaction case, start the indicated ClickTarget mode on that Mac. For a movie or stereo case, play the specified source on the Mac. Run one case at a time. When the test finishes, close the fixture or player and check that the Mac has returned to the desired display size.
 
+For the full-screen trackpad check, start `ClickTarget --trackpad`, leave the Duo flat in landscape, and set `TEST_RUNNER_REMOTE_TEST_TRACKPAD=1`. Run `testFullScreenTrackpadMovesAndClicksAtThePointer` with the default landscape input mode. It checks that a finger can lift and tap elsewhere while the Mac receives the click at the pointer. It also checks that switching to direct touch and back preserves the desktop bounds.
+
 For example, with the Mac fixture running in `--arrows` mode:
 
 ```sh
@@ -88,7 +90,7 @@ The names in the table are the names XCTest reads. In a shell, prepend `TEST_RUN
 | `REMOTE_TEST_HOST` | Selects the saved Mac. Native session tests require exactly one matching pinned Apple profile. Interaction tests match the saved row’s visible label and otherwise take the first row. Use a single test profile on the test installation. |
 | `REMOTE_TEST_PROFILE_DATA` | Simulator-only profile metadata override for interaction cases that call the profile setup helper. Its value is the hex representation of the saved `remote.computers` preference data. It supplies neither credentials nor a pin. Saving a profile in the app works without this override. |
 | `REMOTE_TEST_LAPTOP` | In the session-drawer test, require laptop posture. Set the hinge horizontally, half-open, before starting. |
-| `REMOTE_TEST_TRACKPAD` | Adds movement and click verification to the laptop keyboard/trackpad case. Run ClickTarget with `--trackpad`. |
+| `REMOTE_TEST_TRACKPAD` | Enables the undivided landscape trackpad case and adds movement and click checks to the laptop case. Run ClickTarget with `--trackpad`. |
 | `REMOTE_TEST_ARROWS` | Runs the caret-navigation case against `--arrows`. |
 | `REMOTE_TEST_EXTERNAL_TOUCH` | Runs the two-finger menu-toggle case. Supply a simultaneous two-finger tap on the desktop at each prompt. |
 | `REMOTE_TEST_PAN` | Runs the zoomed-desktop pan and remote-scroll case. Start `--gestures` and perform the prompted two-finger swipes. |

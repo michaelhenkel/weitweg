@@ -1,5 +1,16 @@
 # Weitweg engineering review
 
+## Full-screen trackpad
+
+| Files reviewed | Rules | Verification |
+| --- | --- | --- |
+| Viewport, SessionPreferences, SessionModel and SessionControlTests | R1, R8–11 | With no saved choice, an undivided landscape pane uses relative touch and a portrait pane uses direct touch. The layout test covers both hinge directions, both explicit choices and preference reload. |
+| DesktopCanvas, DesktopRecognizers and InputSurface | R6–11 | The existing desktop surface handles trackpad input without changing the drawable. A stroke includes travel from initial contact. Lifting releases pointer control, and a later tap clicks at the stored position. A physical mouse on the desktop uses its own location. Changing modes cancels gestures in their original coordinate space. |
+| RootView, SessionDrawer and Localizable.xcstrings | R8–9, R12 | The drawer offers the alternative input mode on undivided screens. On the physical Duo, switching modes changed the input label and kept the desktop bounds identical. |
+| DesktopInteractionTests, README and playback-tests | R8–12 | The hardware fixture received a mouse move with the button up, followed by a click at the same position from a tap elsewhere. On a separate run, the flat Duo moved the pointer to the top of a full-screen Safari window. macOS identified the green window button under the pointer before the tap and reported that Safari left full screen afterward. Direct-touch tests select their input mode explicitly. |
+
+The final builds passed all 53 default tests on the physical Duo and all 52 in the simulator. The separate trackpad interaction test passed on hardware. The regular signed Bonjour build was reinstalled after testing.
+
 ## Physical validation of the December 14 changes
 
 | Files reviewed | Rules | Finding or correction |

@@ -61,6 +61,33 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(swipe.route(to: .zero), .scroll)
   }
 
+  @MainActor
+  func testTrackpadDefaultsToUndividedLandscapeAndRemembersExplicitChoices() throws {
+    let landscape = CGRect(x: 0, y: 0, width: 950, height: 660)
+    let portrait = CGRect(x: 0, y: 0, width: 660, height: 950)
+    let horizontalHinge = CGRect(x: 0, y: 320, width: 950, height: 12)
+    let verticalHinge = CGRect(x: 445, y: 0, width: 12, height: 660)
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let preferences = SessionPreferences(defaults: defaults)
+    XCTAssertNil(preferences.touchMode)
+    XCTAssertEqual(
+      DesktopTouchMode.undivided(in: landscape, division: nil, preferred: nil), .trackpad)
+    XCTAssertEqual(DesktopTouchMode.undivided(in: portrait, division: nil, preferred: nil), .direct)
+    for mode in [DesktopTouchMode.direct, .trackpad] {
+      preferences.touchMode = mode
+      let stored = SessionPreferences(defaults: defaults).touchMode
+      XCTAssertEqual(
+        DesktopTouchMode.undivided(in: landscape, division: nil, preferred: stored), mode)
+      XCTAssertEqual(
+        DesktopTouchMode.undivided(in: portrait, division: nil, preferred: stored), mode)
+      for hinge in [verticalHinge, horizontalHinge] {
+        XCTAssertNil(DesktopTouchMode.undivided(in: landscape, division: hinge, preferred: stored))
+      }
+    }
+  }
+
   func testCommandRejectionAndFatalFailuresKeepTheirCategory() {
     let command = Command.clipboard(text: "界")
     XCTAssertNotNil(Failure.InvalidCommand.notice(for: command))

@@ -257,10 +257,45 @@ final class DesktopInteractionTests: XCTestCase {
     tapDisconnect(in: app)
   }
 
+  /// Run ClickTarget --trackpad on the Mac with the phone open flat in landscape.
+  func testFullScreenTrackpadMovesAndClicksAtThePointer() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_TRACKPAD"] == "1")
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    configureSimulatorProfile(in: app)
+    app.launch()
+    try connectSavedMac(in: app, revealControls: false)
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    XCTAssertTrue(surface.waitForExistence(timeout: 15))
+    let frame = surface.frame
+    XCTAssertGreaterThan(frame.width, frame.height)
+    XCTAssertEqual(surface.label, "Trackpad")
+    let before = try marker(in: app, clicked: false, pointerFixture: true)
+    let finger = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.55))
+    let delta: CGFloat = before.point.x <= frame.midX ? 90 : -90
+    finger.press(forDuration: 0, thenDragTo: finger.withOffset(CGVector(dx: delta, dy: 0)))
+    let after = try marker(
+      in: app, clicked: false, rightOf: delta > 0 ? before.point.x + 15 : nil,
+      leftOf: delta < 0 ? before.point.x - 15 : nil, pointerFixture: true)
+    surface.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.28)).tap()
+    _ = try marker(in: app, clicked: true, near: after.point, pointerFixture: true)
+    try revealControls(in: app)
+    app.buttons["Use direct touch"].tap()
+    XCTAssertEqual(surface.label, "Remote desktop")
+    XCTAssertEqual(surface.frame, frame)
+    try revealControls(in: app)
+    app.buttons["Use trackpad"].tap()
+    XCTAssertEqual(surface.label, "Trackpad")
+    XCTAssertEqual(surface.frame, frame)
+    try revealControls(in: app)
+    tapDisconnect(in: app)
+  }
+
   func testKeyboardArrowsMoveTheMacCaret() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_ARROWS"] == "1")
     continueAfterFailure = false
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     configureSimulatorProfile(in: app)
     app.launch()
     try connectSavedMac(in: app, revealControls: false)
@@ -341,6 +376,7 @@ final class DesktopInteractionTests: XCTestCase {
   /// after a native scroll view moves or receives a click.
   func testMoveWindowAndScroll() throws {
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     configureSimulatorProfile(in: app)
     app.launch()
     try connectSavedMac(in: app, revealControls: false)
@@ -381,6 +417,7 @@ final class DesktopInteractionTests: XCTestCase {
       "Run the Mac scroll target and issue the two-finger swipes at the prompts.")
     continueAfterFailure = false
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     app.launchArguments += ["-remote.displayZoom", "3"]
     app.launch()
     try connectSavedMac(in: app, revealControls: false)
@@ -472,6 +509,7 @@ final class DesktopInteractionTests: XCTestCase {
 
   func testClickBeforeAndAfterReconnect() throws {
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     #if REMOTE_MEASUREMENT
       app.launchArguments += ["--measure-taps", "-remote.muteAudio", "NO"]
     #endif
@@ -656,6 +694,7 @@ final class DesktopInteractionTests: XCTestCase {
   func testMacDesktopStaysUprightWhenZoomChanges() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_ORIENTATION"] == "1")
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     app.launch()
     try connectSavedMac(in: app)
     let fit = app.buttons["Fit desktop"]
@@ -715,6 +754,7 @@ final class DesktopInteractionTests: XCTestCase {
 
   func testZoomInCurrentPane() throws {
     let app = XCUIApplication()
+    app.launchArguments += ["-remote.desktopTouchMode", "direct"]
     app.launch()
     try connectSavedMac(in: app)
     let close = app.buttons["Close menu"]
@@ -1067,11 +1107,13 @@ final class DesktopInteractionTests: XCTestCase {
   ) {
     var match: (CGPoint, Bool)?
     var lastCandidate: CGPoint?
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    let pointerRegion = pointerFixture ? surface.frame : nil
     let visible = NSPredicate { _, _ in
       MainActor.assumeIsolated {
         let image = XCUIScreen.main.screenshot().image
         for state in clicked.map({ [$0] }) ?? [false, true] {
-          if let point = Self.findMarker(image, clicked: state, pointerFixture: pointerFixture) {
+          if let point = Self.findMarker(image, clicked: state, pointerRegion: pointerRegion) {
             lastCandidate = point
             if let rightOf, point.x < rightOf { continue }
             if let leftOf, point.x > leftOf { continue }
@@ -1109,7 +1151,6 @@ final class DesktopInteractionTests: XCTestCase {
       throw MarkerError.missing(clicked: clicked)
     }
     if pointerFixture { print("DUO_POINTER_SAMPLE point=\(match.0) clicked=\(match.1)") }
-    let surface = app.descendants(matching: .any)["remote-input-surface"]
     let bounds = surface.frame
     guard bounds.contains(match.0) else { throw MarkerError.missing(clicked: clicked) }
     let offset = CGVector(
@@ -1127,7 +1168,7 @@ final class DesktopInteractionTests: XCTestCase {
   }
 
   // Match adjacent colored halves with a shared edge. Never persist screenshot data.
-  private static func findMarker(_ image: UIImage, clicked: Bool, pointerFixture: Bool = false)
+  private static func findMarker(_ image: UIImage, clicked: Bool, pointerRegion: CGRect?)
     -> CGPoint?
   {
     let format = UIGraphicsImageRendererFormat()
@@ -1159,15 +1200,18 @@ final class DesktopInteractionTests: XCTestCase {
       let red = Int(data[offset])
       return Int(data[offset + 1]) - red > 50 && Int(data[offset + 2]) - red > 75
     }
-    if pointerFixture {
-      // The native cursor may cross the shared color edge. Use both colored
-      // halves of the marker while the lower pane remains a plain trackpad.
+    if let pointerRegion {
+      // Inspect the desktop in either a full-window or divided layout.
+      let scale = CGFloat(width) / image.size.width
+      let region = pointerRegion.applying(CGAffineTransform(scaleX: scale, y: scale))
+        .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+      guard !region.isEmpty else { return nil }
       var left = CGPoint.zero
       var right = CGPoint.zero
       var leftCount = 0
       var rightCount = 0
-      for y in stride(from: 0, to: height / 2, by: 2) {
-        for x in stride(from: 0, to: width, by: 2) {
+      for y in stride(from: Int(region.minY), to: Int(region.maxY), by: 2) {
+        for x in stride(from: Int(region.minX), to: Int(region.maxX), by: 2) {
           let index = (y * width + x) * 4
           if isLeft(index) {
             left.x += CGFloat(x)
