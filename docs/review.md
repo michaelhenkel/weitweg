@@ -8,7 +8,7 @@
 | `docs/index.html`, `docs/support/index.html`, `docs/style.css`, `docs/.nojekyll` | 5, 9, 12 | The privacy policy and support page share the app repository. Checked the navigation links, stylesheet paths and published contact address. Both pages work without JavaScript. |
 | `Info.plist`, `AppBundleTests.swift` | 5, 11, 12 | The installed bundle test checks the scheme, host and repository path. The signed device archive contains the same privacy URL. |
 
-All 62 Duo simulator tests passed. Rust formatting, Clippy with warnings denied and Swift formatting passed. The Rust workspace passed 80 tests with two environment-specific tests ignored. The signed device archive passed verification. Xcode emitted its App Intents metadata warning. This release changes the privacy link and public documentation. The physical landscape keyboard check from build 34 remains open.
+All 62 Duo simulator tests passed. Rust formatting, Clippy with warnings denied and Swift formatting passed. The Rust workspace passed 80 tests with two environment-specific tests ignored. The signed device archive passed verification. Xcode emitted its App Intents metadata warning. This release changes the privacy link and public documentation. The user confirmed that the landscape keyboard works on the physical Duo. Apple received version 1.0 (35) for review on December 15, 2026.
 
 ## Keyboard sizing and VNC refresh in build 34
 
@@ -19,7 +19,7 @@ All 62 Duo simulator tests passed. Rust formatting, Clippy with warnings denied 
 | `reader.rs`, `session_tls.rs` | 3–6, 11 | After a Standard VNC resize, the reader requests a full refresh once and then accepts incremental updates. A repeated announcement of the same size preserves coverage of pixels already received. The wire test reproduces a layout-only response followed by two partial updates. |
 | `Info.plist`, `playback-tests.md` | 11–12 | Build 34 includes both changes. The test instructions identify which checks require Apple Screen Sharing. |
 
-On the affected Mac, CoreGraphics reported a 790 × 316 logical display while the keyboard was open on the previous build. For a matching pane and zoom, the sizing test now requests 1502 × 600. Verification of the accepted native mode and the actual Passwords dialog on the physical Duo is pending.
+On the affected Mac, CoreGraphics reported a 790 × 316 logical display while the keyboard was open on the previous build. For a matching pane and zoom, the sizing test now requests 1502 × 600. The user subsequently confirmed landscape keyboard operation on the physical Duo. The exact native mode and the positions of the Passwords dialog controls were not measured on the updated device.
 
 The iPhone 18 Pro Max landscape simulator connected to TigerVNC using TLS. Opening the keyboard changed its reported desktop from 718 × 330 to 2706 × 600. Closing the keyboard restored 718 × 330. The rendered circle measured 77 × 78, 38 × 38 and 77 × 78 pixels across the three states. This run exercised Standard VNC. The iPhone Duo simulator passed 62 app tests. A separate landscape interaction run on that simulator could not enter the required landscape layout.
 
