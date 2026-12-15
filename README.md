@@ -61,6 +61,8 @@ Switching apps pauses audio and drawing and releases held keys and buttons. On r
 
 Saved passwords, imported CA certificates and Mac key fingerprints live in the Duo’s Keychain. A changed Mac key stops the connection. Removing a saved computer deletes its password and identity pin.
 
+Open **Privacy policy** below **Nearby** on the Computers screen to read how Weitweg handles connection details and remote desktop data.
+
 For a VNC server, choose **VNC with TLS** or **VNC with VeNCrypt** under **Advanced → Connection**. Weitweg checks the certificate chain and hostname in both modes. Use **Import trusted certificate** if the server uses a private certificate authority. [How Weitweg verifies a server](docs/guide.md#security-boundaries)
 
 ## Build from source

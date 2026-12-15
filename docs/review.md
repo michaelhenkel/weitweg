@@ -1,5 +1,20 @@
 # Weitweg engineering review
 
+## App Store build 32
+
+Reviewed the app metadata and `AppBundleTests` against rules 8, 9, 11 and 12. The Computers screen opens the developer’s GitHub Pages privacy policy. The bundle test checks HTTPS, the account hostname and the project path.
+
+All 60 app tests passed on the Duo simulator. Rust formatting, Clippy with warnings denied, Swift formatting and plist validation passed. The Rust workspace passed 80 tests and skipped two environment-specific tests. The signed device archive contains build 32 and the expected URL. Xcode emitted its App Intents metadata warning. This build was tested on the simulator and archived for hardware.
+
+## App Store build 31
+
+| Files | Coding rules | Review |
+| --- | --- | --- |
+| `apps/ios/Info.plist`, `Sources/UI/RootView.swift` | 2, 8, 9, 12 | Computers exposes the privacy policy through a native link before a connection starts. The bundle supplies the same HTTPS destination as the App Store listing. Build 31 changes no transport or credential handling. |
+| `Tests/AppBundleTests.swift`, README | 9, 11, 12 | The regression test checks the policy scheme, host and path in the installed bundle. The README gives the location of the link. |
+
+The Duo simulator passed 60 app tests. Rust formatting, Clippy with warnings denied and strict Swift formatting passed. The Rust workspace passed 80 tests with two environment-specific tests ignored. The signed iOS archive contains build 31 and the policy URL. App Store Connect processed the upload and accepted the build for version 1.0. Xcode emitted its App Intents metadata warning because the app has no App Intents dependency.
+
 ## Screen trackpad in portrait and folded layouts
 
 | Changed area | Rules | Review |

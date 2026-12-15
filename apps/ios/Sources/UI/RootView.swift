@@ -33,7 +33,7 @@ struct RootView: View {
             }
           }
         }
-        Section("Nearby") {
+        Section {
           ForEach(nearby) { profile in
             Button {
               editing = profile
@@ -47,6 +47,15 @@ struct RootView: View {
           }
           if let failure = browser.error {
             Text(SessionFailure.setup(failure).message).foregroundStyle(.secondary)
+          }
+        } header: {
+          Text("Nearby")
+        } footer: {
+          if let address = Bundle.main.object(forInfoDictionaryKey: "WeitwegPrivacyPolicyURL")
+            as? String,
+            let url = URL(string: address)
+          {
+            Link("Privacy policy", destination: url)
           }
         }
       }

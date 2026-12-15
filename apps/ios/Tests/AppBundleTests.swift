@@ -1,6 +1,15 @@
 import XCTest
 
 final class AppBundleTests: XCTestCase {
+  func testPrivacyPolicyDestination() throws {
+    let address = try XCTUnwrap(
+      Bundle.main.object(forInfoDictionaryKey: "WeitwegPrivacyPolicyURL") as? String)
+    let url = try XCTUnwrap(URLComponents(string: address))
+    XCTAssertEqual(url.scheme, "https")
+    XCTAssertEqual(url.host, "michaelhenkel.github.io")
+    XCTAssertEqual(url.path, "/weitweg-support/")
+  }
+
   func testInstalledNameIconAndLicenseResources() throws {
     let app = Bundle.main
     XCTAssertEqual(app.bundleIdentifier, "io.github.michaelhenkel.weitweg")
