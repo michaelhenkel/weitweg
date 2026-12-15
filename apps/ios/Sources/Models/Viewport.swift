@@ -240,17 +240,6 @@ struct DesktopPointer {
   }
 }
 
-enum DesktopTouchMode: String {
-  case direct, trackpad
-
-  /// A divided display already provides a separate input pane.
-  static func undivided(in bounds: CGRect, division: CGRect?, preferred: Self?) -> Self? {
-    guard !bounds.isEmpty, CanvasLayout.regions(in: bounds, division: division).trackpad == nil
-    else { return nil }
-    return preferred ?? (bounds.width > bounds.height ? .trackpad : .direct)
-  }
-}
-
 enum CanvasLayout {
   static func regions(in bounds: CGRect, division: CGRect?) -> (desktop: CGRect, trackpad: CGRect?)
   {

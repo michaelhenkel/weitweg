@@ -60,6 +60,8 @@ build/ClickTarget --gestures
 
 Use the **WeitwegInteraction** scheme with a saved fixture Mac for touch, trackpad and posture tests. The corresponding XCTest runner flags include `REMOTE_TEST_ARROWS`, `REMOTE_TEST_TRACKPAD`, `REMOTE_TEST_ROTATION` and `REMOTE_TEST_EDGES`. Set the relevant flag to `1` for that case. Tests covering folding and physical touches require the indicated posture or gesture. The **WeitwegLive** scheme uses a trusted Mac profile for session recovery and native media tests. Select a dedicated test desktop because these suites send real input and can resize the Mac display. The default **Weitweg** suite runs independently.
 
+For the full-screen trackpad check, start ClickTarget with `--trackpad` and open the Duo flat. Run `testPortraitTrackpadMovesAndClicksAtThePointer` in portrait and `testFullScreenTrackpadMovesAndClicksAtThePointer` in landscape. Start each case in trackpad mode with the marker unclicked. Each test moves the pointer, lifts, makes a return stroke from a different part of the screen, and taps away from the marker. The Mac fixture changes color when it receives the click.
+
 ## Running a live case from a clean checkout
 
 1. Build the workspace and app with the tools listed in the [build instructions](../README.md). Run `./scripts/build-ios.sh` before invoking Xcode. List destinations with `xcodebuild -project apps/ios/Weitweg.xcodeproj -scheme Weitweg -showdestinations`.

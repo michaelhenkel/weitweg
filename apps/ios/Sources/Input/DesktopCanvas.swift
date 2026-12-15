@@ -6,7 +6,7 @@ struct CanvasConfiguration: Equatable {
   let connected: Bool
   let desktopDescription: String
   let menuOpen: Bool
-  let preferredTouchMode: DesktopTouchMode?
+  let touchMode: DesktopTouchMode
   let showKeyboard: Bool
   let fitGeneration: Int
   let resizeToWindow: Bool
@@ -18,7 +18,7 @@ struct CanvasConfiguration: Equatable {
     connected = rendering && session.desktopReady
     desktopDescription = session.display.desktopAccessibilityValue
     menuOpen = session.controlsVisible
-    preferredTouchMode = session.preferredTouchMode
+    touchMode = session.desktopTouchMode
     showKeyboard = session.showKeyboard
     fitGeneration = session.display.fitGeneration
     resizeToWindow = session.display.resizeToWindow
@@ -86,6 +86,7 @@ final class CanvasContainer: UIView {
     trackpad.accessibilityIdentifier = "remote-trackpad"
     trackpad.backgroundColor = .secondarySystemBackground
     trackpad.mode = .separateTrackpad
+    input.mode = configuration.touchMode == .trackpad ? .desktopTrackpad : .direct
     input.accessibilityIdentifier = "remote-input-surface"
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
@@ -156,9 +157,6 @@ final class CanvasContainer: UIView {
       arrows.removeFromSuperview()
     }
     desktop.frame = upper
-    let touchMode = DesktopTouchMode.undivided(
-      in: bounds, division: division, preferred: configuration.preferredTouchMode)
-    input.mode = touchMode == .trackpad ? .desktopTrackpad : .direct
     input.frame = upper
     trackpad.isHidden =
       !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
@@ -238,8 +236,8 @@ final class CanvasContainer: UIView {
         input.accessibilityValue = configuration.desktopDescription
       #endif
     }
-    if configuration.preferredTouchMode != self.configuration.preferredTouchMode {
-      setNeedsLayout()
+    if configuration.touchMode != self.configuration.touchMode {
+      input.mode = configuration.touchMode == .trackpad ? .desktopTrackpad : .direct
     }
     if configuration.menuOpen && !self.configuration.menuOpen && keyboard.isFirstResponder {
       keyboard.releasePressedKeys()

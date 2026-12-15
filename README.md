@@ -30,7 +30,9 @@ High Performance is the default for Mac connections. It requires a Mac with Appl
 
 Swipe in from the right edge to open the session drawer. In VoiceOver, choose the **Session controls** action. In laptop posture the keyboard opens automatically below the desktop. Choose **Trackpad** in the drawer to move the pointer, or **Keyboard** to resume typing. With the panes side by side, the second pane acts as a trackpad.
 
-In undivided landscape the desktop itself is a trackpad. Slide one finger to move the Mac pointer, lift to leave it in place, and tap anywhere to click there. To reveal the window buttons in a full-screen Mac app, slide the pointer to the top edge near the left and leave it there. Move onto the green button and tap. The drawer offers **Use direct touch** and **Use trackpad**. An explicit choice is remembered for undivided screens. Portrait starts in direct touch until you choose a mode.
+The desktop acts as a trackpad in portrait, landscape and laptop posture. Slide one finger to move the Mac pointer. Lift and start another stroke anywhere to keep moving from the same spot. Tap anywhere to click at the pointer. For direct touch, choose **Use direct touch** in the drawer. **Use screen as trackpad** switches back. Your choice carries across rotations, folds and connections.
+
+To reveal the window buttons in a full-screen Mac app, move the pointer to the top edge near the left and leave it there. Move onto the green button and tap.
 
 | Action | With direct touch | On the trackpad |
 | --- | --- | --- |

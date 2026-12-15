@@ -257,8 +257,16 @@ final class DesktopInteractionTests: XCTestCase {
     tapDisconnect(in: app)
   }
 
-  /// Run ClickTarget --trackpad on the Mac with the phone open flat in landscape.
+  /// Run ClickTarget --trackpad on the Mac with the phone open flat.
   func testFullScreenTrackpadMovesAndClicksAtThePointer() throws {
+    try checkFullScreenTrackpad(in: .landscapeLeft)
+  }
+
+  func testPortraitTrackpadMovesAndClicksAtThePointer() throws {
+    try checkFullScreenTrackpad(in: .portrait)
+  }
+
+  private func checkFullScreenTrackpad(in orientation: UIDeviceOrientation) throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_TRACKPAD"] == "1")
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -268,23 +276,26 @@ final class DesktopInteractionTests: XCTestCase {
     let surface = app.descendants(matching: .any)["remote-input-surface"]
     XCTAssertTrue(surface.waitForExistence(timeout: 15))
     let frame = surface.frame
-    XCTAssertGreaterThan(frame.width, frame.height)
+    XCTAssertEqual(frame.width > frame.height, orientation.isLandscape)
     XCTAssertEqual(surface.label, "Trackpad")
     let before = try marker(in: app, clicked: false, pointerFixture: true)
     let finger = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.55))
     let delta: CGFloat = before.point.x <= frame.midX ? 90 : -90
     finger.press(forDuration: 0, thenDragTo: finger.withOffset(CGVector(dx: delta, dy: 0)))
-    let after = try marker(
+    _ = try marker(
       in: app, clicked: false, rightOf: delta > 0 ? before.point.x + 15 : nil,
       leftOf: delta < 0 ? before.point.x - 15 : nil, pointerFixture: true)
-    surface.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.28)).tap()
-    _ = try marker(in: app, clicked: true, near: after.point, pointerFixture: true)
+    let nextFinger = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.25))
+    nextFinger.press(forDuration: 0, thenDragTo: nextFinger.withOffset(CGVector(dx: -delta, dy: 0)))
+    let returned = try marker(in: app, clicked: false, near: before.point, pointerFixture: true)
+    surface.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.78)).tap()
+    _ = try marker(in: app, clicked: true, near: returned.point, pointerFixture: true)
     try revealControls(in: app)
     app.buttons["Use direct touch"].tap()
     XCTAssertEqual(surface.label, "Remote desktop")
     XCTAssertEqual(surface.frame, frame)
     try revealControls(in: app)
-    app.buttons["Use trackpad"].tap()
+    app.buttons["Use screen as trackpad"].tap()
     XCTAssertEqual(surface.label, "Trackpad")
     XCTAssertEqual(surface.frame, frame)
     try revealControls(in: app)
@@ -1203,22 +1214,27 @@ final class DesktopInteractionTests: XCTestCase {
     let pointerRegion = pointerFixture ? surface.frame : nil
     let visible = NSPredicate { _, _ in
       MainActor.assumeIsolated {
-        let image = XCUIScreen.main.screenshot().image
-        for state in clicked.map({ [$0] }) ?? [false, true] {
-          if let point = Self.findMarker(image, clicked: state, pointerRegion: pointerRegion) {
-            lastCandidate = point
-            if let rightOf, point.x < rightOf { continue }
-            if let leftOf, point.x > leftOf { continue }
-            if let above, point.y > above { continue }
-            if let below, point.y < below { continue }
-            if let destination,
-              abs(point.x - destination.x) > 6 || abs(point.y - destination.y) > 6
-            {
-              continue
+        // The cover display can remain the main screen while the fixture is on the inner display.
+        let screens = pointerFixture ? XCUIScreen.screens : [.main]
+        for screen in screens {
+          let image = screen.screenshot().image
+          for state in clicked.map({ [$0] }) ?? [false, true] {
+            if let point = Self.findMarker(image, clicked: state, pointerRegion: pointerRegion) {
+              lastCandidate = point
+              if let rightOf, point.x < rightOf { continue }
+              if let leftOf, point.x > leftOf { continue }
+              if let above, point.y > above { continue }
+              if let below, point.y < below { continue }
+              if let destination,
+                abs(point.x - destination.x) > 6 || abs(point.y - destination.y) > 6
+              {
+                continue
+              }
+              match = (point, state)
+              break
             }
-            match = (point, state)
-            break
           }
+          if match != nil { break }
         }
         return match != nil
       }

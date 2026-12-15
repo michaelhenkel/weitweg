@@ -2,6 +2,10 @@ import CoreGraphics
 import Foundation
 import Observation
 
+enum DesktopTouchMode: String {
+  case trackpad, direct
+}
+
 @MainActor @Observable
 final class SessionPreferences {
   private enum Key {
@@ -12,8 +16,8 @@ final class SessionPreferences {
     static let fps = "remote.showFPS"
   }
   private let defaults: UserDefaults
-  var touchMode: DesktopTouchMode? {
-    didSet { defaults.set(touchMode?.rawValue, forKey: Key.touchMode) }
+  var touchMode: DesktopTouchMode {
+    didSet { defaults.set(touchMode.rawValue, forKey: Key.touchMode) }
   }
   var audioMuted: Bool { didSet { defaults.set(audioMuted, forKey: Key.mute) } }
   var zoom: CGFloat { didSet { defaults.set(zoom, forKey: Key.zoom) } }
@@ -56,7 +60,8 @@ final class SessionPreferences {
     {
       displayRecord = record
     }
-    touchMode = defaults.string(forKey: Key.touchMode).flatMap(DesktopTouchMode.init(rawValue:))
+    touchMode =
+      defaults.string(forKey: Key.touchMode).flatMap(DesktopTouchMode.init(rawValue:)) ?? .trackpad
     audioMuted = defaults.bool(forKey: Key.mute)
     let stored = CGFloat(defaults.double(forKey: Key.zoom))
     zoom = DesktopPane.supportedZoom.contains(stored) ? stored : 1

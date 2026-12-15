@@ -197,28 +197,40 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
-  func testTrackpadDefaultsToUndividedLandscapeAndRemembersExplicitChoices() throws {
-    let landscape = CGRect(x: 0, y: 0, width: 950, height: 660)
-    let portrait = CGRect(x: 0, y: 0, width: 660, height: 950)
-    let horizontalHinge = CGRect(x: 0, y: 320, width: 950, height: 12)
-    let verticalHinge = CGRect(x: 445, y: 0, width: 12, height: 660)
+  func testScreenDefaultsToTrackpadAndRestoresTheSavedTouchMode() throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
-    let preferences = SessionPreferences(defaults: defaults)
-    XCTAssertNil(preferences.touchMode)
-    XCTAssertEqual(
-      DesktopTouchMode.undivided(in: landscape, division: nil, preferred: nil), .trackpad)
-    XCTAssertEqual(DesktopTouchMode.undivided(in: portrait, division: nil, preferred: nil), .direct)
+    XCTAssertEqual(SessionPreferences(defaults: defaults).touchMode, .trackpad)
     for mode in [DesktopTouchMode.direct, .trackpad] {
-      preferences.touchMode = mode
-      let stored = SessionPreferences(defaults: defaults).touchMode
-      XCTAssertEqual(
-        DesktopTouchMode.undivided(in: landscape, division: nil, preferred: stored), mode)
-      XCTAssertEqual(
-        DesktopTouchMode.undivided(in: portrait, division: nil, preferred: stored), mode)
-      for hinge in [verticalHinge, horizontalHinge] {
-        XCTAssertNil(DesktopTouchMode.undivided(in: landscape, division: hinge, preferred: stored))
+      SessionPreferences(defaults: defaults).touchMode = mode
+      XCTAssertEqual(SessionPreferences(defaults: defaults).touchMode, mode)
+    }
+  }
+
+  @MainActor
+  func testScreenInputModeAppliesImmediatelyAndSurvivesLayout() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let session = SessionModel(store: ProfileStore(suiteName: name), defaults: defaults)
+    let canvas = CanvasContainer(
+      session: session, configuration: CanvasConfiguration(session: session))
+    let surfaces = canvas.subviews.compactMap { $0 as? InputSurface }
+    let screen = try XCTUnwrap(
+      surfaces.first { $0.accessibilityIdentifier == "remote-input-surface" })
+    let pad = try XCTUnwrap(surfaces.first { $0.accessibilityIdentifier == "remote-trackpad" })
+    XCTAssertEqual(screen.mode, .desktopTrackpad)
+    for mode in [DesktopTouchMode.direct, .trackpad] {
+      session.desktopTouchMode = mode
+      canvas.update(configuration: CanvasConfiguration(session: session))
+      let expected: InputSurface.Mode = mode == .direct ? .direct : .desktopTrackpad
+      XCTAssertEqual(screen.mode, expected)
+      for size in [CGSize(width: 360, height: 640), CGSize(width: 640, height: 360)] {
+        canvas.frame.size = size
+        canvas.layoutIfNeeded()
+        XCTAssertEqual(screen.mode, expected)
+        XCTAssertEqual(pad.mode, .separateTrackpad)
       }
     }
   }

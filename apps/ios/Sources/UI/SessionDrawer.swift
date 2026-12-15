@@ -3,7 +3,6 @@ import SwiftUI
 struct SessionDrawer: View {
   @Bindable var session: SessionModel
   @Binding var columns: NavigationSplitViewVisibility
-  let desktopTouchMode: DesktopTouchMode?
   @State private var page: Page = .session
   @Environment(\.dynamicTypeSize) private var typeSize
   @AccessibilityFocusState private var titleFocused: Bool
@@ -187,16 +186,6 @@ struct SessionDrawer: View {
           .fixedSize(horizontal: false, vertical: true)
           .padding(.vertical, 4)
       } else {
-        if let desktopTouchMode {
-          Button(
-            desktopTouchMode == .trackpad ? "Use direct touch" : "Use trackpad",
-            systemImage: desktopTouchMode == .trackpad
-              ? "hand.point.up.left" : "rectangle.and.hand.point.up.left"
-          ) {
-            session.preferredTouchMode = desktopTouchMode == .trackpad ? .direct : .trackpad
-            session.controlsVisible = false
-          }
-        }
         Button(session.showKeyboard ? "Hide keyboard" : "Keyboard", systemImage: "keyboard") {
           session.toggleKeyboard()
           session.controlsVisible = false
@@ -204,6 +193,14 @@ struct SessionDrawer: View {
       }
       if session.laptopInput != nil {
         ArrowKeyRow(includesReturn: true, press: session.sendKeystroke)
+      }
+      Button(
+        session.desktopTouchMode == .trackpad ? "Use direct touch" : "Use screen as trackpad",
+        systemImage: session.desktopTouchMode == .trackpad
+          ? "hand.point.up.left" : "rectangle.and.hand.point.up.left"
+      ) {
+        session.desktopTouchMode = session.desktopTouchMode == .trackpad ? .direct : .trackpad
+        session.controlsVisible = false
       }
       if session.profile?.usesMacMedia == true {
         Toggle(isOn: Binding(get: { !session.audioMuted }, set: { session.setAudioMuted(!$0) })) {
@@ -356,7 +353,7 @@ struct SessionDrawer: View {
   }
 
   @ViewBuilder private var gestures: some View {
-    Section("Desktop") {
+    Section("Direct touch") {
       gesture("Click", "Tap")
       gesture("Scroll", "Swipe with two fingers")
       gesture("Move a window", "Hold its title bar, then drag")

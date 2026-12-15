@@ -91,6 +91,9 @@
     "Desktop zoom" : {
 
     },
+    "Direct touch" : {
+
+    },
     "Disconnect" : {
 
     },
@@ -415,7 +418,7 @@
     "Use direct touch" : {
 
     },
-    "Use trackpad" : {
+    "Use screen as trackpad" : {
 
     },
     "Use Standard mode" : {

@@ -1,5 +1,15 @@
 # Weitweg engineering review
 
+## Screen trackpad in portrait and folded layouts
+
+| Changed area | Rules | Review |
+| --- | --- | --- |
+| Session preferences, canvas, viewport and drawer | R1, R7–10, R13 | The canvas and drawer use the same saved input mode. Desktop geometry only determines where input is received. With no saved preference the screen uses relative input. An explicit direct-touch selection survives the update. The dedicated input pane stays a trackpad. |
+| Gesture tests, accessibility strings, README and user guide | R8–12 | The full-screen tests perform two button-up strokes from different touch origins and a tap at a third location. They identify the fixture on the active display, including when XCTest lists the cover display first. Both input choices remain available through the drawer. |
+| Release metadata | R5, R11–12 | The signed device archive and distribution IPA contain version 1.0 (30) and the existing bundle ID. |
+
+The Duo simulator passed all 59 default tests and both trackpad interaction tests in portrait and landscape. A separate portrait run against a loopback TLS server verified button-up movement on both strokes and one click at the final pointer coordinates. The Rust workspace passed 80 tests with two ignored. Formatting and Clippy passed. The dependency audit reported the existing unmaintained-package advisories for `basic-toml` and `pin-utils`. Xcode could not install the archive on the physical Duo because its device services were unavailable.
+
 ## Release bundle identifier
 
 | Changes reviewed | Rules | Verification |

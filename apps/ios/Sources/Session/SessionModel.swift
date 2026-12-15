@@ -53,7 +53,7 @@ final class SessionModel: DesktopDisplayHost {
   private(set) var notice: String?
   var trustFingerprint: String?
   var showKeyboard = false
-  var preferredTouchMode: DesktopTouchMode? {
+  var desktopTouchMode: DesktopTouchMode {
     get { preferences.touchMode }
     set { preferences.touchMode = newValue }
   }
