@@ -21,15 +21,12 @@ subtle.workspace = true
 socket2.workspace = true
 des.workspace = true
 flate2.workspace = true
-reqwest.workspace = true
-roxmltree.workspace = true
 rustls.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-util = { workspace = true, features = ["rt", "codec", "io", "io-util"] }
 tracing.workspace = true
-url.workspace = true
 webpki-roots.workspace = true
 zeroize.workspace = true
 

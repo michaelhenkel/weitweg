@@ -10,7 +10,6 @@ mod apple;
 mod apple_display;
 mod coverage;
 mod decode;
-pub mod discovery;
 mod input;
 mod media;
 mod protocol;

@@ -12,7 +12,7 @@ Requires iOS 27.1 or later.
 2. In Weitweg, allow local network access and select the Mac under **Nearby**. To enter a hostname or IP address yourself, tap **Add computer**.
 3. Enter your Mac username and password, then tap **Connect**. On the first connection, verify the Mac’s key fingerprint and choose **Trust and connect**. The Mac now appears under **Saved**.
 
-Bonjour finds computers on the local network. Builds with UPnP discovery also offer **Find more computers** for servers that advertise the UPnP Remote UI service.
+**Nearby** lists computers that advertise Screen Sharing or VNC through Bonjour.
 
 Away from home, connect both devices to the same Tailscale network. Enter the Mac’s MagicDNS name or Tailscale address under **Computer address**. Screen Sharing uses TCP port 5900 by default.
 
@@ -72,13 +72,13 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 open apps/ios/Weitweg.xcodeproj
 ```
 
-Select the **Weitweg** scheme and your signing team. For Bonjour discovery on a device, choose the **Bonjour** build configuration. The **Debug** and **Release** configurations also include UPnP and require a provisioning profile with the multicast entitlement.
+Select the **Weitweg** scheme and your signing team. Use **Product → Archive** to build the Release configuration for distribution.
 
 | Source | Responsibility |
 | --- | --- |
-| [vnc-core](crates/vnc-core) | Rust and Tokio session handling, RFB, authentication, discovery, media transport and input |
+| [vnc-core](crates/vnc-core) | Rust and Tokio session handling, RFB, authentication, media transport and input |
 | [vnc-ffi](crates/vnc-ffi) | UniFFI API and Swift binding generation |
-| [iOS app](apps/ios) | SwiftUI, Metal rendering, VideoToolbox decoding, audio playback, input and Keychain storage |
+| [iOS app](apps/ios) | Bonjour discovery, SwiftUI, Metal rendering, VideoToolbox decoding, audio playback, input and Keychain storage |
 | [Apple media schema](proto/apple) | Protobuf messages for negotiating native Mac media |
 
 ```sh

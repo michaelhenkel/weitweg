@@ -6,12 +6,9 @@ struct RootView: View {
   @State private var browser = BonjourBrowser()
   @State private var session: SessionModel
   @State private var profiles: [ComputerProfile] = []
-  @State private var upnpComputers: [ComputerProfile] = []
   @State private var selection: UUID?
   @State private var columns = NavigationSplitViewVisibility.automatic
   @State private var editing: ComputerProfile?
-  @State private var searching = false
-  @State private var searchTask: Task<Void, Never>?
   @State private var error: SessionFailure?
   private let store: ProfileStore
 
@@ -50,17 +47,6 @@ struct RootView: View {
           }
           if let failure = browser.error {
             Text(SessionFailure.setup(failure).message).foregroundStyle(.secondary)
-          }
-          if BuildConfiguration.supportsUPnP {
-            Button {
-              searchUPnP()
-            } label: {
-              if searching {
-                ProgressView("Searching…")
-              } else {
-                Label("Find more computers", systemImage: "magnifyingglass")
-              }
-            }.disabled(searching)
           }
         }
       }
@@ -138,7 +124,6 @@ struct RootView: View {
       session.setViewerVisible(phase == .active)
       if phase == .background {
         browser.stop()
-        searchTask?.cancel()
       }
       if phase == .active {
         browser.start()
@@ -148,7 +133,7 @@ struct RootView: View {
 
   private var nearby: [ComputerProfile] {
     var seen = Set<String>()
-    return (browser.computers + upnpComputers).filter { profile in
+    return browser.computers.filter { profile in
       !profiles.contains { $0.host == profile.host && $0.port == profile.port }
         && seen.insert("\(profile.host):\(profile.port)").inserted
     }
@@ -175,35 +160,6 @@ struct RootView: View {
           selection = nil
         }
       } catch { self.error = SessionFailure(error) }
-    }
-  }
-
-  private func searchUPnP() {
-    searching = true
-    searchTask = Task {
-      defer { searching = false }
-      do {
-        let discovery = try await Task.detached { try Discovery() }.value
-        let search = try discovery.startUpnp()
-        upnpComputers = []
-        try await withTaskCancellationHandler {
-          while let computer = try await search.nextComputer() {
-            try Task.checkCancellation()
-            upnpComputers.append(
-              ComputerProfile(name: computer.name, host: computer.host, port: computer.port))
-          }
-        } onCancel: {
-          search.cancel()
-        }
-      } catch {
-        if !Task.isCancelled {
-          if case Failure.Timeout = error {
-            self.error = .setup(.discoveryTimedOut)
-          } else {
-            self.error = .setup(.discoveryFailed)
-          }
-        }
-      }
     }
   }
 }

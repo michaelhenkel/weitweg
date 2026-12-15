@@ -39,8 +39,6 @@ pub enum Error {
     Worker,
     #[error("The network operation failed.")]
     Network(#[source] std::io::Error),
-    #[error("Remote desktop discovery failed.")]
-    Discovery,
 }
 
 impl From<std::io::Error> for Error {
@@ -75,8 +73,7 @@ impl Error {
             | Self::MediaUnavailable
             | Self::MediaInUse
             | Self::Backpressure
-            | Self::Worker
-            | Self::Discovery => false,
+            | Self::Worker => false,
         }
     }
 }

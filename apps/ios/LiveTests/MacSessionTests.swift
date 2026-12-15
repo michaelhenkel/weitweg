@@ -18,6 +18,28 @@ final class MacSessionTests: XCTestCase {
   }
 
   @MainActor
+  func testBonjourResolvesMacScreenSharing() async throws {
+    guard let hostname = ProcessInfo.processInfo.environment["REMOTE_TEST_BONJOUR_HOST"],
+      !hostname.isEmpty
+    else { throw XCTSkip("Set REMOTE_TEST_BONJOUR_HOST to the Mac’s .local hostname.") }
+
+    let browser = BonjourBrowser()
+    browser.start()
+    defer { browser.stop() }
+    let resolved = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          browser.error != nil
+            || browser.computers.contains {
+              $0.host.caseInsensitiveCompare(hostname) == .orderedSame && $0.port == 5900
+            }
+        }
+      }, object: nil)
+    await fulfillment(of: [resolved], timeout: 15)
+    XCTAssertNil(browser.error)
+  }
+
+  @MainActor
   func testVisibleDesktopOnThreeConsecutiveConnections() async throws {
     let configuration = try await savedMac()
     for attempt in 1...3 {

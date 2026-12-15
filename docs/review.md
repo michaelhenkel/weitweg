@@ -1,5 +1,15 @@
 # Weitweg engineering review
 
+## Bonjour discovery in every build
+
+| Changes reviewed | Rules | Verification |
+| --- | --- | --- |
+| Rust core, UniFFI, Cargo manifests and lockfile | R1–6, R12–13 | Removed the SSDP and SOAP implementation, its discovery objects and error, and its HTTP, URL and XML dependencies. Regenerated both iOS libraries and the Swift bindings. The lockfile dropped 47 package versions. |
+| Computer list, application entry point, error messages and string catalog | R8–10, R12 | Nearby uses the Bonjour browser. The manual search action and its cancellation, progress and error states were removed. Saved computers and Add computer still use the same profile store and connection editor. |
+| XcodeGen settings, entitlements, live discovery test and guides | R5, R8, R11–12 | Debug and Release use the same discovery path. Live tests retain Swift optimization. The signed Release archive declares `_rfb._tcp` and carries no multicast entitlement. The new live test checks the hostname and port returned by the app’s Bonjour browser against a Mac running Screen Sharing. |
+
+The app suite passed 59 tests on the physical Duo and 58 on the simulator. Each also passed the live Bonjour test. The Rust workspace passed 80 tests with two ignored. Formatting and Clippy passed. The dependency audit reported its two existing unmaintained-package advisories. Xcode archived version 1.0 (29) with the standard Release settings. App Store export still requires a distribution provisioning profile for the bundle identifier.
+
 ## Keyboard dismissal after a Mac mode substitution
 
 At 314% zoom the flat Duo requested a 908 × 362 logical desktop above the keyboard. Screen Sharing chose 800 × 600. Weitweg could keep waiting for the requested dimensions until its eight-second deadline, delaying a subsequent request to expand. A 400% run accepted 714 × 286 and did not reproduce that fault.

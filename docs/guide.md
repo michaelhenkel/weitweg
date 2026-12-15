@@ -151,7 +151,6 @@ See [Apple’s background lifecycle guide](https://developer.apple.com/documenta
 | Local view | Uniform aspect fill, anchored pinch zoom, pan and shared pointer mapping. The settings slider adjusts the negotiated display when matching is enabled. |
 | Clipboard | User-initiated sending and copying of classic RFB Latin-1 text; unsupported characters are rejected visibly |
 | Bonjour | Native `_rfb._tcp` browsing and resolution; confirmed against the local Mac |
-| UPnP | SSDP RemoteUIServer discovery and GetCompatibleUIs; no router port mapping; full build only |
 | Fold layout | Local view geometry and UIKit division reserved regions; desktop and a relative trackpad occupy separate regions |
 | Switching apps | Retain the authenticated desktop and zoom. Release held keys and buttons and pause sound and drawing. Request a fresh picture on return. |
 
@@ -186,11 +185,7 @@ and chain against the bundled Mozilla roots and the CA imported for that compute
 not passwords, desktop pixels, clipboard contents, or server-provided strings.
 Deleting a saved computer also removes its password and identity pin.
 
-Discovery is untrusted. UPnP HTTP metadata requests are limited to the private
-or link-local IP that sent the SSDP response, with redirects and proxies disabled.
-SOAP control endpoints must have the same origin. Each listed VNC endpoint must
-use the responding device’s literal IP address. Documents and results are
-bounded. Discovery never authenticates, connects a desktop, or changes a router.
+Bonjour supplies a name, host and port. Selecting a nearby computer opens the connection editor. The same server identity checks apply to discovered and manually entered addresses.
 
 A complete Standard-mode replacement can require a 64 MiB framebuffer and a second 64 MiB snapshot at the 16,777,216-pixel limit. Compressed input, pending patches and GPU upload storage have separate lifetimes. The peer’s partial-message deadline counts reads from the authenticated stream. Waiting for the renderer to consume a patch uses the local event queue.
 

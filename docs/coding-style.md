@@ -28,7 +28,7 @@ not replace the review.
    encryption. Store saved credentials and pinned identities in Keychain.
    Do not log credentials, desktop pixels, clipboard contents, or server strings.
    Discovery is untrusted metadata, never authorization. Do not open router ports.
-6. **Protocol.** Implement published RFB and UPnP wire formats. Cite the primary
+6. **Protocol.** Implement the published RFB wire formats. Cite the primary
    interoperability reference for Apple's undocumented extensions. Advertise only
    implemented encodings and extensions. Keep compression streams per connection.
    Select the Mac wire format before its first framebuffer request and verify
@@ -111,4 +111,3 @@ not replace the review.
 - [Settings](https://developer.apple.com/design/human-interface-guidelines/settings)
 - [Local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - [RFB protocol](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst)
-- [UPnP Remote UI service](https://upnp.org/specs/rui/UPnP-rui-RemoteUIServer-v1-Service.pdf)

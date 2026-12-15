@@ -85,7 +85,7 @@ xcodebuild -project apps/ios/Weitweg.xcodeproj -scheme WeitwegInteraction \
   -only-testing:WeitwegInteractionTests/DesktopInteractionTests/testKeyboardArrowsMoveTheMacCaret test
 ```
 
-For a native session case, use `-scheme WeitwegLive` and, for example, `-only-testing:WeitwegLiveTests/MacSessionTests/testLostVideoBootstrapRecoversOnOriginalConnection`. That case checks that media recovers on the existing connection. For instrumented interaction cases, use `-scheme WeitwegMeasurement`; for instrumented playback unit tests, use `-scheme Weitweg -configuration Measurement`. Both compile the app with `REMOTE_MEASUREMENT`. The regular interaction and live schemes use the Bonjour configuration. A simulator destination can run software-only cases. Physical presentation timing, external touch and hinge tests require their respective fixtures.
+For a native session case, use `-scheme WeitwegLive` and, for example, `-only-testing:WeitwegLiveTests/MacSessionTests/testLostVideoBootstrapRecoversOnOriginalConnection`. That case checks that media recovers on the existing connection. For instrumented interaction cases, use `-scheme WeitwegMeasurement`; for instrumented playback unit tests, use `-scheme Weitweg -configuration Measurement`. Both compile the app with `REMOTE_MEASUREMENT`. The regular interaction and live schemes use the optimized Live configuration. A simulator destination can run software-only cases. Physical presentation timing, external touch and hinge tests require their respective fixtures.
 
 ### XCTest runner settings
 
@@ -94,6 +94,7 @@ The names in the table are the names XCTest reads. In a shell, prepend `TEST_RUN
 | Setting | Case, setup and effect |
 | --- | --- |
 | `REMOTE_TEST_HOST` | Selects the saved Mac. Native session tests require exactly one matching pinned Apple profile. Interaction tests match the saved row’s visible label and otherwise take the first row. Use a single test profile on the test installation. |
+| `REMOTE_TEST_BONJOUR_HOST` | The Mac’s Bonjour hostname, including `.local`. With Screen Sharing enabled on the same LAN, `testBonjourResolvesMacScreenSharing` checks that the app discovers its hostname and port without signing in. |
 | `REMOTE_TEST_PROFILE_DATA` | Simulator-only profile metadata override for interaction cases that call the profile setup helper. Its value is the hex representation of the saved `remote.computers` preference data. It supplies neither credentials nor a pin. Saving a profile in the app works without this override. |
 | `REMOTE_TEST_LAPTOP` | In the session-drawer test, require laptop posture. Set the hinge horizontally, half-open, before starting. |
 | `REMOTE_TEST_TRACKPAD` | Enables the undivided landscape trackpad case and adds movement and click checks to the laptop case. Run ClickTarget with `--trackpad`. |

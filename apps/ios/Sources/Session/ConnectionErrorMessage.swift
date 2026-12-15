@@ -30,8 +30,6 @@ enum SetupFailure: Error, Equatable {
   case vncPassword
   case credentials
   case certificateImport
-  case discoveryTimedOut
-  case discoveryFailed
   case localNetworkDenied
   case bonjourStopped
 }
@@ -44,8 +42,6 @@ extension SetupFailure: LocalizedError {
     case .credentials: String(localized: "Check the username and password for this connection.")
     case .certificateImport:
       String(localized: "The certificate could not be imported. Choose a PEM certificate file.")
-    case .discoveryTimedOut: String(localized: "The search timed out.")
-    case .discoveryFailed: String(localized: "The network search could not finish.")
     case .localNetworkDenied:
       String(localized: "Allow local network access in Settings to find nearby computers.")
     case .bonjourStopped: String(localized: "The search for nearby computers stopped.")
@@ -108,7 +104,6 @@ extension Failure {
       case .Backpressure: "The computer is catching up. Repeat the last input."
       case .Limit: "The remote desktop exceeds the supported size."
       case .InvalidMessage: "The computer sent an invalid message."
-      case .Discovery: "Computer discovery failed."
       case .Worker, .Busy: "The connection could not continue. Reconnect to try again."
       }
     return String(localized: message)

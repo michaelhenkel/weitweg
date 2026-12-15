@@ -127,7 +127,6 @@ pub enum Failure {
     Backpressure,
     Worker,
     Network,
-    Discovery,
     Busy,
     MediaInUse,
     InvalidCommand,
@@ -163,7 +162,6 @@ impl From<error::Error> for Failure {
             error::Error::Backpressure => Self::Backpressure,
             error::Error::Worker => Self::Worker,
             error::Error::Network(_) => Self::Network,
-            error::Error::Discovery => Self::Discovery,
         }
     }
 }
@@ -345,13 +343,6 @@ pub enum ScrollPhase {
     Changed,
     Ended,
     Cancelled,
-}
-
-#[derive(uniffi::Record)]
-pub struct Computer {
-    pub name: String,
-    pub host: String,
-    pub port: u16,
 }
 
 type ReceiverSlot<T> = Arc<Mutex<Option<mpsc::Receiver<T>>>>;
@@ -604,82 +595,6 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         self.session.disconnect();
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
-        }
-    }
-}
-
-#[derive(uniffi::Object)]
-pub struct Discovery {
-    runtime: Option<Runtime>,
-}
-
-#[uniffi::export]
-impl Discovery {
-    #[uniffi::constructor]
-    pub fn new() -> Result<Arc<Self>, Failure> {
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .thread_name("remote-discovery")
-            .build()
-            .map_err(|_| Failure::Worker)?;
-        Ok(Arc::new(Self {
-            runtime: Some(runtime),
-        }))
-    }
-
-    pub fn start_upnp(self: Arc<Self>) -> Result<Arc<DiscoverySearch>, Failure> {
-        let runtime = self.runtime.as_ref().ok_or(Failure::Worker)?;
-        // At most 64 discovered endpoints and one terminal error.
-        let (tx, rx) = mpsc::channel(65);
-        let task = runtime.spawn(async move {
-            let result = vnc_core::discovery::search(|c| {
-                let _ = tx.try_send(Ok(Computer {
-                    name: c.name,
-                    host: c.host,
-                    port: c.port,
-                }));
-            })
-            .await;
-            if let Err(error) = result {
-                let _ = tx.send(Err(error.into())).await;
-            }
-        });
-        Ok(Arc::new(DiscoverySearch {
-            _discovery: self,
-            results: Arc::new(Mutex::new(Some(rx))),
-            task,
-        }))
-    }
-}
-
-#[derive(uniffi::Object)]
-pub struct DiscoverySearch {
-    _discovery: Arc<Discovery>,
-    results: ReceiverSlot<Result<Computer, Failure>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-#[uniffi::export]
-impl DiscoverySearch {
-    pub async fn next_computer(&self) -> Result<Option<Computer>, Failure> {
-        receive_next(&self.results).await?.transpose()
-    }
-    pub fn cancel(&self) {
-        self.task.abort();
-    }
-}
-
-impl Drop for DiscoverySearch {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-impl Drop for Discovery {
-    fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
         }
