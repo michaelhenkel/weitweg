@@ -192,3 +192,11 @@ The release configuration and the signed Bonjour configuration built for iOS. In
 Reviewed the connection instructions, session modes, input controls and display behavior against the Rust core, Swift views and XcodeGen configuration (rules 5–14). The README distinguishes a local pinch from a remote resize, identifies which mode carries audio, and defines the endpoints of the frame timing measurement. Apple’s Screen Sharing guide supplies the host and UDP requirements.
 
 Checked the README’s links, section anchor, icon, tables and shell examples. The documented build script generated the bindings, XCFramework and Xcode project. Rust formatting and Clippy passed, as did 70 Rust tests and 41 unit tests on the Duo simulator. The unsigned iOS Release build succeeded. This documentation change did not include a live session on physical hardware.
+
+## iPhone Duo README gallery
+
+Reviewed the gallery against rules 5, 8, 9, 11 and 12. The stills and edited recording show Weitweg build 35 connected to macOS Screen Sharing in the iPhone Duo simulator. The Mac was displaying this repository in Xcode. The three device views at the top are from Device Hub.
+
+Checked the folded and unfolded displays in portrait and landscape, the vertical-hinge trackpad, the horizontal-hinge keyboard and trackpad, and the flat landscape keyboard. Switching the lower pane between keyboard and trackpad preserved the upper desktop size. Pauses are shortened in the recording. It illustrates layout and input changes and provides no hardware timing measurement.
+
+Reviewed the public images and recording for unrelated windows, saved computers and identifying information. Checked the README links, still image dimensions, animated preview and H.264 playback. Rust formatting and Clippy passed. The Rust suite passed 80 tests with two ignored, and all 62 iOS unit tests passed in the Duo simulator. Xcode reported its App Intents metadata notice and a simulator build-number parsing diagnostic. This change contains documentation and media only.

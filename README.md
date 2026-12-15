@@ -2,13 +2,39 @@
 
 # Weitweg Remote Desktop
 
-Use your Mac from an iPhone or iPad. Weitweg connects to the Screen Sharing service built into macOS. On iPhone Duo, you can unfold the screen for a full desktop or fold it like a laptop to type below the hinge. Weitweg also connects to other computers running an encrypted VNC server.
+Use your Mac from an iPhone or iPad with the Screen Sharing service built into macOS. Weitweg also connects to computers running an encrypted VNC server.
 
 [Connect to your Mac](#connect-to-your-mac) · [Touch controls](#touch-controls) · [Support](https://michaelhenkel.github.io/weitweg/support/) · [Privacy](https://michaelhenkel.github.io/weitweg/)
 
-<img src="docs/screenshots/tablet-desktop.png" width="660" alt="Weitweg on iPad displaying a remote document about the Point Reyes lighthouse.">
+## iPhone Duo
 
-*Reading a remote document on iPad. Swipe in from the right edge whenever you need the session controls.*
+[![The same Xcode project on the folded Duo, on the wide unfolded display, and above the keyboard in laptop posture.](docs/screenshots/duo-postures.jpg)](https://michaelhenkel.github.io/weitweg/screenshots/duo-walkthrough.mp4)
+
+**[Watch the Duo fold, rotate and switch input panes](https://michaelhenkel.github.io/weitweg/screenshots/duo-walkthrough.mp4)**
+
+The recording follows one Screen Sharing session between the iPhone Duo simulator and a Mac running Xcode. Turn the folded phone to work on the cover, then unfold it for the larger desktop. Fold it partway with the hinge upright to point with the right half. Turn the hinge horizontal to type below the desktop.
+
+<details>
+<summary>Play the orientation walkthrough here</summary>
+
+![A recorded Mac session moves from the cover to the unfolded desktop, rotates into book and laptop postures, and switches between the keyboard and trackpad.](docs/screenshots/duo-walkthrough.gif)
+
+</details>
+
+Select a screenshot to see the desktop at a larger size.
+
+| | Portrait | Landscape |
+| --- | :---: | :---: |
+| **Folded** | [<img src="docs/screenshots/duo-cover-portrait.jpg" width="180" alt="Xcode fills the tall cover display.">](docs/screenshots/duo-cover-portrait.jpg) | [<img src="docs/screenshots/duo-cover-landscape.jpg" width="310" alt="The same Xcode window on the cover turned sideways.">](docs/screenshots/duo-cover-landscape.jpg) |
+| **Unfolded** | [<img src="docs/screenshots/duo-unfolded-portrait.jpg" width="180" alt="The inside display in portrait, with the project navigator alongside the source code.">](docs/screenshots/duo-unfolded-portrait.jpg) | [<img src="docs/screenshots/duo-unfolded-landscape.jpg" width="310" alt="The inside display in landscape, with more room across the editor.">](docs/screenshots/duo-unfolded-landscape.jpg) |
+
+| Book posture | Typing with the Duo flat |
+| :---: | :---: |
+| [<img src="docs/screenshots/duo-book-trackpad.jpg" width="310" alt="Xcode on the left and a trackpad on the right of the vertical hinge.">](docs/screenshots/duo-book-trackpad.jpg) | [<img src="docs/screenshots/duo-landscape-keyboard.jpg" width="310" alt="On the flat Duo, the Mac desktop sits above the split landscape keyboard and arrow keys.">](docs/screenshots/duo-landscape-keyboard.jpg) |
+
+| Laptop keyboard | Laptop trackpad |
+| :---: | :---: |
+| [<img src="docs/screenshots/duo-laptop-keyboard.jpg" width="210" alt="Xcode above the horizontal hinge and the keyboard below.">](docs/screenshots/duo-laptop-keyboard.jpg) | [<img src="docs/screenshots/duo-laptop-trackpad.jpg" width="210" alt="The same upper desktop with the lower half switched to a trackpad.">](docs/screenshots/duo-laptop-trackpad.jpg) |
 
 ## Connect to your Mac
 
@@ -34,15 +60,11 @@ The screen starts in trackpad mode. Slide a finger anywhere to move the pointer 
 
 To reach the window buttons in a full-screen Mac app, slide the pointer to the top-left edge and pause. When the buttons appear, move onto the green button and click.
 
-<img src="docs/screenshots/phone-controls.png" width="620" alt="An iPhone in landscape with the session drawer open beside the desktop. Keyboard, Use direct touch, Zoom and Display are visible.">
-
-*The session drawer gives you the keyboard, zoom, display settings and shortcuts. With VoiceOver, use the **Session controls** action.*
+Swipe in from the right edge for the keyboard, zoom, display settings and shortcuts. In laptop posture the controls open below the hinge. With VoiceOver, use the **Session controls** action. [View the laptop session controls](docs/screenshots/duo-laptop-controls.jpg)
 
 ## Keyboard and laptop posture
 
 Choose **Keyboard** in the drawer to type. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
-
-<img src="docs/screenshots/phone-keyboard.png" width="620" alt="A remote desktop above the landscape iPhone keyboard, with left, up, down and right arrow keys between them.">
 
 A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. A connected mouse supports right-click, drag and scroll.
 
