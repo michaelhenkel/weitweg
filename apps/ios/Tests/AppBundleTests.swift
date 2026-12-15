@@ -7,7 +7,7 @@ final class AppBundleTests: XCTestCase {
     let url = try XCTUnwrap(URLComponents(string: address))
     XCTAssertEqual(url.scheme, "https")
     XCTAssertEqual(url.host, "michaelhenkel.github.io")
-    XCTAssertEqual(url.path, "/weitweg-support/")
+    XCTAssertEqual(url.path, "/weitweg/")
   }
 
   func testInstalledNameIconAndLicenseResources() throws {

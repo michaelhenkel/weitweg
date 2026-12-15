@@ -1,69 +1,71 @@
-<p align="center"><img src="apps/ios/Assets.xcassets/AppIcon.appiconset/Weitweg.png" alt="Weitweg icon" width="104"></p>
+<p align="center"><img src="apps/ios/Assets.xcassets/AppIcon.appiconset/Weitweg.png" alt="" width="88"></p>
 
-# Weitweg
+# Weitweg Remote Desktop
 
-Weitweg is a remote desktop client for iPhone Duo. It uses built-in macOS Screen Sharing for the Mac desktop and stereo audio. Open the Duo flat to use the whole screen, or fold it like a laptop to put the desktop above the hinge and a keyboard or trackpad below. For other computers, Weitweg supports VNC over TLS or VeNCrypt.
+Use your Mac from an iPhone or iPad. Weitweg connects to the Screen Sharing service built into macOS. On iPhone Duo, you can unfold the screen for a full desktop or fold it like a laptop to type below the hinge. Weitweg also connects to other computers running an encrypted VNC server.
 
-Requires iOS 27.1 or later.
+[Connect to your Mac](#connect-to-your-mac) · [Touch controls](#touch-controls) · [Support](https://michaelhenkel.github.io/weitweg/support/) · [Privacy](https://michaelhenkel.github.io/weitweg/)
 
-## Connect to a Mac
+<img src="docs/screenshots/tablet-desktop.png" width="660" alt="Weitweg on iPad displaying a remote document about the Point Reyes lighthouse.">
 
-1. On the Mac, open **System Settings → General → Sharing**, turn on **Screen Sharing**, and give your Mac user account access.
-2. In Weitweg, allow local network access and select the Mac under **Nearby**. To enter a hostname or IP address yourself, tap **Add computer**.
-3. Enter your Mac username and password, then tap **Connect**. On the first connection, verify the Mac’s key fingerprint and choose **Trust and connect**. The Mac now appears under **Saved**.
+*Reading a remote document on iPad. Swipe in from the right edge whenever you need the session controls.*
 
-**Nearby** lists computers that advertise Screen Sharing or VNC through Bonjour.
+## Connect to your Mac
 
-Away from home, connect both devices to the same Tailscale network. Enter the Mac’s MagicDNS name or Tailscale address under **Computer address**. Screen Sharing uses TCP port 5900 by default.
+1. On the Mac, open **System Settings → General → Sharing**. Turn on **Screen Sharing** and give your Mac user account access.
+2. On the same network, open Weitweg and allow local network access. Select your Mac under **Nearby**. If it isn’t listed, choose **Add computer** and enter its hostname or IP address.
+3. Enter your **Mac username and password**, then tap **Connect**. On the first connection, verify the Mac’s key fingerprint before choosing **Trust and connect**. Next time, open the Mac under **Saved**.
 
-## Desktop and audio modes
+**Away from home?** Connect both devices to the same VPN. With Tailscale, use **Add computer** and enter the Mac’s MagicDNS name or Tailscale address. Nearby discovery uses Bonjour on the local network.
 
-| Connection | Desktop | Sound |
+Weitweg requires iOS or iPadOS 27.1 or later. An Apple silicon Mac running macOS Sonoma 14 or later supports High Performance screen sharing. [Apple’s screen sharing requirements](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
+
+## Touch controls
+
+The screen starts in trackpad mode. Slide a finger anywhere to move the pointer and tap anywhere to click at its current position. To tap an item directly, swipe in from the right edge and choose **Use direct touch**. Weitweg remembers your choice.
+
+| What you want to do | Trackpad | Direct touch |
 | --- | --- | --- |
-| Mac Screen Sharing · High Performance | One SDR virtual display with hardware-decoded HEVC video. | Synchronized stereo audio (AAC-ELD). Mute it with **Mac audio**. |
-| Mac Screen Sharing · Standard | Encrypted framebuffer updates over TCP. **Use fewer colors** reduces the amount of pixel data sent. | Silent |
-| VNC with TLS or VeNCrypt | RFB 3.8 with Raw, CopyRect, Zlib and ZRLE. A server that advertises single-screen resizing can match the Duo’s display area. | Silent |
+| Click | Move the pointer to the item and tap anywhere. | Tap the item. |
+| Right-click | Position the pointer, hold one finger still until you feel a tap, then lift. | Hold the item until you feel a tap, then lift. |
+| Drag a window | Position the pointer on its title bar, then hold and drag. | Hold the title bar and drag. |
+| Scroll | Slide two fingers. | Swipe with two fingers. |
+| Pan after pinching to zoom | Drag with three fingers. | Drag with one finger. |
 
-High Performance is the default for Mac connections. It requires a Mac with Apple silicon running macOS Sonoma 14 or later. Video quality adapts to measured throughput, packet loss and delay on Wi-Fi, cellular and Tailscale. Apple specifies UDP ports 5900–5902 for High Performance. If only TCP is available, choose **Use Standard mode** on the connection screen. To keep using Standard, turn off **High Performance audio and video** in the saved computer’s **Advanced** settings. [Screen sharing modes and requirements](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
+To reach the window buttons in a full-screen Mac app, slide the pointer to the top-left edge and pause. When the buttons appear, move onto the green button and click.
 
-## Touch, keyboard and trackpad
+<img src="docs/screenshots/phone-controls.png" width="620" alt="An iPhone in landscape with the session drawer open beside the desktop. Keyboard, Use direct touch, Zoom and Display are visible.">
 
-Swipe in from the right edge to open the session drawer. In VoiceOver, choose the **Session controls** action. In laptop posture the keyboard opens automatically below the desktop. Choose **Trackpad** in the drawer to move the pointer, or **Keyboard** to resume typing. With the panes side by side, the second pane acts as a trackpad.
+*The session drawer gives you the keyboard, zoom, display settings and shortcuts. With VoiceOver, use the **Session controls** action.*
 
-The desktop acts as a trackpad in portrait, landscape and laptop posture. Slide one finger to move the Mac pointer. Lift and start another stroke anywhere to keep moving from the same spot. Tap anywhere to click at the pointer. For direct touch, choose **Use direct touch** in the drawer. **Use screen as trackpad** switches back. Your choice carries across rotations, folds and connections.
+## Keyboard and laptop posture
 
-To reveal the window buttons in a full-screen Mac app, move the pointer to the top edge near the left and leave it there. Move onto the green button and tap.
+Choose **Keyboard** in the drawer to type. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
 
-| Action | With direct touch | On the trackpad |
+<img src="docs/screenshots/phone-keyboard.png" width="620" alt="A remote desktop above the landscape iPhone keyboard, with left, up, down and right arrow keys between them.">
+
+A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. A connected mouse supports right-click, drag and scroll.
+
+## Display, audio and connection modes
+
+| Server or mode | Picture | Audio |
 | --- | --- | --- |
-| Click | Tap the item. | Slide one finger to position the pointer, then tap. |
-| Right-click | Touch and hold the item until you feel a tap, then lift. | At the pointer, hold one finger still until you feel a tap, then lift. |
-| Move a window | Hold its title bar, then drag. | Position the pointer on its title bar, then hold and drag. |
-| Scroll | Swipe with two fingers, even while zoomed in. | Slide two fingers. |
+| **Mac · High Performance** | Virtual Mac display with hardware-decoded HEVC. Quality adapts to measured network conditions on LAN, cellular and VPN connections. | Stereo Mac audio. Use **Mac audio** in the drawer to mute it. |
+| **Mac · Standard** | Encrypted desktop updates over TCP. Choose **Use Standard mode** if High Performance cannot connect. | Silent |
+| **VNC with TLS or VeNCrypt** | Encrypted VNC. A server that supports single-screen resizing can follow the phone’s display area. | Silent |
 
-Tap an arrow key to move one step or hold it to repeat. In laptop posture the arrows and **Return** sit together in the drawer. On an undivided screen the arrows appear above the keyboard. A connected keyboard sends Command, Option, Control and Shift. A mouse can right-click, drag and scroll. Compatible Macs accept precise scroll events.
+- **Match screen size** asks the remote computer to resize its desktop when you rotate, fold or open the keyboard. Fixed-size servers fill the available area by cropping at the edges.
+- **Zoom** changes the size of desktop controls up to 500%, within the limits of the current pane. Drag the slider for a Metal preview. Release it to request the new resolution. Compatible Macs can provide a Retina image. Pinch to magnify the current picture locally. **Fit** restores 100%.
+- **Display** shows the desktop size and, in High Performance mode, the video dimensions. **Show FPS** counts distinct pictures presented on a physical device. A still desktop can read zero. **Frame to screen** measures the time from a decoded picture reaching the renderer to its appearance.
+- **Clipboard** transfers plain text on servers that support standard VNC clipboard messages. Text transfers use Latin-1. The built-in macOS server did not send clipboard updates in the device test.
 
-**Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. On servers that support the standard VNC clipboard messages, you can send plain text to the remote clipboard or copy it to the Duo. Text transfers use Latin-1. macOS Screen Sharing did not publish clipboard changes in the physical-device test.
+High Performance also needs UDP connectivity. Standard screen sharing uses TCP port 5900 by default. You can save the mode for a Mac under **Advanced → High Performance audio and video**. For another VNC server, select its TLS mode under **Advanced → Connection** and import its certificate authority if needed. [Connection and security details](docs/guide.md#security-boundaries)
 
-## Display and zoom
+## Saved computers and privacy
 
-Pinch to enlarge part of the desktop. In direct touch, drag one finger to pan. In trackpad mode, one finger moves the pointer and a three-finger drag pans the view. These gestures leave the Mac’s resolution unchanged.
+Passwords, imported certificates and trusted Mac fingerprints are stored in Keychain. A changed fingerprint stops the connection. Press and hold a saved computer and choose **Remove** to delete its entry and credentials.
 
-- **Match screen size** adjusts a supported remote desktop to the space available as you rotate, fold, open the keyboard or resize a pane. While the new size arrives, Metal keeps the menu bar and upper-left window controls anchored and the desktop interactive. If a fixed-size desktop has a different aspect ratio, the viewer crops the edges to fill the pane.
-- **Zoom** enlarges controls up to 500%. Metal previews the change as you move the slider. With display matching enabled and supported, lifting your finger requests a new desktop resolution at that scale. When the Mac and picture size allow it, High Performance requests a 2× Retina image to keep text sharp at the larger size.
-- **Fit** returns zoom to 100% and resets the pan position.
-
-In **Display**, you can refresh the desktop and check its size. High Performance also shows the decoded video dimensions. On a physical Duo, **Show FPS** counts distinct pictures presented in the past second. A still desktop can read zero. **Frame to screen** reports the median time from a decoded picture reaching the renderer to its appearance on screen.
-
-## Sessions and credentials
-
-Switching apps pauses audio and drawing and releases held keys and buttons. On return, Weitweg requests a fresh picture over the existing connection. It retries recoverable network interruptions. If iOS terminates the app, opening the computer starts a new session.
-
-Saved passwords, imported CA certificates and Mac key fingerprints live in the Duo’s Keychain. A changed Mac key stops the connection. Removing a saved computer deletes its password and identity pin.
-
-Open **Privacy policy** below **Nearby** on the Computers screen to read how Weitweg handles connection details and remote desktop data.
-
-For a VNC server, choose **VNC with TLS** or **VNC with VeNCrypt** under **Advanced → Connection**. Weitweg checks the certificate chain and hostname in both modes. Use **Import trusted certificate** if the server uses a private certificate authority. [How Weitweg verifies a server](docs/guide.md#security-boundaries)
+When you switch apps, Weitweg pauses audio and drawing. Returning to the app requests a fresh picture on the existing connection. If iOS has terminated the app, open the saved computer to reconnect. [Privacy policy](https://michaelhenkel.github.io/weitweg/) · [Help and contact](https://michaelhenkel.github.io/weitweg/support/)
 
 ## Build from source
 

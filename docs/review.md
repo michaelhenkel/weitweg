@@ -1,5 +1,15 @@
 # Weitweg engineering review
 
+## Public documentation and privacy destination in build 35
+
+| Files | Rules | Verification |
+| --- | --- | --- |
+| `README.md`, `docs/screenshots/` | 8, 9, 11, 12 | The three screenshots were captured in the iOS app with a public-domain document open. The captions describe the device and controls shown. Connection steps and gesture names match the session drawer. |
+| `docs/index.html`, `docs/support/index.html`, `docs/style.css`, `docs/.nojekyll` | 5, 9, 12 | The privacy policy and support page share the app repository. Checked the navigation links, stylesheet paths and published contact address. Both pages work without JavaScript. |
+| `Info.plist`, `AppBundleTests.swift` | 5, 11, 12 | The installed bundle test checks the scheme, host and repository path. The signed device archive contains the same privacy URL. |
+
+All 62 Duo simulator tests passed. Rust formatting, Clippy with warnings denied and Swift formatting passed. The Rust workspace passed 80 tests with two environment-specific tests ignored. The signed device archive passed verification. Xcode emitted its App Intents metadata warning. This release changes the privacy link and public documentation. The physical landscape keyboard check from build 34 remains open.
+
 ## Keyboard sizing and VNC refresh in build 34
 
 | Files | Rules | Review |
