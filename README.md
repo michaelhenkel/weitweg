@@ -2,19 +2,66 @@
 
 # Weitweg
 
-Weitweg is a screen sharing client for iPhone Duo. Connect to a Mac to use its desktop, hear its audio, and control it with touch, the keyboard, or the lower screen as a trackpad. It works with built-in macOS Screen Sharing and also supports encrypted VNC servers.
+Weitweg is a remote desktop client for iPhone Duo. It uses built-in macOS Screen Sharing for the Mac desktop and stereo audio. Open the Duo flat to use the whole screen, or fold it like a laptop to put the desktop above the hinge and a keyboard or trackpad below. For other computers, Weitweg supports VNC over TLS or VeNCrypt.
 
-## Connect
+Requires iOS 27.1 or later.
 
-1. On the Mac, open **System Settings → General → Sharing → Screen Sharing** and allow your account to connect.
-2. Open Weitweg and select the Mac under **Nearby**, or tap **Add computer** to enter a hostname. Away from home, use the Mac’s Tailscale name or address.
-3. Verify the Mac’s identity on first use and sign in with an allowed Mac account.
+## Connect to a Mac
 
-Swipe in from the right edge to open session controls. Pinch to zoom, drag one finger to pan the enlarged desktop, and swipe two fingers to scroll the Mac. In laptop posture the upper pane holds the desktop and the lower pane switches between keyboard and trackpad. [Controls and connection guide](docs/guide.md)
+1. On the Mac, open **System Settings → General → Sharing**, turn on **Screen Sharing**, and give your Mac user account access.
+2. In Weitweg, allow local network access and select the Mac under **Nearby**. To enter a hostname or IP address yourself, tap **Add computer**.
+3. Enter your Mac username and password, then tap **Connect**. On the first connection, verify the Mac’s key fingerprint and choose **Trust and connect**. The Mac now appears under **Saved**.
 
-## Build
+Bonjour finds computers on the local network. Builds with UPnP discovery also offer **Find more computers** for servers that advertise the UPnP Remote UI service.
 
-Use a Mac with Xcode and the iOS 27.1 SDK or later. Install Rust with Cargo, XcodeGen and the protobuf compiler (`protoc`). The build produces libraries for an arm64 device and an Apple silicon simulator.
+Away from home, connect both devices to the same Tailscale network. Enter the Mac’s MagicDNS name or Tailscale address under **Computer address**. Screen Sharing uses TCP port 5900 by default.
+
+## Desktop and audio modes
+
+| Connection | Desktop | Sound |
+| --- | --- | --- |
+| Mac Screen Sharing · High Performance | One SDR virtual display with hardware-decoded HEVC video. | Synchronized stereo audio (AAC-ELD). Mute it with **Mac audio**. |
+| Mac Screen Sharing · Standard | Encrypted framebuffer updates over TCP. **Use fewer colors** reduces the amount of pixel data sent. | Silent |
+| VNC with TLS or VeNCrypt | RFB 3.8 with Raw, CopyRect, Zlib and ZRLE. A server that advertises single-screen resizing can match the Duo’s display area. | Silent |
+
+High Performance is the default for Mac connections. It requires a Mac with Apple silicon running macOS Sonoma 14 or later. Video quality adapts to measured throughput, packet loss and delay on Wi-Fi, cellular and Tailscale. Apple specifies UDP ports 5900–5902 for High Performance. If only TCP is available, choose **Use Standard mode** on the connection screen. To keep using Standard, turn off **High Performance audio and video** in the saved computer’s **Advanced** settings. [Screen sharing modes and requirements](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
+
+## Touch, keyboard and trackpad
+
+Swipe in from the right edge to open the session drawer. In VoiceOver, choose the **Session controls** action. In laptop posture the keyboard opens automatically below the desktop. Choose **Trackpad** in the drawer to move the pointer, or **Keyboard** to resume typing. With the panes side by side, the second pane acts as a trackpad.
+
+| Action | On the desktop | On the trackpad |
+| --- | --- | --- |
+| Click | Tap the item. | Slide one finger to position the pointer, then tap. |
+| Right-click | Touch and hold the item until you feel a tap, then lift. | At the pointer, hold one finger still until you feel a tap, then lift. |
+| Move a window | Hold its title bar, then drag. | Position the pointer on its title bar, then hold and drag. |
+| Scroll | Swipe with two fingers, even while zoomed in. | Slide two fingers. |
+
+Tap an arrow key to move one step or hold it to repeat. In laptop posture the arrows and **Return** sit together in the drawer. On an undivided screen the arrows appear above the keyboard. A connected keyboard sends Command, Option, Control and Shift. A mouse can right-click, drag and scroll. Compatible Macs accept precise scroll events.
+
+**Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. It also lets you send plain text to the remote clipboard or copy remote text to the Duo. Clipboard transfers use the VNC Latin-1 character set.
+
+## Display and zoom
+
+Pinch to enlarge part of the desktop, then drag one finger to pan. This gesture changes only your view on the Duo.
+
+- **Match screen size** adjusts a supported remote desktop to the space available as you rotate, fold, open the keyboard or resize a pane. Metal keeps the previous picture visible at its original proportions while the new one arrives. If a fixed-size desktop has a different aspect ratio, the viewer crops the edges to fill the pane.
+- **Zoom** enlarges controls up to 500%. Metal previews the change as you move the slider. With display matching enabled and supported, lifting your finger requests a new desktop resolution at that scale. When the Mac and picture size allow it, High Performance requests a 2× Retina image to keep text sharp at the larger size.
+- **Fit** returns zoom to 100% and resets the pan position.
+
+In **Display**, you can refresh the desktop and check its size. High Performance also shows the decoded video dimensions. On a physical Duo, **Show FPS** counts distinct pictures presented in the past second. A still desktop can read zero. **Frame to screen** reports the median time from a decoded picture reaching the renderer to its appearance on screen.
+
+## Sessions and credentials
+
+Switching apps pauses audio and drawing and releases held keys and buttons. On return, Weitweg requests a fresh picture over the existing connection. It retries recoverable network interruptions. If iOS terminates the app, opening the computer starts a new session.
+
+Saved passwords and Mac key fingerprints live in the Duo’s Keychain. A changed Mac key stops the connection. Removing a saved computer deletes its password and identity pin.
+
+For a VNC server, choose **VNC with TLS** or **VNC with VeNCrypt** under **Advanced → Connection**. Weitweg checks the certificate chain and hostname in both modes. Use **Import trusted certificate** if the server uses a private certificate authority. [How Weitweg verifies a server](docs/guide.md#security-boundaries)
+
+## Build from source
+
+Use a Mac with Xcode and the iOS 27.1 SDK or later, Rust with Cargo, XcodeGen and the protobuf compiler (`protoc`). The build targets arm64 devices and Apple silicon simulators.
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -22,17 +69,14 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 open apps/ios/Weitweg.xcodeproj
 ```
 
-Select the **Weitweg** scheme and your signing team. For a device build using Bonjour, choose the **Bonjour** build configuration. Debug and Release also support UPnP discovery and require the multicast entitlement in the provisioning profile. All configurations appear on the Home Screen as **Weitweg**.
+Select the **Weitweg** scheme and your signing team. For Bonjour discovery on a device, choose the **Bonjour** build configuration. The **Debug** and **Release** configurations also include UPnP and require a provisioning profile with the multicast entitlement.
 
-## Project layout
-
-| Path | Contents |
+| Source | Responsibility |
 | --- | --- |
-| `crates/vnc-core` | Tokio transport, authenticated sessions, RFB, discovery, media and input |
-| `crates/vnc-ffi` | UniFFI API and Swift binding generator |
-| `apps/ios` | SwiftUI, Metal, VideoToolbox, audio, input and Keychain storage |
-| `proto/apple` | Apple media capability schema |
-| `scripts/build-ios.sh` | Rust libraries, Swift bindings, XCFramework and Xcode project generation |
+| [vnc-core](crates/vnc-core) | Rust and Tokio session handling, RFB, authentication, discovery, media transport and input |
+| [vnc-ffi](crates/vnc-ffi) | UniFFI API and Swift binding generation |
+| [iOS app](apps/ios) | SwiftUI, Metal rendering, VideoToolbox decoding, audio playback, input and Keychain storage |
+| [Apple media schema](proto/apple) | Protobuf messages for negotiating native Mac media |
 
 ```sh
 cargo fmt --all -- --check
@@ -40,8 +84,8 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
 ```
 
-Run the Weitweg scheme’s unit tests on a Duo simulator. The separate live and interaction suites exercise an authorized Mac connection. [Playback tests](docs/playback-tests.md) · [Coding rules](docs/coding-style.md)
+Run the **Weitweg** scheme’s unit tests on a Duo simulator. The live and interaction suites use an authorized Mac session. [Playback tests](docs/playback-tests.md) · [Coding rules](docs/coding-style.md) · [User guide](docs/guide.md)
 
 ## License
 
-Weitweg is licensed under the Apache License, Version 2.0. Third-party components retain their respective licenses. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Weitweg is licensed under the Apache License, Version 2.0. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

@@ -11,3 +11,9 @@
 | Unit, live and UI test targets and replay utility | 10–14 | Test targets use the renamed app module. Playback instrumentation stays behind the measurement compilation condition. The app bundle test checks the installed display name, primary icon and both license resources. |
 
 The release configuration and the signed Bonjour configuration built for iOS. Inspection of both app bundles confirmed build 29, the Weitweg display name, the compiled AppIcon, and matching license resources. The Bonjour signature verified. The Rust suite, workspace Clippy with warnings denied, Rust formatting and strict Swift formatting passed. The simulator suite exercises the installed bundle. Live authentication and playback on a physical Duo are separate checks.
+
+## README
+
+Reviewed the connection instructions, session modes, input controls and display behavior against the Rust core, Swift views and XcodeGen configuration (rules 5–14). The README distinguishes a local pinch from a remote resize, identifies which mode carries audio, and defines the endpoints of the frame timing measurement. Apple’s Screen Sharing guide supplies the host and UDP requirements.
+
+Checked the README’s links, section anchor, icon, tables and shell examples. The documented build script generated the bindings, XCFramework and Xcode project. Rust formatting and Clippy passed, as did 70 Rust tests and 41 unit tests on the Duo simulator. The unsigned iOS Release build succeeded. This documentation change did not include a live session on physical hardware.
