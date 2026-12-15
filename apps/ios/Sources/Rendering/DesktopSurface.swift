@@ -26,7 +26,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
       previous.drawableView = DrawableView()
     }
     drawableView.frame = bounds
-    drawableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    clipsToBounds = true
     insertSubview(drawableView, at: 0)
     drawableView.contentMode = .scaleAspectFill
     drawableView.clipsToBounds = true
@@ -96,6 +96,13 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if let fullSourceSize {
+      var layout = Viewport()
+      layout.resize(view: bounds.size, remote: fullSourceSize, displayScale: .resizing)
+      drawableView.frame = layout.desktopRect.offsetBy(dx: bounds.minX, dy: bounds.minY)
+    } else {
+      drawableView.frame = bounds
+    }
     let size = pixelSize
     if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
       metalLayer.contentsScale = traitCollection.displayScale

@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     config::Config,
     error::Error,
-    model::{Command, ConnectionState, Event},
+    model::{Command, ConnectionState, DisplayMode, Event},
     protocol::{self, WriteCommand},
     transport,
 };
@@ -33,15 +33,29 @@ impl Session {
         config: Config,
         initial: Option<crate::model::Size>,
     ) -> Result<(Self, mpsc::Receiver<Event>), Error> {
-        if let Some(size) = initial {
-            size.pixel_count()?;
+        Self::start_with_mode(
+            config,
+            initial.map(|logical_size| DisplayMode {
+                logical_size,
+                retina: false,
+            }),
+        )
+    }
+
+    /// Configure logical size and backing density before subscribing to native media.
+    pub fn start_with_mode(
+        config: Config,
+        initial: Option<DisplayMode>,
+    ) -> Result<(Self, mpsc::Receiver<Event>), Error> {
+        if let Some(mode) = initial {
+            mode.pixels()?;
         }
         let config = crate::config::ValidatedConfig::try_from(config)?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::Worker)?;
         if config.high_performance
-            && let Some(size) = initial
+            && let Some(mode) = initial
         {
-            size.validate_apple_display()?;
+            mode.logical_size.validate_apple_display()?;
         }
         let (commands, receiver) = mpsc::channel(128);
         let (events, updates) = mpsc::channel(2);
@@ -180,7 +194,7 @@ async fn run(
     commands: mpsc::Sender<WriteCommand>,
     events: &mpsc::Sender<Event>,
     input: &crate::input::InputQueue,
-    initial_desktop: Option<crate::model::Size>,
+    initial_desktop: Option<DisplayMode>,
     mut visibility: watch::Receiver<bool>,
 ) -> Result<(), Error> {
     events
@@ -200,8 +214,10 @@ async fn run(
             let virtual_display = apple.is_some_and(|viewer| viewer.capabilities.virtual_display);
             let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
             let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
-            let requested = initial_desktop.filter(|size| {
-                virtual_display && media_peer.is_some() && Some(*size) != connection.initial_size
+            let requested = initial_desktop.filter(|mode| {
+                virtual_display
+                    && media_peer.is_some()
+                    && (mode.retina || Some(mode.logical_size) != connection.initial_size)
             });
             let size = timeout(config.message_timeout, async {
                 if media_peer.is_some() {

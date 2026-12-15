@@ -47,7 +47,7 @@ Tap an arrow key to move one step or hold it to repeat. In laptop posture the ar
 
 Pinch to enlarge part of the desktop. In direct touch, drag one finger to pan. In trackpad mode, one finger moves the pointer and a three-finger drag pans the view. These gestures leave the Mac’s resolution unchanged.
 
-- **Match screen size** adjusts a supported remote desktop to the space available as you rotate, fold, open the keyboard or resize a pane. Metal keeps the previous picture visible at its original proportions while the new one arrives. If a fixed-size desktop has a different aspect ratio, the viewer crops the edges to fill the pane.
+- **Match screen size** adjusts a supported remote desktop to the space available as you rotate, fold, open the keyboard or resize a pane. While the new size arrives, Metal keeps the menu bar and upper-left window controls anchored and the desktop interactive. If a fixed-size desktop has a different aspect ratio, the viewer crops the edges to fill the pane.
 - **Zoom** enlarges controls up to 500%. Metal previews the change as you move the slider. With display matching enabled and supported, lifting your finger requests a new desktop resolution at that scale. When the Mac and picture size allow it, High Performance requests a 2× Retina image to keep text sharp at the larger size.
 - **Fit** returns zoom to 100% and resets the pan position.
 

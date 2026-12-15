@@ -252,8 +252,15 @@ final class MacSessionTests: XCTestCase {
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
+    let connectStart = CACurrentMediaTime()
     session.connect(profile)
     try await wait { settled() }
+    let firstPicture = try XCTUnwrap(presentations.first)
+    print(
+      "DUO_CONNECT firstMs=\((firstPicture.time - connectStart) * 1000) firstPixels=\(firstPicture.layout.remoteSize) target=\(session.display.remoteSize)"
+    )
+    XCTAssertEqual(firstPicture.layout.remoteSize, session.display.remoteSize)
+
     let generation = session.connectionGeneration
     let firstPane = try XCTUnwrap(session.display.pane).size
     func checkTransition(_ label: String, expected: @escaping (CGSize) -> Bool, change: () -> Void)
@@ -268,11 +275,14 @@ final class MacSessionTests: XCTestCase {
       try await wait { settled() && expected(session.display.pane?.size ?? .zero) }
       let matches = presentations.dropFirst(index).filter { expected($0.layout.viewSize) }
       let first = try XCTUnwrap(matches.first)
-      let final = try XCTUnwrap(matches.last { $0.layout.remoteSize == session.display.remoteSize })
+      let final = try XCTUnwrap(
+        matches.first { $0.layout.remoteSize == session.display.remoteSize })
       for sample in matches {
         let viewport = sample.layout
         let rect = viewport.desktopRect
         let picture = viewport.remoteSize
+        XCTAssertEqual(rect.minX, 0, accuracy: 1)
+        XCTAssertEqual(rect.minY, 0, accuracy: 1)
         XCTAssertEqual(rect.width / picture.width, rect.height / picture.height, accuracy: 0.0001)
         XCTAssertGreaterThanOrEqual(rect.width + 0.001, viewport.viewSize.width)
         XCTAssertGreaterThanOrEqual(rect.height + 0.001, viewport.viewSize.height)
@@ -288,6 +298,22 @@ final class MacSessionTests: XCTestCase {
       try await checkTransition(
         "keyboard-open", expected: { $0.height < firstPane.height - 44 },
         change: session.toggleKeyboard)
+      let typingPane = try XCTUnwrap(session.display.pane).size
+      let fullFrame = container.frame
+      let narrowWidth = (fullFrame.width * 0.65).rounded()
+      try await checkTransition(
+        "pane-while-typing",
+        expected: { $0.width == narrowWidth && $0.height <= typingPane.height + 1 },
+        change: {
+          container.frame.size.width = narrowWidth
+          container.layoutIfNeeded()
+        })
+      try await checkTransition(
+        "restore-while-typing", expected: { $0 == typingPane },
+        change: {
+          container.frame = fullFrame
+          container.layoutIfNeeded()
+        })
       try await checkTransition(
         "keyboard-close", expected: { $0 == firstPane }, change: session.toggleKeyboard)
     }

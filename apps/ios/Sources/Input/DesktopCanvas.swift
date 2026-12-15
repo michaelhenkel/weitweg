@@ -48,6 +48,7 @@ final class CanvasContainer: UIView {
     session?.sendKeystroke(symbol)
   }
   private var laptopMode: LaptopInputMode?
+  private var keyboardDestination: (frame: CGRect, bounds: CGRect)?
   private let session: SessionModel
   private var configuration: CanvasConfiguration
   private var renderer: DesktopRenderer?
@@ -67,6 +68,12 @@ final class CanvasContainer: UIView {
     addSubview(trackpad)
     addSubview(keyboard)
     keyboard.session = session
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardWillMove(_:)),
+      name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardDidMove(_:)),
+      name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     // A change to the docked keyboard can resize the visible desktop without
     // changing this container's bounds. Follow the keyboard's layout pass.
     keyboard.translatesAutoresizingMaskIntoConstraints = false
@@ -117,6 +124,7 @@ final class CanvasContainer: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    keyboardDestination = nil
     renderer?.setActive(window != nil && configuration.rendering)
     scheduleFocusUpdate()
   }
@@ -134,22 +142,14 @@ final class CanvasContainer: UIView {
       }
       if laptopMode != nil { setLaptopMode(nil) }
     }
-    var upper = regions.desktop
-    let keyboardRect = keyboardLayoutGuide.layoutFrame
-    var arrowFrame: CGRect?
-    if lower == nil, keyboard.isFirstResponder, keyboardRect.height > safeAreaInsets.bottom,
-      keyboardRect.minY > upper.minY, keyboardRect.intersects(upper)
+    let upper = desktopFrame(
+      regions.desktop,
+      keyboard: keyboard.isFirstResponder && lower == nil ? keyboardLayoutGuide.layoutFrame : nil)
+    if upper != regions.desktop,
+      keyboardLayoutGuide.layoutFrame.minY - upper.maxY >= KeyboardArrows.height
     {
-      upper.size.height = keyboardRect.minY - upper.minY
-      // Reserve both the keyboard and its navigation row in this layout pass.
-      // A separate input accessory makes UIKit announce two desktop heights.
-      if upper.height > KeyboardArrows.height {
-        upper.size.height -= KeyboardArrows.height
-        arrowFrame = CGRect(
-          x: upper.minX, y: upper.maxY, width: upper.width, height: KeyboardArrows.height)
-      }
-    }
-    if let arrowFrame {
+      let arrowFrame = CGRect(
+        x: upper.minX, y: upper.maxY, width: upper.width, height: KeyboardArrows.height)
       arrows.frame = arrowFrame
       if arrows.superview == nil { addSubview(arrows) }
     } else {
@@ -165,6 +165,36 @@ final class CanvasContainer: UIView {
     if trackpad.isHidden { trackpad.endPointerMotion() }
     if let region = regions.trackpad { trackpad.frame = region }
     update()
+  }
+
+  private func desktopFrame(_ pane: CGRect, keyboard: CGRect?) -> CGRect {
+    guard let keyboard, keyboard.height > safeAreaInsets.bottom,
+      keyboard.minY > pane.minY, keyboard.intersects(pane)
+    else { return pane }
+    let available = keyboard.minY - pane.minY
+    let height = available > KeyboardArrows.height ? available - KeyboardArrows.height : available
+    return CGRect(origin: pane.origin, size: CGSize(width: pane.width, height: height))
+  }
+
+  @objc private func keyboardWillMove(_ notification: Notification) {
+    guard window != nil, configuration.connected, laptopMode == nil,
+      keyboard.isFirstResponder || configuration.showKeyboard
+        || desktop.frame.height < bounds.height,
+      let screen = notification.object as? UIScreen, screen === window?.windowScene?.screen,
+      let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+    else { return }
+    let rect = screen.coordinateSpace.convert(end, to: self)
+    // A floating keyboard does not reserve a strip of the desktop.
+    let docked = rect.maxY >= bounds.maxY && rect.width >= bounds.width
+    keyboardDestination = (docked ? rect : .null, bounds)
+    update()
+  }
+
+  @objc private func keyboardDidMove(_ notification: Notification) {
+    guard let screen = notification.object as? UIScreen, screen === window?.windowScene?.screen
+    else { return }
+    keyboardDestination = nil
+    setNeedsLayout()
   }
 
   func setLaptopMode(_ mode: LaptopInputMode?) {
@@ -198,6 +228,9 @@ final class CanvasContainer: UIView {
     if configuration.preferredTouchMode != self.configuration.preferredTouchMode {
       setNeedsLayout()
     }
+    if configuration.menuOpen && !self.configuration.menuOpen && keyboard.isFirstResponder {
+      keyboard.releasePressedKeys()
+    }
     self.configuration = configuration
     desktop.isHidden = !configuration.rendering
     input.isHidden = !configuration.connected
@@ -217,7 +250,16 @@ final class CanvasContainer: UIView {
       renderer.viewport.fit()
       fitGeneration = configuration.fitGeneration
     }
-    session.display.updateDisplay(pane)
+    let destination = keyboardDestination.flatMap { keyboard -> DesktopPane? in
+      let region = CanvasLayout.regions(
+        in: bounds, division: reservedRegions(kind: .division).first?.frame)
+      guard region.trackpad == nil, keyboard.bounds == bounds else { return nil }
+      return DesktopPane(
+        size: desktopFrame(region.desktop, keyboard: keyboard.frame).size,
+        nativeScale: traitCollection.displayScale,
+        singleHEVCPicture: session.profile?.usesMacMedia == true)
+    }
+    session.display.layout(pane, destination: destination)
   }
 
   // UIKit focus changes can re-enter SwiftUI. Run them after the current
@@ -232,8 +274,14 @@ final class CanvasContainer: UIView {
   }
 
   private func updateFocus() {
-    if !configuration.connected || configuration.menuOpen {
+    if !configuration.connected {
       releaseFocus()
+    } else if configuration.menuOpen && laptopMode != nil {
+      // The laptop drawer uses the lower pane occupied by the keyboard.
+      releaseFocus()
+    } else if configuration.menuOpen {
+      // Preserve the docked keyboard and its desktop mode while the drawer is open.
+      if input.isFirstResponder { _ = input.resignFirstResponder() }
     } else if laptopMode.map({ $0 == .keyboard }) ?? configuration.showKeyboard {
       if !keyboard.isFirstResponder { keyboard.becomeFirstResponder() }
     } else if !input.isFirstResponder {

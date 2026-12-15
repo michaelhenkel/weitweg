@@ -11,7 +11,7 @@ pub(crate) use writer::write_loop;
 
 use crate::{
     error::Error,
-    model::{Command, Size},
+    model::{Command, DisplayMode, Size},
     pixel::PixelFormat,
 };
 pub(crate) use encoding::PIXELS as PIXEL_ENCODINGS;
@@ -76,7 +76,7 @@ pub(crate) async fn read_server_init<S: AsyncRead + Unpin>(
 pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
     stream: &mut S,
     size: Size,
-    requested: Option<Size>,
+    requested: Option<DisplayMode>,
 ) -> Result<Size, Error> {
     let mut encodings = vec![crate::media::ENCODING];
     encodings.extend(PIXEL_ENCODINGS);
@@ -88,9 +88,12 @@ pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
     encodings.extend(encoding::MEDIA_NOTIFICATIONS);
     stream.write_all(&set_encodings(&encodings)?).await?;
     if let Some(mode) = requested {
-        stream
-            .write_all(&crate::apple_display::configuration(mode)?)
-            .await?;
+        let configuration = if mode.retina {
+            crate::apple_display::retina_configuration(mode.logical_size)?
+        } else {
+            crate::apple_display::configuration(mode.logical_size)?
+        };
+        stream.write_all(&configuration).await?;
     }
     stream.write_all(&crate::media::viewer_info()).await?;
     request(stream, size, false).await?;
@@ -148,13 +151,27 @@ mod startup_tests {
             width: 960,
             height: 674,
         };
-        let mut wire = Vec::new();
-        initialize_media(&mut wire, size, Some(desired)).await?;
-        let count = usize::from(u16::from_be_bytes([wire[2], wire[3]]));
-        let offset = 4 + 4 * count;
-        let configuration = crate::apple_display::configuration(desired)?;
-        assert!(wire[offset..].starts_with(&configuration));
-        assert!(wire[offset + configuration.len()..].starts_with(&crate::media::viewer_info()));
+        for retina in [false, true] {
+            let mut wire = Vec::new();
+            initialize_media(
+                &mut wire,
+                size,
+                Some(DisplayMode {
+                    logical_size: desired,
+                    retina,
+                }),
+            )
+            .await?;
+            let count = usize::from(u16::from_be_bytes([wire[2], wire[3]]));
+            let offset = 4 + 4 * count;
+            let configuration = if retina {
+                crate::apple_display::retina_configuration(desired)?
+            } else {
+                crate::apple_display::configuration(desired)?
+            };
+            assert!(wire[offset..].starts_with(&configuration));
+            assert!(wire[offset + configuration.len()..].starts_with(&crate::media::viewer_info()));
+        }
         Ok(())
     }
 }

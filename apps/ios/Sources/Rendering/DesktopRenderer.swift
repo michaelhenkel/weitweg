@@ -150,7 +150,7 @@ final class DesktopRenderer: NSObject {
   @discardableResult
   func displayVideo(
     _ image: DecodedDesktop, desktopSize announced: CGSize, pendingSize: CGSize? = nil,
-    previousSize: CGSize? = nil
+    previousSize: CGSize? = nil, acceptsPicture: (CGSize) -> Bool = { _ in true }
   ) async throws -> CGSize? {
     let received = CACurrentMediaTime()
     let buffer = image.buffer
@@ -158,7 +158,8 @@ final class DesktopRenderer: NSObject {
     let aperture = CVImageBufferGetCleanRect(buffer).intersection(pixels.extent)
     guard
       let desktopSize = VideoGeometry.pictureExtent(
-        aperture: aperture, announced: announced, pending: pendingSize, previous: previousSize)
+        aperture: aperture, announced: announced, pending: pendingSize, previous: previousSize),
+      acceptsPicture(desktopSize)
     else { return nil }
     let content = VideoGeometry.videoContentRect(aperture: aperture, desktopSize: desktopSize)
     guard !content.isEmpty else { throw RenderError.invalidFrame }

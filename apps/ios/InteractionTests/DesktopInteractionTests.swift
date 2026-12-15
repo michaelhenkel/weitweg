@@ -536,6 +536,56 @@ final class DesktopInteractionTests: XCTestCase {
     }
   }
 
+  /// Run ClickTarget --edges with an undivided Duo in landscape.
+  func testLandscapeKeyboardKeepsMacWindowGeometry() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1")
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-remote.displayZoom", "4"]
+    app.launch()
+    try connectSavedMac(in: app, revealControls: false)
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(surface.waitForExistence(timeout: 20))
+    let full = surface.frame
+    XCTAssertGreaterThan(full.width, full.height)
+    func settled(_ phase: String) throws {
+      let matches = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in
+          MainActor.assumeIsolated {
+            let size = surface.frame.size
+            let scale = XCUIScreen.main.screenshot().image.scale / 4
+            let pixels =
+              (surface.value as? String)?.components(separatedBy: " × ").compactMap(Int.init) ?? []
+            return pixels.count == 2 && abs(CGFloat(pixels[0]) - size.width * scale) <= 1
+              && abs(CGFloat(pixels[1]) - size.height * scale) <= 1
+          }
+        }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 18), .completed)
+      print(
+        "DUO_KEYBOARD \(phase) pane=\(surface.frame.size) desktop=\(surface.value as? String ?? "")"
+      )
+      try checkMacCorners(on: surface)
+      _ = try checkMacCircle()
+    }
+    try settled("connected")
+    try revealControls(in: app)
+    app.buttons["Keyboard"].tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+    XCTAssertLessThan(surface.frame.maxY, full.maxY)
+    try settled("open")
+    let contracted = surface.frame
+    try revealControls(in: app)
+    XCTAssertTrue(keyboard.exists)
+    XCTAssertEqual(surface.frame, contracted)
+    app.buttons["Hide keyboard"].tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    try settled("closed")
+    XCTAssertEqual(surface.frame, full)
+    try revealControls(in: app)
+    tapDisconnect(in: app)
+  }
+
   func testMatchedDesktopAfterInterfaceRotation() throws {
     try XCTSkipUnless(
       ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",

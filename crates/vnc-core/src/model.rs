@@ -10,6 +10,24 @@ pub struct Size {
     pub height: u16,
 }
 
+/// The logical workspace and backing density of a single Mac virtual display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayMode {
+    pub logical_size: Size,
+    pub retina: bool,
+}
+
+impl DisplayMode {
+    pub(crate) fn pixels(self) -> Result<Size, Error> {
+        if self.retina {
+            self.logical_size.retina_pixels()
+        } else {
+            self.logical_size.pixel_count()?;
+            Ok(self.logical_size)
+        }
+    }
+}
+
 impl Size {
     pub(crate) fn validate_apple_display(self) -> Result<(), Error> {
         if self.width.is_multiple_of(2) && self.height.is_multiple_of(2) {
@@ -101,7 +119,7 @@ pub enum Event {
     DesktopGeometry {
         size: Size,
         can_resize: bool,
-        requested: Option<Size>,
+        requested: Option<DisplayMode>,
     },
     MediaClock {
         kind: MediaKind,

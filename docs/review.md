@@ -1,5 +1,22 @@
 # Weitweg engineering review
 
+## Landscape keyboard and desktop resizing
+
+| Files reviewed | Rules | Verification |
+| --- | --- | --- |
+| `crates/vnc-core/src/{model,session,protocol}.rs`, `crates/vnc-ffi/src/lib.rs` | R1–6, R11, R13 | The handshake checks logical and backing dimensions, gates the display request on negotiated capabilities, and reports the requested density to Swift. The wire test checks both densities before the first media subscription. The single-density constructor remains available. The bindings and both arm64 libraries were regenerated. |
+| `SessionModel.swift`, `SessionDisplay.swift`, `SessionPreferences.swift` | R1, R4–8, R10, R13 | Connection uses the saved zoom and checks opening pictures against the pending workspace. A bounded history of confirmed modes is scoped to the saved profile. The first 500% reconnect exposed a Mac returning 285 × 202 for 570 × 402. The recovery restored 570 × 402 before narrowing the pane to 286 × 402. |
+| `DesktopCanvas.swift`, `DesktopKeyboard.swift` | R6–10 | The keyboard layout guide sets visible bounds. The keyboard end frame sets the resize destination for that canvas. The drawer preserves a docked keyboard on a flat screen, releases held keys, and continues to occupy the lower pane on a laptop fold. |
+| `Viewport.swift`, `DesktopSurface.swift`, `DesktopRenderer.swift` | R4, R7–8, R10 | The retained Metal layer, new drawables and pointer mapping use the same aspect-preserving transform. At normal pinch scale, the matched desktop's top and left edges stay at the pane origin. A pinch keeps its own anchor. Old-geometry video remains identifiable after the Mac acknowledges the new size. |
+| `ViewportTests.swift`, `SessionControlTests.swift`, `DesktopInteractionTests.swift`, `MacSessionTests.swift` | R7–8, R10–12, R14 | Coverage includes intermediate keyboard heights, touch coordinates, saved-density isolation, the first presented frame, a width change while typing and a reconnect at 500%. The landscape interaction test failed before the fix when opening the drawer dismissed the keyboard. It passed afterward with all four corner markers visible and a round fixture target at each settled size. |
+| README, user guide, playback test instructions and coding rules | R8–9, R11–12 | Documented the retained picture's anchor, the native resize handshake and the two timing endpoints. |
+
+On the physical Duo over LAN, the 400% keyboard test changed the Mac from 714 × 502 to 714 × 286 and back. Opening the drawer while typing left the keyboard and pane in place. A repeat launch requested the remembered 714 × 502 mode directly. The live tests exercised both portrait- and landscape-shaped panes within a single connection. XCTest and CoreDevice could set a simulated device orientation, but the physical Duo kept the interface in landscape. Its windowing mode also declined a UIKit scene rotation request. An actual hand rotation remains unverified.
+
+On the final timing run, the first frame after connecting at the remembered 400% mode arrived in 2.60 s. Opening the keyboard took 180 ms to the first Metal presentation at the new pane size and 1.90 s to the first matching Mac picture. Closing it took 57 ms and 1.78 s respectively. Changing between portrait- and landscape-shaped panes took 24–31 ms locally and 1.75–1.76 s for native pixels. The previous build took 1.87 s for the native picture on keyboard open. These measurements show the improvement in visual continuity and first-frame correctness. Native keyboard resize latency stayed about the same.
+
+The default suite passed 56 tests on the physical Duo and 55 on the simulator. The signed Bonjour app was reinstalled and launched after the live tests. Rust formatting, Clippy with warnings denied, 84 Rust tests and strict Swift formatting passed. The workspace audit reported the two existing unmaintained dependency warnings for `basic-toml` and `pin-utils`.
+
 ## Full-screen trackpad
 
 | Files reviewed | Rules | Verification |

@@ -112,7 +112,7 @@ final class SessionModel: DesktopDisplayHost {
 
   func connect(_ profile: ComputerProfile) {
     disconnect()
-    display.connected(toNewProfile: self.profile?.id != profile.id)
+    display.connected(to: profile.id)
     self.profile = profile
     audioInterrupted = false
     status = .connecting
@@ -123,18 +123,15 @@ final class SessionModel: DesktopDisplayHost {
         try Task.checkCancellation()
         let password = try await store.password(for: profile)
         let trustedKey = try await store.trustedKey(for: profile)
-        // Establish the virtual display at the pane's native density. macOS can
-        // choose a half-size backing mode if created at a magnified resolution.
-        // Apply the saved zoom once the initial display is confirmed.
-        let initialSize = self.flatMap { model in
-          model.display.resizeToWindow && profile.usesMacMedia
-            ? model.display.pane?.pixels(at: 1) : nil
-        }
+        let initialMode = profile.usesMacMedia ? self?.display.initialMode : nil
         let config = ConnectionConfig(
           host: profile.host, port: profile.port,
           security: profile.security.connectionSecurity, highPerformance: profile.usesMacMedia,
-          initialDesktop: initialSize.map {
-            DesktopSize(width: UInt16($0.width), height: UInt16($0.height))
+          initialMode: initialMode.map {
+            VirtualDisplayMode(
+              logicalSize: DesktopSize(
+                width: UInt16($0.logical.width), height: UInt16($0.logical.height)),
+              retina: $0.retina)
           },
           pixelFormat: profile.pixelFormat,
           trustedServerKey: trustedKey,
@@ -413,7 +410,8 @@ final class SessionModel: DesktopDisplayHost {
       guard
         let pixels = try await renderer.displayVideo(
           image, desktopSize: desktopSize, pendingSize: display.pendingMode?.pixels,
-          previousSize: display.sizeBeforeRequest)
+          previousSize: display.sizeBeforeRequest,
+          acceptsPicture: { self.desktopReady || self.display.acceptsOpeningPicture($0) })
       else { return }
       guard self.generation == generation, !Task.isCancelled else { return }
       if videoPixels != pixels { videoPixels = pixels }

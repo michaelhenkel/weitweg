@@ -5,6 +5,10 @@ class RemoteKeyResponder: UIView {
   override var canBecomeFirstResponder: Bool { true }
   private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    guard session?.controlsVisible == false else {
+      super.pressesBegan(presses, with: event)
+      return
+    }
     for press in presses {
       guard let key = press.key, let symbol = KeyMap.keysym(key) else { continue }
       pressedKeys[key.keyCode] = symbol
@@ -12,6 +16,7 @@ class RemoteKeyResponder: UIView {
     }
   }
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    if session?.controlsVisible == true { super.pressesEnded(presses, with: event) }
     for press in presses {
       if let key = press.key, let symbol = pressedKeys.removeValue(forKey: key.keyCode) {
         session?.send(.key(keysym: symbol, pressed: false))
@@ -21,9 +26,12 @@ class RemoteKeyResponder: UIView {
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     pressesEnded(presses, with: event)
   }
-  override func resignFirstResponder() -> Bool {
+  func releasePressedKeys() {
     session?.send(.releaseInput)
     pressedKeys.removeAll()
+  }
+  override func resignFirstResponder() -> Bool {
+    releasePressedKeys()
     return super.resignFirstResponder()
   }
 }
@@ -43,9 +51,11 @@ final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
   var smartDashesType: UITextSmartDashesType = .no
 
   func insertText(_ text: String) {
+    guard session?.controlsVisible == false else { return }
     session?.send(.insertText(text: text))
   }
   func deleteBackward() {
+    guard session?.controlsVisible == false else { return }
     session?.sendKeystroke(0xff08)
   }
 }

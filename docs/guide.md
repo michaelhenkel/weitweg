@@ -88,7 +88,9 @@ division, a visible sidebar or a keyboard sharing an undivided screen changes th
 Both axes use one scale. Even-pixel rounding introduces at most one pixel of
 error per axis. Metal fills any subpixel difference without stretching.
 
-When the Mac advertises virtual displays, the viewer creates the display at the pane’s 100% size and negotiates the saved zoom. The first available picture fills the pane. During a rotation, fold, keyboard change or sidebar resize, Metal keeps the current desktop visible and scales it equally in both directions. If the pane changes shape, the outer edges of the previous picture can fall outside the pane until the Mac sends its resized desktop. Text and controls keep their proportions throughout. A local pinch retains its zoom and center. Input follows the displayed picture throughout. A new authenticated session starts with a clean surface.
+On a High Performance connection the first display request uses the saved zoom and the current pane. The app remembers confirmed backing densities for the last Mac. The opening picture is checked against the requested layout. If the Mac declines Retina, the viewer requests the same logical workspace at single density. Some Macs create a small virtual display at half the requested extent. The viewer establishes the advertised Mac mode, reapplies the saved size and remembers which mode needs that extra step.
+
+During a rotation, fold or keyboard change, the desktop stays interactive. Until the new pixels arrive, the top-left corner of the Mac stays at the top-left of the pane. The right or bottom edge can temporarily fall outside the view. Touch follows the displayed image, and pinching keeps the point under the fingers. On a flat Duo, opening the session drawer while typing keeps the keyboard and desktop size in place. On a laptop fold the drawer uses the lower pane. Only the Mac can supply the rearranged windows and Dock at the new resolution.
 
 **Match screen size** starts enabled for a new computer. At 100%, the target
 uses the pane's native density within the 4096-pixel longest-edge limit. The zoom

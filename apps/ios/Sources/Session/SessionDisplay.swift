@@ -32,8 +32,11 @@ final class SessionDisplay {
   private var resize = DesktopResizeNegotiator()
   var pendingMode: DesktopMode? { resize.pending }
   private var confirmedMode: DesktopMode? { resize.confirmed }
-  var sizeBeforeRequest: CGSize? { resize.previousSize }
+  @ObservationIgnored private var previousGeometry: CGSize?
+  @ObservationIgnored private var creatingMode: DesktopMode?
+  var sizeBeforeRequest: CGSize? { resize.previousSize ?? previousGeometry }
   private var awaitingModeAnnouncement: Bool { resize.awaitsAnnouncement }
+  @ObservationIgnored private var profileID: UUID?
   @ObservationIgnored private var modeHistory = DesktopModeHistory()
   @ObservationIgnored private var originalSize: CGSize?
   @ObservationIgnored private var desiredMode: DesktopMode?
@@ -50,6 +53,11 @@ final class SessionDisplay {
   private(set) var resizeToWindow = true
   var displayZoom: CGFloat { preferences.zoom }
   private(set) var pane: DesktopPane?
+  @ObservationIgnored private var destinationPane: DesktopPane?
+  func layout(_ pane: DesktopPane, destination: DesktopPane?) {
+    destinationPane = destination
+    updateDisplay(pane)
+  }
   var zoomRange: ClosedRange<CGFloat> {
     resizeToWindow && canResize
       ? pane?.zoomRange ?? 1...1 : 1...DesktopPane.supportedZoom.upperBound
@@ -106,16 +114,13 @@ final class SessionDisplay {
     let mode: DesktopScale
     if resizeToWindow && (canResize || host?.usesMacMedia == true) {
       let target = displayMode(for: pane)
-      if confirmedMode == target && picture == target.pixels && remoteSize == picture {
-        fittingPane = false
-      }
+      let matched = confirmedMode == target && picture == target.pixels && remoteSize == picture
+      if matched { fittingPane = false }
       let backing = pendingMode?.pixels == picture ? pendingMode : confirmedMode
       let scale = backing?.pixels == picture ? backing?.backingScale ?? 1 : 1
       let matching = DesktopScale.matching(
         pixelsPerPoint: pane.presentationDensity(at: effectiveZoom) * scale)
-      mode =
-        trackingZoom == nil && fittingPane
-        ? .resizing : matching
+      mode = trackingZoom == nil && (fittingPane || matched) ? .resizing : matching
     } else {
       mode = .local(max(1, effectiveZoom))
     }
@@ -142,13 +147,20 @@ final class SessionDisplay {
     }
     updateRenderScale(pane)
     guard trackingZoom == nil, activity == .connected, resizeToWindow, canResize else { return }
-    let mode = displayMode(for: pane)
+    let mode = displayMode(for: destinationPane ?? pane)
     desiredMode = mode
     applyDesiredSize()
   }
 
+  var initialMode: DesktopMode? {
+    guard resizeToWindow, let pane else { return nil }
+    let mode = displayMode(for: pane)
+    return mode == modeHistory.rejectedAtCreation ? DesktopMode(logical: pane.pixels(at: 1)) : mode
+  }
+
   private func displayMode(for pane: DesktopPane) -> DesktopMode {
-    modeHistory.preferred(pane.displayMode(at: displayZoom), resizingPane: fittingPane)
+    modeHistory.preferred(
+      pane.displayMode(at: displayZoom), resizingPane: fittingPane || pane != self.pane)
   }
 
   private func applyDesiredSize() {
@@ -186,6 +198,16 @@ final class SessionDisplay {
     if host?.write(command) == true { waitForResize(desiredMode) }
   }
 
+  /// Never show the temporary host display as the first picture of a matched session.
+  /// A substituted Retina mode still needs to drive fallback before drawing starts.
+  func acceptsOpeningPicture(_ size: CGSize) -> Bool {
+    guard let mode = pendingMode, resizeToWindow else { return true }
+    if mode.retina && size == remoteSize && size != mode.pixels && size != sizeBeforeRequest {
+      retryStandardDensity(mode)
+    }
+    return (pendingMode ?? confirmedMode)?.pixels == size && desiredMode?.pixels == size
+  }
+
   func confirmResize(at size: CGSize, picture: CGSize?) {
     // Restoring the host on disconnect only needs its layout acknowledgement.
     // The canvas has already stopped presenting by this point.
@@ -206,10 +228,12 @@ final class SessionDisplay {
     }
     resizeDeadline?.cancel()
     resize.accept(pendingMode)
+    creatingMode = nil
     if let pane, pane.displayMode(at: displayZoom).retina,
       pendingMode.logical == pane.pixels(at: displayZoom)
     {
       modeHistory.record(pendingMode)
+      if let profileID { preferences.remember(pendingMode, for: profileID) }
     }
     if let pane { updateRenderScale(pane) }
     applyDesiredSize()
@@ -266,6 +290,7 @@ final class SessionDisplay {
     if desiredMode == mode {
       fittingPane = true
       host?.reportDisplayNotice(String(localized: "This computer kept its current display size."))
+      if host?.usesMacMedia == true { host?.requestVideoKeyframe() }
     }
     if let pane { updateDisplay(pane) }
   }
@@ -276,23 +301,51 @@ final class SessionDisplay {
     resizeDeadline = nil
     resize = DesktopResizeNegotiator()
     desiredMode = nil
-    modeHistory = DesktopModeHistory()
+    previousGeometry = nil
+    creatingMode = nil
+    destinationPane = nil
     fittingPane = true
     if !keepOriginal { originalSize = nil }
   }
-  func receivedGeometry(width: UInt16, height: UInt16, canResize: Bool, requested: DesktopSize?) {
-    self.canResize = canResize
+  func receivedGeometry(
+    width: UInt16, height: UInt16, canResize: Bool, requested: VirtualDisplayMode?
+  ) {
     let size = CGSize(width: Int(width), height: Int(height))
-    if pendingMode == nil && size != remoteSize { fittingPane = true }
-    remoteSize = size
+    let changed = size != remoteSize
+    if pendingMode == nil && changed { fittingPane = true }
+    setSource(size: size, resizable: canResize)
+    if changed {
+      logger.info("Mac display geometry \(Int(size.width)) × \(Int(size.height))")
+    }
     if let requested {
       if originalSize == nil { originalSize = remoteSize }
-      waitForResize(
-        DesktopMode(
-          logical: CGSize(width: Int(requested.width), height: Int(requested.height))))
+      let mode = DesktopMode(
+        logical: CGSize(
+          width: Int(requested.logicalSize.width),
+          height: Int(requested.logicalSize.height)), retina: requested.retina)
+      creatingMode = mode
+      waitForResize(mode)
+    } else if let mode = creatingMode, mode == pendingMode, !mode.retina,
+      size != mode.pixels, size != sizeBeforeRequest
+    {
+      // A Mac can halve its initial backing and ignore a repeat of the same mode.
+      // Establish the server's advertised display before applying the saved workspace.
+      creatingMode = nil
+      modeHistory.rejectedAtCreation = mode
+      if let profileID { preferences.rememberCreationMismatch(mode, for: profileID) }
+      if let originalSize {
+        let baseline = DesktopMode(logical: originalSize)
+        if let command = baseline.command, host?.write(command) == true {
+          waitForResize(baseline)
+        }
+      }
     } else if pendingMode?.pixels == remoteSize {
       if awaitingModeAnnouncement {
         renderer?.awaitNewModePicture()
+      }
+      if host?.usesMacMedia == true,
+        awaitingModeAnnouncement || (changed && renderer?.viewport.remoteSize != size)
+      {
         host?.requestVideoKeyframe()
       }
       resize.announce()
@@ -320,8 +373,12 @@ final class SessionDisplay {
     _ = host?.write(.finish)
   }
 
-  func connected(toNewProfile: Bool) {
-    if toNewProfile { resizeToWindow = true }
+  func connected(to profile: UUID) {
+    if profileID != profile {
+      profileID = profile
+      resizeToWindow = true
+      modeHistory = preferences.history(for: profile)
+    }
     canResize = false
   }
 
@@ -332,6 +389,7 @@ final class SessionDisplay {
   }
 
   func setSource(size: CGSize, resizable: Bool) {
+    if size != remoteSize { previousGeometry = remoteSize }
     remoteSize = size
     canResize = resizable
   }

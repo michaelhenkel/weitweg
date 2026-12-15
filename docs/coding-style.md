@@ -66,7 +66,7 @@ not replace the review.
    on release and restore the previous transform on cancellation. Verify a
    matched zoom against the Mac's confirmed dimensions and the visible bounds
    of the desktop, including after reconnecting at the largest zoom.
-   Keep the last presented desktop visible and interactive during pane changes. Use one scale on both axes for the retained layer, every Metal draw and pointer mapping. Center and clip a mismatched picture to fill the pane. Check the diameter of a circle on both axes during rotation and the four corners after the new native picture arrives. Clear the surface at authenticated session boundaries. Verify the first and settled presentations at the saved zoom. Measure local presentation and the arrival of native-resolution pixels separately.
+   Keep the last presented desktop visible and interactive during pane changes. Use one scale on both axes for the retained layer, every Metal draw and pointer mapping. Keep the upper-left corner of an unpinched, matched desktop anchored as its pane changes. Clip at the trailing and bottom edges until the replacement picture arrives. Check the diameter of a circle on both axes during rotation and the four corners after the new native picture arrives. Clear the surface at authenticated session boundaries. Verify the first and settled presentations at the saved zoom. Measure local presentation and the arrival of native-resolution pixels separately.
    After a local pinch, route a one-finger drag to the viewport and a two-finger
    swipe to the Mac. Test both against a visible target on the remote desktop.
 9. **Interface.** Use short labels, native controls, Dynamic Type, VoiceOver labels,

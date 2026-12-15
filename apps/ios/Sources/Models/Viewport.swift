@@ -50,7 +50,7 @@ struct DesktopPane: Equatable {
 
 }
 
-struct DesktopMode: Equatable {
+struct DesktopMode: Codable, Equatable {
   let logical: CGSize
   var retina = false
   var backingScale: CGFloat { retina ? 2 : 1 }
@@ -67,13 +67,19 @@ struct DesktopMode: Equatable {
   }
 }
 
-/// Backing densities negotiated with this Mac during this connection.
-struct DesktopModeHistory {
+/// Bounded history of backing densities negotiated for one Mac.
+struct DesktopModeHistory: Codable, Equatable {
+  private static let capacity = 32
   private var modes: [DesktopMode] = []
+  var rejectedAtCreation: DesktopMode?
+
+  var isValid: Bool {
+    modes.count <= Self.capacity && modes.allSatisfy { $0.command != nil }
+  }
 
   mutating func record(_ mode: DesktopMode) {
     modes.removeAll { $0.logical == mode.logical }
-    if modes.count == 32 { modes.removeFirst() }
+    if modes.count == Self.capacity { modes.removeFirst() }
     modes.append(mode)
   }
 
@@ -112,7 +118,7 @@ struct Viewport: Equatable {
 
   /// Keep the whole source in the drawable while the compositor fills a changing pane.
   var drawsFullSource: Bool {
-    displayScale == .resizing && zoom == 1 && center == CGPoint(x: 0.5, y: 0.5)
+    displayScale == .resizing && zoom == 1
   }
 
   var isMagnified: Bool {
@@ -130,7 +136,7 @@ struct Viewport: Equatable {
     }
   }
 
-  /// The compositor centers and aspect-fills the last drawable until Metal presents again.
+  /// Map a retained drawable into the pane while its replacement is in flight.
   func aspectFilled(to size: CGSize) -> Viewport {
     guard size != viewSize, size.width > 0, size.height > 0 else { return self }
     var copy = self
@@ -163,6 +169,7 @@ struct Viewport: Equatable {
   mutating func fit() {
     zoom = 1
     center = CGPoint(x: 0.5, y: 0.5)
+    constrain()
   }
 
   mutating func magnify(
@@ -201,6 +208,11 @@ struct Viewport: Equatable {
   private mutating func constrain() {
     let visibleX = min(1, viewSize.width / (remoteSize.width * pointScale)) / 2
     let visibleY = min(1, viewSize.height / (remoteSize.height * pointScale)) / 2
+    if drawsFullSource {
+      // Keep the menu bar and window controls at their original corner during a reflow.
+      center = CGPoint(x: visibleX, y: visibleY)
+      return
+    }
     center.x = min(max(center.x, visibleX), 1 - visibleX)
     center.y = min(max(center.y, visibleY), 1 - visibleY)
   }

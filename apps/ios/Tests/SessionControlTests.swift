@@ -45,6 +45,58 @@ final class SessionControlTests: XCTestCase {
     XCTAssertNil(display.pendingMode)
   }
 
+  @MainActor
+  func testColdConnectUsesOnlyThisComputersConfirmedDensity() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let profile = UUID()
+    let pane = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 951, height: 669), nativeScale: 3, singleHEVCPicture: true))
+    let accepted = DesktopMode(logical: pane.pixels(at: 4))
+    let preferences = SessionPreferences(defaults: defaults)
+    preferences.zoom = 4
+    preferences.remember(accepted, for: profile)
+    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    let host = DisplayHost()
+    display.host = host
+    display.connected(to: profile)
+    display.updateDisplay(pane)
+    XCTAssertEqual(display.initialMode, accepted)
+    preferences.rememberCreationMismatch(accepted, for: profile)
+    let reopened = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    reopened.host = host
+    reopened.connected(to: profile)
+    reopened.updateDisplay(pane)
+    XCTAssertEqual(reopened.initialMode, DesktopMode(logical: pane.pixels(at: 1)))
+    display.connected(to: UUID())
+    XCTAssertEqual(display.initialMode, DesktopMode(logical: accepted.logical, retina: true))
+  }
+
+  @MainActor
+  func testKeyboardAnimationRequestsOnlyItsDestinationAndKeepsTheOldSourceDistinct() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    let host = DisplayHost()
+    display.host = host
+    let full = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 600), nativeScale: 1))
+    let halfway = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 500), nativeScale: 1))
+    let end = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 400), nativeScale: 1))
+    display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
+    display.layout(full, destination: end)
+    display.layout(halfway, destination: end)
+    display.layout(end, destination: nil)
+    XCTAssertEqual(host.commands, [.resize(width: 800, height: 400)])
+    XCTAssertFalse(display.acceptsOpeningPicture(full.size))
+    XCTAssertTrue(display.acceptsOpeningPicture(end.size))
+    display.receivedGeometry(width: 800, height: 400, canResize: true, requested: nil)
+    display.sourcePictureChanged(end.size)
+    XCTAssertNil(display.pendingMode)
+    XCTAssertEqual(display.sizeBeforeRequest, full.size)
+  }
+
   func testOneFingerSwipeLatchesMenuOrDesktopDestination() {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     var swipe = DesktopSwipe()

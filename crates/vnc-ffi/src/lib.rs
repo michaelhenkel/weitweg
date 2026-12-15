@@ -72,6 +72,12 @@ pub struct DesktopSize {
     pub height: u16,
 }
 
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct VirtualDisplayMode {
+    pub logical_size: DesktopSize,
+    pub retina: bool,
+}
+
 #[derive(uniffi::Record)]
 pub struct ConnectionConfig {
     pub host: String,
@@ -79,8 +85,12 @@ pub struct ConnectionConfig {
     pub security: Security,
     #[uniffi(default = false)]
     pub high_performance: bool,
+    /// Legacy single-density initial size. Supply at most one initial display request.
     #[uniffi(default = None)]
     pub initial_desktop: Option<DesktopSize>,
+    /// A negotiated mode includes logical dimensions and backing density.
+    #[uniffi(default = None)]
+    pub initial_mode: Option<VirtualDisplayMode>,
     pub pixel_format: PixelFormat,
     pub trusted_server_key: Option<String>,
     pub username: String,
@@ -231,7 +241,7 @@ pub enum Event {
         width: u16,
         height: u16,
         can_resize: bool,
-        requested: Option<DesktopSize>,
+        requested: Option<VirtualDisplayMode>,
     },
     MediaClock {
         kind: MediaKind,
@@ -386,6 +396,14 @@ impl Connection {
     /// Construct off the main actor; network work starts on the owned runtime.
     #[uniffi::constructor]
     pub fn new(configuration: ConnectionConfig) -> Result<Arc<Self>, Failure> {
+        let mode = match (configuration.initial_desktop, configuration.initial_mode) {
+            (Some(_), Some(_)) => return Err(Failure::Configuration),
+            (_, Some(mode)) => Some(mode),
+            (size, None) => size.map(|logical_size| VirtualDisplayMode {
+                logical_size,
+                retina: false,
+            }),
+        };
         let tls = config::tls_config(&configuration.ca_pem)?;
         let config = config::Config {
             host: configuration.host,
@@ -414,11 +432,14 @@ impl Connection {
             .map_err(|_| Failure::Worker)?;
         let (session, events) = {
             let _guard = runtime.enter();
-            Session::start_with_desktop(
+            Session::start_with_mode(
                 config,
-                configuration.initial_desktop.map(|size| model::Size {
-                    width: size.width,
-                    height: size.height,
+                mode.map(|mode| model::DisplayMode {
+                    logical_size: model::Size {
+                        width: mode.logical_size.width,
+                        height: mode.logical_size.height,
+                    },
+                    retina: mode.retina,
                 }),
             )?
         };
@@ -499,9 +520,12 @@ impl Connection {
                 width: size.width,
                 height: size.height,
                 can_resize,
-                requested: requested.map(|s| DesktopSize {
-                    width: s.width,
-                    height: s.height,
+                requested: requested.map(|mode| VirtualDisplayMode {
+                    logical_size: DesktopSize {
+                        width: mode.logical_size.width,
+                        height: mode.logical_size.height,
+                    },
+                    retina: mode.retina,
                 }),
             },
             model::Event::MediaClock {
@@ -678,6 +702,7 @@ mod tests {
             security: Security::Apple,
             high_performance: false,
             initial_desktop: None,
+            initial_mode: None,
             pixel_format: PixelFormat::Rgb888,
             trusted_server_key: None,
             username: "test".into(),

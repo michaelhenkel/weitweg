@@ -69,6 +69,10 @@ Use the **WeitwegInteraction** scheme with a saved fixture Mac for touch, trackp
 
 For the full-screen trackpad check, start `ClickTarget --trackpad`, leave the Duo flat in landscape, and set `TEST_RUNNER_REMOTE_TEST_TRACKPAD=1`. Run `testFullScreenTrackpadMovesAndClicksAtThePointer` with the default landscape input mode. It checks that a finger can lift and tap elsewhere while the Mac receives the click at the pointer. It also checks that switching to direct touch and back preserves the desktop bounds.
 
+For the landscape keyboard regression, start `ClickTarget --edges` and set `TEST_RUNNER_REMOTE_TEST_EDGES=1`. Run `testLandscapeKeyboardKeepsMacWindowGeometry` with the Duo flat in landscape. It checks the four Mac corners and a circular target at 400% on connection, with the keyboard open and after dismissal. It opens the session drawer while typing and checks that the keyboard and desktop bounds stay in place.
+
+The live case `testFirstDrawableAtSavedZoomAcrossPaneOrientations` records the first presented desktop extent, then measures the interval from each keyboard or pane change to both the first updated Metal presentation and the first matching native desktop. It checks the scale and position of every reported geometry. The pane-size changes in this case run on the phone with its physical orientation held fixed.
+
 For example, with the Mac fixture running in `--arrows` mode:
 
 ```sh

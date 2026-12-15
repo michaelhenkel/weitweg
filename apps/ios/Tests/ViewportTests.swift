@@ -65,6 +65,24 @@ final class ViewportTests: XCTestCase {
     XCTAssertEqual(viewport.remotePoint(anchor).y, pixel.y, accuracy: 0.001)
   }
 
+  func testKeyboardContractionRetainsTheMenuBarAndPinchAnchor() {
+    let source = CGSize(width: 714, height: 502)
+    let full = CGSize(width: 951, height: 669)
+    var viewport = Viewport()
+    viewport.resize(view: full, remote: source, displayScale: .resizing)
+    let anchor = CGPoint(x: 320, y: 160)
+    for height in [610.0, 522, 380, 450, 600] {
+      let pane = CGSize(width: full.width, height: height)
+      var retained = viewport.aspectFilled(to: pane)
+      XCTAssertEqual(retained.desktopRect.minY, 0, accuracy: 0.001)
+      XCTAssertGreaterThanOrEqual(retained.desktopRect.maxY, height)
+      let pixel = retained.remotePoint(anchor)
+      retained.magnify(by: 1.6, at: anchor)
+      XCTAssertEqual(retained.remotePoint(anchor).x, pixel.x, accuracy: 0.001)
+      XCTAssertEqual(retained.remotePoint(anchor).y, pixel.y, accuracy: 0.001)
+    }
+  }
+
   @MainActor
   func testDrawerFitsTheActivePaneAndExpandsForLargerText() throws {
     let window = CGRect(x: 0, y: 0, width: 669, height: 951)
