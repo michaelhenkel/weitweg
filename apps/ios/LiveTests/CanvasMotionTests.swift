@@ -8,6 +8,17 @@ import XCTest
 final class CanvasMotionTests: XCTestCase {
   @MainActor
   func testSoftwareKeyboardWithOnePicture() async throws {
+    try await exerciseCanvas(rotate: false)
+  }
+
+  @MainActor
+  func testRotationWithOnePicture() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1")
+    try await exerciseCanvas(rotate: true)
+  }
+
+  @MainActor
+  private func exerciseCanvas(rotate: Bool) async throws {
     let scene = try await foregroundTestScene()
     let previous = scene.keyWindow
     let window = UIWindow(windowScene: scene)
@@ -15,7 +26,9 @@ final class CanvasMotionTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
     let session = SessionModel(store: ProfileStore(suiteName: name), defaults: defaults)
-    let source = CGSize(width: 670, height: 952)
+    let source = window.bounds.size
+    let width = Int(source.width)
+    let height = Int(source.height)
     session.display.setSource(size: source, resizable: true)
     func configuration() -> CanvasConfiguration {
       CanvasConfiguration(
@@ -35,15 +48,42 @@ final class CanvasMotionTests: XCTestCase {
     let renderer = try XCTUnwrap(session.renderer)
     let first = expectation(description: "Single source frame")
     renderer.layoutPresented = { _, _ in first.fulfill() }
-    var pixels = Data(repeating: 240, count: 670 * 952 * 4)
-    let line = Data(repeating: 16, count: 300 * 4)
-    for row in 326..<626 {
-      let start = (row * 670 + 185) * 4
+    var pixels = Data(repeating: 240, count: width * height * 4)
+    let edge = min(width, height) / 3
+    let line = Data(repeating: 16, count: edge * 4)
+    for row in 0..<edge {
+      let start = (((height - edge) / 2 + row) * width + (width - edge) / 2) * 4
       pixels.replaceSubrange(start..<(start + line.count), with: line)
     }
-    let patch = Patch(x: 0, y: 0, width: 670, height: 952, pixels: pixels)
-    try await renderer.upload(Frame(width: 670, height: 952, patches: [patch], canResize: true))
+    let patch = Patch(x: 0, y: 0, width: UInt16(width), height: UInt16(height), pixels: pixels)
+    try await renderer.upload(
+      Frame(width: UInt16(width), height: UInt16(height), patches: [patch], canResize: true))
     await fulfillment(of: [first], timeout: 5)
+    if rotate {
+      let goal = expectation(description: "Quarter turn")
+      var intermediate = false
+      var projected = false
+      print("DUO_TURN ready")
+      renderer.layoutPresented = { layout, _ in
+        let pane = layout.viewSize
+        let rect = layout.desktopRect
+        XCTAssertEqual(rect.width / rect.height, source.width / source.height, accuracy: 0.00001)
+        XCTAssertEqual(rect.midX, pane.width / 2, accuracy: 0.001)
+        XCTAssertEqual(rect.midY, pane.height / 2, accuracy: 0.001)
+        if pane.width != source.width, pane.width != source.height {
+          intermediate = true
+          if layout.presentationScale < 1 { projected = true }
+        }
+        if pane.width == source.height, pane.height == source.width, layout.presentationScale == 1 {
+          XCTAssertTrue(intermediate)
+          XCTAssertTrue(projected)
+          renderer.layoutPresented = nil
+          goal.fulfill()
+        }
+      }
+      await fulfillment(of: [goal], timeout: 75)
+      return
+    }
 
     func check(
       _ label: String, until ready: @escaping (CGSize) -> Bool, change: () -> Void
@@ -51,7 +91,7 @@ final class CanvasMotionTests: XCTestCase {
       let goal = expectation(description: label)
       let initial = renderer.viewport.viewSize
       var frames: [TimeInterval] = []
-      var minimum: CGFloat = 1
+      var intermediate = false
       let started = CACurrentMediaTime()
       renderer.layoutPresented = { layout, time in
         XCTAssertEqual(layout.remoteSize, source)
@@ -61,10 +101,10 @@ final class CanvasMotionTests: XCTestCase {
         XCTAssertLessThanOrEqual(rect.width, size.width + 1)
         XCTAssertLessThanOrEqual(rect.height, size.height + 1)
         frames.append(time)
+        XCTAssertEqual(layout.presentationScale, 1)
+        if size != initial && size != renderer.viewport.viewSize { intermediate = true }
         if size != initial, size == renderer.viewport.viewSize, ready(size) {
-          minimum = min(minimum, layout.presentationScale)
-          guard layout.drawsFullSource || (minimum < 0.88 && layout.presentationScale >= 0.91)
-          else { return }
+          XCTAssertTrue(intermediate)
           renderer.layoutPresented = nil
           goal.fulfill()
         }

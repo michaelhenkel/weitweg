@@ -20,24 +20,22 @@ final class DesktopTransitionTests: XCTestCase {
     ]
     for start in panes {
       for end in panes where end != start {
-        var transition = DesktopTransition()
         let old = viewport(start)
         let new = old.fitted(in: end)
-        transition.move(from: old, to: new, at: 0)
         var destination = new
         for tick in 0...120 {
           if tick == 60 {
             destination = old
-            transition.move(from: new, to: old, at: 0.5)
           }
           let t = CGFloat(min(tick, 120 - tick)) / 60
           let pane = CGSize(
             width: start.width + (end.width - start.width) * t,
             height: start.height + (end.height - start.height) * t)
+          let cover = max(
+            pane.width / destination.viewSize.width, pane.height / destination.viewSize.height)
           let backing = CGSize(
-            width: max(start.width, end.width), height: max(start.height, end.height))
-          let frame = transition.frame(
-            for: destination, visible: pane, centeredIn: backing, at: Double(tick) / 120)
+            width: destination.viewSize.width * cover, height: destination.viewSize.height * cover)
+          let frame = DesktopTransition.frame(for: destination, visible: pane)
           let rect = frame.rect
           let width = CGFloat(rect.z) * backing.width
           let height = CGFloat(rect.w) * backing.height
@@ -45,8 +43,7 @@ final class DesktopTransitionTests: XCTestCase {
           XCTAssertEqual(rect.y + rect.w / 2, 0.5, accuracy: 0.00001)
           XCTAssertEqual(width / start.width, height / start.height, accuracy: 0.00001)
           let coverage = max(width / pane.width, height / pane.height)
-          XCTAssertGreaterThanOrEqual(coverage, 0.85999)
-          XCTAssertLessThanOrEqual(coverage, 1.00001)
+          XCTAssertEqual(coverage, 1, accuracy: 0.00001)
           XCTAssertEqual(coverage, frame.layout.presentationScale, accuracy: 0.00001)
           XCTAssertEqual(frame.layout.desktopRect.width, width, accuracy: 0.001)
           XCTAssertEqual(frame.layout.desktopRect.height, height, accuracy: 0.001)
@@ -55,49 +52,121 @@ final class DesktopTransitionTests: XCTestCase {
           XCTAssertEqual(point.x, start.width * 0.75, accuracy: 0.001)
           XCTAssertEqual(point.y, start.height / 4, accuracy: 0.001)
         }
-        XCTAssertFalse(transition.isActive)
       }
     }
   }
 
-  func testReversalDuringDissolvePreservesTheCurrentMixAndReleasesOldTexture() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-    func image(_ width: Int, _ height: Int) throws -> any MTLTexture {
-      try XCTUnwrap(
-        device.makeTexture(
-          descriptor: .texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)))
+  func testQuarterTurnsFitTheDisplayAtEveryAngleInBothDirections() throws {
+    for start in [CGSize(width: 951, height: 669), CGSize(width: 402, height: 874)] {
+      let end = CGSize(width: start.height, height: start.width)
+      let forward = try XCTUnwrap(
+        DesktopRotation(
+          id: UUID(), from: start, to: end, transform: CGAffineTransform(rotationAngle: .pi / 2)))
+      let reverse = try XCTUnwrap(
+        DesktopRotation(
+          id: UUID(), from: end, to: start, transform: CGAffineTransform(rotationAngle: -.pi / 2)))
+      for tick in 0...180 {
+        let fraction = CGFloat(tick) / 180
+        let canvas = CGRect(
+          x: 0, y: 0,
+          width: start.width + (end.width - start.width) * fraction,
+          height: start.height + (end.height - start.height) * fraction)
+        for height in [canvas.height, canvas.height / 2] {
+          let pane = CGSize(width: canvas.width, height: height)
+          let center = CGPoint(x: canvas.midX, y: height / 2)
+          let projection = forward.projection(canvas: canvas, paneCenter: center)
+          let returning = reverse.projection(canvas: canvas, paneCenter: center)
+          let layout = viewport(start).fitted(in: pane)
+          let frame = DesktopTransition.frame(for: layout, visible: pane, projection: projection)
+          let back = DesktopTransition.frame(for: layout, visible: pane, projection: returning)
+          let rect = frame.layout.desktopRect
+          XCTAssertEqual(rect.width / start.width, rect.height / start.height, accuracy: 1e-9)
+          XCTAssertEqual(rect.width, back.layout.desktopRect.width, accuracy: 1e-8)
+          let angle = (1 - fraction) * .pi / 2
+          var clearance = min(pane.width - rect.width, pane.height - rect.height)
+          for x in [rect.minX, rect.maxX] {
+            for y in [rect.minY, rect.maxY] {
+              let point = CGPoint(x: x - canvas.midX, y: y - canvas.midY)
+                .applying(CGAffineTransform(rotationAngle: angle))
+              clearance = min(
+                clearance, end.width / 2 - abs(point.x), end.height / 2 - abs(point.y))
+            }
+          }
+          XCTAssertEqual(clearance, 0, accuracy: 1e-8)
+        }
+      }
     }
-    let portrait = viewport(CGSize(width: 20, height: 30))
-    let landscape = viewport(CGSize(width: 30, height: 20))
-    var transition = DesktopTransition()
-    let a = try image(20, 30)
-    let b = try image(30, 20)
-    transition.replace(a, layout: portrait, with: landscape.remoteSize, at: 1)
-    let reversal = 1.039
-    let forward = transition.frame(for: landscape, visible: landscape.viewSize, at: reversal)
-    let old = try XCTUnwrap(forward.outgoing)
-    XCTAssertTrue(old.texture === a)
-    XCTAssertGreaterThan(old.opacity, 0.5)
-    XCTAssertLessThan(old.opacity, 1)
-    transition.move(from: landscape, to: landscape.fitted(in: portrait.viewSize), at: reversal)
-    transition.replace(b, layout: landscape, with: portrait.remoteSize, at: reversal)
-    let reverse = transition.frame(for: portrait, visible: landscape.viewSize, at: reversal)
-    let retained = try XCTUnwrap(reverse.outgoing)
-    XCTAssertTrue(retained.texture === b)
-    XCTAssertEqual(retained.opacity + old.opacity, 1, accuracy: 0.00001)
-    // The new backing is portrait. Aspect fill shows its center 20 of 45 points.
-    func visibleRect(_ rect: SIMD4<Float>) -> SIMD4<Float> {
-      SIMD4(rect.x, (rect.y * 45 - 12.5) / 20, rect.z, rect.w * 45 / 20)
+  }
+
+  func testAperturesMatchInterruptedTurnsAndPaddedDrawables() throws {
+    let start = CGSize(width: 951, height: 669)
+    let end = CGSize(width: 669, height: 951)
+    let forward = try XCTUnwrap(
+      DesktopRotation(
+        id: UUID(), from: start, to: end, transform: CGAffineTransform(rotationAngle: .pi / 2)))
+    let back = try XCTUnwrap(
+      DesktopRotation(
+        id: UUID(), from: end, to: start, transform: CGAffineTransform(rotationAngle: -.pi / 2)))
+    let a = CGRect(origin: .zero, size: start)
+    let b = CGRect(origin: .zero, size: end)
+    let frames = forward.apertures(from: start, pane: a, to: b, source: start, previous: start)
+    for (index, aperture) in frames.enumerated() {
+      let t = CGFloat(index) / CGFloat(frames.count - 1)
+      let canvas = CGSize(
+        width: start.width + (end.width - start.width) * t,
+        height: start.height + (end.height - start.height) * t)
+      let scale =
+        min(aperture.width / end.width, aperture.height / end.height) * end.width / start.width
+      let theta = CGFloat.pi * t / 2
+      let projected = start.width * sin(theta) + start.height * cos(theta)
+      XCTAssertEqual(projected * scale, start.height, accuracy: 1e-8)
+      let reversed = try XCTUnwrap(
+        back.apertures(
+          from: canvas, pane: CGRect(origin: .zero, size: canvas), to: a, source: start,
+          previous: end
+        ).first)
+      let oldScale =
+        min(reversed.width / end.width, reversed.height / end.height) * end.width / start.width
+      let newScale = min(reversed.width / start.width, reversed.height / start.height)
+      XCTAssertEqual(oldScale, scale, accuracy: 1e-8)
+      XCTAssertEqual(newScale, scale, accuracy: 1e-8)
     }
-    for axis in 0..<4 {
-      XCTAssertEqual(visibleRect(retained.rect)[axis], forward.rect[axis], accuracy: 0.00001)
-      XCTAssertEqual(visibleRect(reverse.rect)[axis], old.rect[axis], accuracy: 0.00001)
+  }
+
+  func testEquivalentHalfTurnKeepsCornersVisibleWithoutChangingTheDestination() throws {
+    let size = CGSize(width: 951, height: 669)
+    let frame = CGRect(origin: .zero, size: size)
+    let turn = try XCTUnwrap(
+      DesktopRotation(
+        id: UUID(), from: size, to: size, transform: CGAffineTransform(rotationAngle: .pi)))
+    let samples = turn.apertures(from: size, pane: frame, to: frame, source: size, previous: size)
+    XCTAssertEqual(try XCTUnwrap(samples.first).width, size.width, accuracy: 1e-8)
+    XCTAssertEqual(samples[samples.count / 2].width, size.height, accuracy: 1e-8)
+    XCTAssertEqual(try XCTUnwrap(samples.last).width, size.width, accuracy: 1e-8)
+  }
+
+  func testKeyboardSpringFillsTheLivePaneOnEitherSideOfTheFitBoundary() {
+    let tall = CGSize(width: 951, height: 669)
+    let short = CGSize(width: 951, height: 394)
+    for source in [tall, short, CGSize(width: 951, height: 490)] {
+      for destination in [tall, short] {
+        let fit = min(destination.width / source.width, destination.height / source.height)
+        for tick in 0...300 {
+          let pane = CGSize(width: tall.width, height: short.height + CGFloat(tick))
+          let size = DesktopTransition.aperture(in: pane, target: destination, source: source)
+          let scale = min(size.width / destination.width, size.height / destination.height) * fit
+          XCTAssertEqual(
+            scale, min(pane.width / source.width, pane.height / source.height), accuracy: 1e-9)
+        }
+      }
     }
-    let settled = transition.frame(for: portrait, visible: portrait.viewSize, at: 2)
-    XCTAssertNil(settled.outgoing)
-    XCTAssertEqual(settled.rect, SIMD4(0, 0, 1, 1))
-    XCTAssertFalse(transition.isActive)
+  }
+
+  func testKeyboardAndHingeChangesDoNotCreateRotation() {
+    XCTAssertNil(
+      DesktopRotation(
+        id: UUID(), from: CGSize(width: 951, height: 669),
+        to: CGSize(width: 951, height: 380), transform: .identity))
   }
 
   @MainActor
@@ -148,7 +217,11 @@ final class DesktopTransitionTests: XCTestCase {
       XCTAssertEqual(
         layout.desktopRect.height, min(size.height, initial.height) * layout.presentationScale,
         accuracy: 0.001)
-      XCTAssertEqual(renderer.inputViewport.desktopRect, layout.desktopRect)
+      let live = renderer.inputViewport
+      XCTAssertEqual(live.desktopRect.midY, live.viewSize.height / 2, accuracy: 0.001)
+      XCTAssertEqual(
+        live.desktopRect.width / live.desktopRect.height, initial.width / initial.height,
+        accuracy: 0.00001)
       times.append(time)
       heights.append(size.height)
       if !reverse, size.height < 340 {
@@ -175,12 +248,11 @@ final class DesktopTransitionTests: XCTestCase {
       )
     }
 
-    // Finish a second change. The outgoing drawable already fits the desktop.
-    // Applying aspect fit again here shrinks the image for a few refreshes.
+    // The retained drawable stays uniformly scaled through the final handoff.
     let handoff = expectation(description: "New drawable pool takes over")
     renderer.layoutPresented = { layout, _ in
-      guard layout.viewSize == typing, surface.movingBacking == nil else { return }
-      XCTAssertEqual(surface.metalLayer.contentsGravity, .center)
+      guard layout.viewSize == typing else { return }
+      XCTAssertEqual(surface.metalLayer.contentsGravity, .resizeAspect)
       renderer.layoutPresented = nil
       handoff.fulfill()
     }
@@ -188,19 +260,4 @@ final class DesktopTransitionTests: XCTestCase {
     await fulfillment(of: [handoff], timeout: 5)
   }
 
-  func testStaticHoldParksAndZoomInterruptsMotion() {
-    var transition = DesktopTransition()
-    let initial = viewport(CGSize(width: 600, height: 900))
-    var typing = initial.fitted(in: CGSize(width: 600, height: 560))
-    transition.move(from: initial, to: typing, at: 0)
-    let end = transition.frame(for: typing, visible: typing.viewSize, at: 5)
-    XCTAssertFalse(end.needsTransitionPipeline)
-    XCTAssertFalse(transition.isActive)
-    XCTAssertEqual(end.layout, typing)
-    transition.move(from: initial, to: typing, at: 7)
-    XCTAssertTrue(transition.isActive)
-    typing.resize(view: typing.viewSize, remote: typing.remoteSize, displayScale: .local(2))
-    transition.move(from: initial, to: typing, at: 7.01)
-    XCTAssertFalse(transition.isActive)
-  }
 }

@@ -2,26 +2,35 @@
 
 ## Local motion while the Mac changes mode
 
-The Mac can take seconds to deliver the new desktop. During a turn or a
-software keyboard change, UIKit owns the pane and its rotation. Metal fits the
-last desktop to the visible pane at each display refresh. A centered drawable
-covers the union of the starting and destination bounds. Its edges move with
-the pane without rescaling a previously rendered picture. The input surface
-follows the same animation and uses the last confirmed drawing transform.
+UIKit supplies the destination bounds and rotation transform. Weitweg reads
+the current pane from the presentation layer and takes the destination pane
+from the keyboard guide and the hinge layout. The desktop and input surface
+move in one transaction. A new rotation replaces the previous one. Completion
+of an older transition cannot clear the new one.
 
-On an unpinched desktop, the retained image eases back to 86% of fit over
-340 ms and returns toward fit over 3.6 seconds. This gives the whole desktop
-room to move while the keyboard or window is changing shape. Movement stops
-if no picture arrives. As soon as a matching picture arrives, Metal blends
-the two independently fitted images over 125 ms and finishes the movement
-from its current scale over 220 ms. Windows that moved on the Mac can briefly
-overlap in the blend. A reversal can interrupt either phase. Reduce Motion
-disables the extra scale change and blend. A pinch takes direct control.
+The Mac picture has one scale for both axes. First fit its four corners in the
+pane. For each angle also project the rectangle into the physical display,
+accounting for a pane above the keyboard or beside the hinge. For width W,
+height H and angle θ, the horizontal span is |W cos θ| + |H sin θ|. The
+vertical span is |H cos θ| + |W sin θ|. The tighter fit wins. Core Animation
+samples the resulting Metal layer bounds using the window animation's timing
+curve. Sampling the model in half-degree steps approximates the continuous
+path between samples. The app does not receive per-refresh measurements of
+the physical display angle.
 
-These durations govern local presentation only. They never trigger a request
-or approve a new resolution. The stream still targets a single confirmed
-destination. The FPS counter counts distinct Mac pictures. Animation redraws
-do not advance the media clock.
+For keyboard changes, the Metal layer copies the pane's bounds animation,
+including the system spring. The renderer accounts for any padding in the
+drawable before applying aspect fit. It keeps the previous drawable's extent
+when the pane returns to the original desktop before a reply. Pointer input
+reads the moving layout. The arrow keys enter from the desktop's lower edge.
+
+Only the confirmed destination can trigger a remote resize. The last accepted
+picture stays visible until the first usable picture of the new mode. A change
+in aspect can leave space around the retained picture. Metal shades the area
+outside the desktop. The renderer no longer zooms on a timer or blends two
+window layouts. It cannot predict how Mac windows will reflow, or when the
+first picture of that layout will arrive. Local movement does not count as
+new video frames or advance the media clock.
 
 ### How to verify a transition
 
@@ -29,7 +38,8 @@ do not advance the media clock.
   and GPU pixel checks. The animated pane test reverses before the first
   destination and receives no replacement desktop.
 - In WeitwegLive, `CanvasMotionTests` exercises the system keyboard with a
-  single test pattern. `MacSessionTests` reports the first matching pane,
+  single test pattern. Set `REMOTE_TEST_ROTATION=1` for its quarter-turn
+  case. Turn the simulator at `DUO_TURN ready`. `MacSessionTests` reports the first matching pane,
   first target picture and settled viewport separately on a saved Mac.
 - In WeitwegInteraction, run `testKeyboardReturnsToTheOriginalDesktop`.
   For physical rotation, enable `REMOTE_TEST_ROTATION` and run
@@ -38,7 +48,34 @@ do not advance the media clock.
   frames around both ends of the keyboard animation. A presentation callback
   alone cannot detect a second layer transform. Keep recordings private.
 
-### Screen recordings of live High Performance sessions
+### Compositor check with a stationary test image
+
+The Duo simulator ran the production canvas, Metal renderer and software
+keyboard with a single uploaded frame. The image contains a centered square
+and a bright perimeter. The two turns below are separate runs. The recorder
+captured the built-in display at 2006 × 2852. Analysis used a 540 × 768
+copy in fixed device coordinates. A minimum-area rectangle around the dark
+square estimates the ratio between its sides. Times use recorded timestamps
+from first detected rotation to the first upright square at the other end.
+
+| Turn | Window (s) | Samples | Distinct measured side lengths | Median / p95 sample interval (ms) | Largest ratio error |
+| --- | --- | ---: | ---: | --- | ---: |
+| Landscape to portrait | 16.0467–16.3217 | 41 | 27 | 5.0 / 13.4 | 0.41% |
+| Portrait to landscape | 9.2567–9.5350 | 38 | 25 | 6.6 / 15.0 | 0.22% |
+
+At 45.7° in the return turn the estimated desktop spanned 538 × 536
+pixels. In the landscape keyboard recording, 117 frames contained the
+pattern. On a 768 × 540 copy, the horizontal center stayed at 384 and the
+two diameters of the square differed by at most one pixel. The square
+contracted from 180 to 106 pixels and returned to 180 without a second
+contraction. Recorder timestamps include duplicates. Neither these intervals
+nor the sampled lengths measure the physical panel refresh rate.
+
+These checks isolate local geometry. They do not exercise a live Mac,
+a replacement picture, or a physical hinge. The following historical
+recordings predate the removal of the timed zoom and crossfade.
+
+### Earlier recordings of live High Performance sessions
 
 The following intervals are from uncut recordings of the app on a LAN. The
 Mac ran Screen Sharing. Each file was decoded in presentation order. The

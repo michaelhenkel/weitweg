@@ -56,7 +56,7 @@ final class CanvasController: UIViewController {
   override func viewWillTransition(
     to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator
   ) {
-    let transition = canvas.beginTransition(to: size)
+    let transition = canvas.beginTransition(to: size, transform: coordinator.targetTransform)
     super.viewWillTransition(to: size, with: coordinator)
     let registered = coordinator.animate(
       alongsideTransition: { [weak canvas] _ in
@@ -180,6 +180,7 @@ final class CanvasContainer: UIView {
     // Folding can move this canvas between windows mid-transition. Keep the
     // coordinator and the last confirmed keyboard until the new layout arrives.
     if window == nil {
+      desktop.rotation = nil
       transition.detach()
       keyboardAnimation = nil
     }
@@ -209,16 +210,9 @@ final class CanvasContainer: UIView {
       bottomInset: safeAreaInsets.bottom)
     let upper = desktopFrame(regions.desktop, keyboard: keyboardFrame)
     let keyboardConstrained = upper.height < regions.desktop.height
-    if let keyboardFrame, keyboardConstrained,
-      keyboardFrame.minY - upper.maxY >= KeyboardArrows.height
-    {
-      let arrowFrame = CGRect(
-        x: upper.minX, y: upper.maxY, width: upper.width, height: KeyboardArrows.height)
-      arrows.frame = arrowFrame
-      if arrows.superview == nil { addSubview(arrows) }
-    } else {
-      arrows.removeFromSuperview()
-    }
+    let showArrows =
+      keyboardConstrained
+      && (keyboardFrame?.minY ?? upper.maxY) - upper.maxY >= KeyboardArrows.height
     trackpad.isHidden =
       !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
     if trackpad.isHidden { trackpad.endPointerMotion() }
@@ -226,15 +220,33 @@ final class CanvasContainer: UIView {
     let ready = transition.canCommit(
       keyboardExpected: keyboardExpected, keyboardConstrained: keyboardConstrained,
       guide: guide, bounds: bounds, window: window.map { convert($0.bounds, from: $0) })
+    if desktop.rotation != nil { desktop.targetPane = upper }
     update(size: upper.size, keyboardConstrained: keyboardConstrained, previewOnly: !ready)
-    placeDesktop(in: upper)
+    placeDesktop(in: upper, showArrows: showArrows)
   }
 
-  private func placeDesktop(in frame: CGRect) {
+  private func placeDesktop(in frame: CGRect, showArrows: Bool) {
+    if showArrows, arrows.superview == nil {
+      // The first keyboard frame begins below the visible desktop. Giving
+      // UIKit a real starting frame avoids flying in from the origin.
+      UIView.performWithoutAnimation {
+        let start = desktop.layer.presentation()?.frame ?? desktop.frame
+        arrows.frame = CGRect(
+          x: frame.minX, y: start.maxY, width: frame.width, height: KeyboardArrows.height)
+        addSubview(arrows)
+        arrows.layoutIfNeeded()
+      }
+    }
+    if !showArrows { arrows.removeFromSuperview() }
     let layout = {
+      if showArrows {
+        self.arrows.frame = CGRect(
+          x: frame.minX, y: frame.maxY, width: frame.width, height: KeyboardArrows.height)
+      }
       self.desktop.frame = frame
       self.input.frame = frame
       // Commit both bounds in the same UIKit transaction, including a reversal.
+      if self.desktop.rotation != nil { self.desktop.setNeedsLayout() }
       self.desktop.layoutIfNeeded()
     }
     guard frame != desktop.frame, frame.width == desktop.frame.width,
@@ -258,10 +270,14 @@ final class CanvasContainer: UIView {
     return CGRect(origin: pane.origin, size: CGSize(width: pane.width, height: height))
   }
 
-  func beginTransition(to size: CGSize) -> UUID {
+  func beginTransition(to size: CGSize, transform: CGAffineTransform) -> UUID {
     keyboardAnimation = nil
     session.display.beginLayoutChange()
-    return transition.begin(to: size)
+    let id = transition.begin(to: size)
+    desktop.targetPane = nil
+    desktop.rotation = DesktopRotation(id: id, from: bounds.size, to: size, transform: transform)
+    desktop.setNeedsLayout()
+    return id
   }
 
   func layoutDestination(_ id: UUID) {
@@ -271,6 +287,7 @@ final class CanvasContainer: UIView {
   }
 
   func finishTransition(_ id: UUID) {
+    if desktop.rotation?.id == id { desktop.rotation = nil }
     transition.finish(id)
     setNeedsLayout()
   }

@@ -1,136 +1,138 @@
-import MetalKit
+import CoreGraphics
+import Foundation
 
-/// Presentation only. Neither the clock nor the outgoing texture can admit a Mac mode.
-struct DesktopTransition {
-  struct Blend {
-    let texture: any MTLTexture
-    let rect: SIMD4<Float>
-    let opacity: Float
+/// UIKit rotates the window outside its layer tree. Its presentation bounds
+/// carry the progress of the same turn, including a reversal in flight.
+struct DesktopRotation {
+  let id: UUID
+  let start: CGSize
+  let destination: CGSize
+  let radians: CGFloat
+
+  init?(id: UUID, from start: CGSize, to destination: CGSize, transform: CGAffineTransform) {
+    guard start.width > 0, start.height > 0, destination.width > 0, destination.height > 0,
+      transform.a < 0 || transform.b != 0
+    else { return nil }
+    self.id = id
+    self.start = start
+    self.destination = destination
+    radians = atan2(transform.b, transform.a)
   }
 
+  private func remainingAngle(in canvas: CGSize) -> CGFloat {
+    let dx = start.width - destination.width
+    let dy = start.height - destination.height
+    guard dx != 0 || dy != 0 else { return radians }
+    let remaining =
+      abs(dx) >= abs(dy)
+      ? (canvas.width - destination.width) / dx : (canvas.height - destination.height) / dy
+    return radians * min(1, max(0, remaining))
+  }
+
+  func projection(canvas: CGRect, paneCenter: CGPoint) -> DesktopProjection {
+    DesktopProjection(
+      clip: destination, angle: start == destination ? 0 : remainingAngle(in: canvas.size),
+      offset: CGPoint(x: paneCenter.x - canvas.midX, y: paneCenter.y - canvas.midY))
+  }
+
+  /// The drawable includes the area outside the desktop. Keep this padding
+  /// outside the fit calculation, even when reversing a turn before a reply.
+  func apertures(
+    from canvas: CGSize, pane: CGRect, to end: CGRect, source: CGSize, previous: CGSize
+  ) -> [CGSize] {
+    let angle = remainingAngle(in: canvas)
+    let steps = max(1, Int(ceil(abs(angle) * 360 / .pi)))
+    let target = min(end.width / source.width, end.height / source.height)
+    let prior = min(previous.width / source.width, previous.height / source.height)
+    // A retained drawable can contain padding on the other axis. Both
+    // drawables must fit at the same scale before the first Metal swap.
+    let width = end.width / target
+    let height = end.height / target
+    let backing: CGSize
+    if end.width * source.height > end.height * source.width {
+      backing = CGSize(width: width, height: max(height, previous.height / prior))
+    } else if end.width * source.height < end.height * source.width {
+      backing = CGSize(width: max(width, previous.width / prior), height: height)
+    } else {
+      backing = CGSize(width: previous.width / prior, height: previous.height / prior)
+    }
+    return (0...steps).map { tick in
+      let progress = CGFloat(tick) / CGFloat(steps)
+      func interpolate(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+      let offset = CGPoint(
+        x: interpolate(pane.midX - canvas.width / 2, end.midX - destination.width / 2),
+        y: interpolate(pane.midY - canvas.height / 2, end.midY - destination.height / 2))
+      let physical = DesktopProjection(
+        clip: destination, angle: angle * (1 - progress), offset: offset)
+      let fit = min(
+        interpolate(pane.width, end.width) / source.width,
+        interpolate(pane.height, end.height) / source.height)
+      let visible = CGSize(width: source.width * fit, height: source.height * fit)
+      let scale = physical.scale(for: visible) * fit
+      return CGSize(width: backing.width * scale, height: backing.height * scale)
+    }
+  }
+}
+
+/// In the destination coordinate system, all four corners must also fit
+/// the physical display. The keyboard or hinge can move the pane off center.
+struct DesktopProjection {
+  let clip: CGSize
+  let angle: CGFloat
+  let offset: CGPoint
+
+  func scale(for size: CGSize) -> CGFloat {
+    let c = cos(angle)
+    let s = sin(angle)
+    let width = clip.width - 2 * abs(c * offset.x - s * offset.y)
+    let height = clip.height - 2 * abs(s * offset.x + c * offset.y)
+    guard width > 0, height > 0 else { return 1 }
+    let projectedWidth = abs(c) * size.width + abs(s) * size.height
+    let projectedHeight = abs(s) * size.width + abs(c) * size.height
+    return min(1, width / projectedWidth, height / projectedHeight)
+  }
+}
+
+enum DesktopTransition {
   struct Frame {
     let layout: Viewport
     let rect: SIMD4<Float>
-    let backdrop: Float
-    let outgoing: Blend?
-    var needsTransitionPipeline: Bool { outgoing != nil || backdrop < 1 }
   }
 
-  private struct Dissolve {
-    let texture: any MTLTexture
-    let layout: Viewport
-    let start: TimeInterval
-    let opacity: Float
-
-    func weight(at time: TimeInterval) -> Float {
-      opacity * (1 - DesktopTransition.ease((time - start) / 0.125))
-    }
+  /// A destination drawable includes its edge fill. Scale each dimension
+  /// of the layer's bounds by that padding. Core Animation's aspect fit then
+  /// reduces to min(pane.width / source.width, pane.height / source.height)
+  /// even when the limiting dimension changes during a keyboard spring.
+  static func aperture(in pane: CGSize, target: CGSize, source: CGSize) -> CGSize {
+    let fit = min(target.width / source.width, target.height / source.height)
+    return CGSize(
+      width: pane.width * target.width / (source.width * fit),
+      height: pane.height * target.height / (source.height * fit))
   }
 
-  /// Both textures follow the same scale through the handoff. Start each new
-  /// trajectory at the current scale, even when another turn interrupts it.
-  private struct Motion {
-    let start: TimeInterval
-    let initial: CGFloat
-    let waiting: Bool
-
-    func scale(at time: TimeInterval) -> CGFloat {
-      let elapsed = max(0, time - start)
-      if !waiting {
-        return initial + (1 - initial) * CGFloat(DesktopTransition.ease(elapsed / 0.22))
-      }
-      // Pull back while the pane turns. Travel toward full fit as the Mac
-      // reflows. Finish at rest if the host declines or never sends a frame.
-      let pullback: TimeInterval = 0.34
-      let minimum: CGFloat = 0.86
-      if elapsed < pullback {
-        return initial + (minimum - initial) * CGFloat(DesktopTransition.ease(elapsed / pullback))
-      }
-      let progress = min(1, (elapsed - pullback) / 3.6)
-      let remaining = 1 - progress
-      return 1 - (1 - minimum) * remaining * remaining * (1 + 2 * progress)
-    }
-  }
-
-  private var motion: Motion?
-  private var dissolve: Dissolve?
-  var isActive: Bool { motion != nil || dissolve != nil }
-
-  mutating func move(from old: Viewport, to new: Viewport, at time: TimeInterval) {
-    guard new.zoom == 1, new.displayScale == .retaining || new.drawsFullSource else {
-      self = DesktopTransition()
-      return
-    }
-    if new.drawsFullSource {
-      settle(at: time)
-    } else if old.viewSize != new.viewSize, motion?.waiting != true {
-      motion = Motion(start: time, initial: motion?.scale(at: time) ?? 1, waiting: true)
-    }
-  }
-
-  private mutating func settle(at time: TimeInterval) {
-    guard let motion, motion.waiting else { return }
-    self.motion = Motion(start: time, initial: motion.scale(at: time), waiting: false)
-  }
-
-  private static func ease(_ fraction: TimeInterval) -> Float {
-    let t = Float(min(1, max(0, fraction)))
-    return t * t * (3 - 2 * t)
-  }
-
-  mutating func replace(
-    _ texture: any MTLTexture, layout: Viewport, with size: CGSize, at time: TimeInterval
-  ) {
-    var opacity: Float = 1
-    if let dissolve, dissolve.layout.remoteSize == size {
-      // A → B → A. Preserve B's contribution and replace A with its fresh picture.
-      opacity = 1 - dissolve.weight(at: time)
-    }
-    dissolve = Dissolve(texture: texture, layout: layout, start: time, opacity: opacity)
-    settle(at: time)
-  }
-
-  /// The oversized drawable stays centered behind the changing pane.
-  private static func rect(for layout: Viewport, in backing: CGSize) -> SIMD4<Float> {
-    if layout.drawsFullSource && layout.viewSize == backing { return SIMD4(0, 0, 1, 1) }
-    let pane = layout.viewSize
-    let desktop = layout.desktopRect
-    let width = backing.width
-    let height = backing.height
-    return SIMD4(
-      Float(0.5 + (desktop.minX - pane.width / 2) / width),
-      Float(0.5 + (desktop.minY - pane.height / 2) / height),
-      Float(desktop.width / width), Float(desktop.height / height))
-  }
-
-  mutating func frame(
-    for viewport: Viewport, visible: CGSize, centeredIn backing: CGSize? = nil,
-    at time: TimeInterval
+  /// Map exactly one desktop into the drawable centered behind the pane.
+  static func frame(
+    for viewport: Viewport, visible: CGSize,
+    projection: DesktopProjection? = nil
   ) -> Frame {
     let cover = max(
       visible.width / viewport.viewSize.width, visible.height / viewport.viewSize.height)
-    let extent =
-      backing
-      ?? CGSize(width: viewport.viewSize.width * cover, height: viewport.viewSize.height * cover)
-    let scale = motion?.scale(at: time) ?? 1
-    if let motion, time > motion.start, scale == 1 { self.motion = nil }
-    let layout =
-      visible == viewport.viewSize && scale == 1
-      ? viewport : viewport.fitted(in: visible, scale: scale)
-    var outgoing: Blend?
-    if let dissolve {
-      let weight = dissolve.weight(at: time)
-      if weight > 0 {
-        let prior = dissolve.layout.fitted(in: visible, scale: scale)
-        outgoing = Blend(
-          texture: dissolve.texture, rect: Self.rect(for: prior, in: extent),
-          opacity: weight)
-      } else {
-        self.dissolve = nil
-      }
+    let extent = CGSize(
+      width: viewport.viewSize.width * cover, height: viewport.viewSize.height * cover)
+    var layout = visible == viewport.viewSize ? viewport : viewport.fitted(in: visible)
+    if let projection {
+      let fitted = viewport.fitted(in: visible)
+      let scale = projection.scale(for: fitted.desktopRect.size)
+      if scale < 1 { layout = viewport.fitted(in: visible, scale: scale) }
     }
-    return Frame(
-      layout: layout, rect: Self.rect(for: layout, in: extent),
-      backdrop: Float(scale), outgoing: outgoing)
+    if layout.drawsFullSource && layout.viewSize == extent {
+      return Frame(layout: layout, rect: SIMD4(0, 0, 1, 1))
+    }
+    let desktop = layout.desktopRect
+    let rect = SIMD4(
+      Float(0.5 + (desktop.minX - visible.width / 2) / extent.width),
+      Float(0.5 + (desktop.minY - visible.height / 2) / extent.height),
+      Float(desktop.width / extent.width), Float(desktop.height / extent.height))
+    return Frame(layout: layout, rect: rect)
   }
 }

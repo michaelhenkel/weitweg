@@ -7,12 +7,130 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
   }
 
+  var rotation: DesktopRotation? {
+    didSet {
+      if oldValue?.id != rotation?.id { endMotion() }
+    }
+  }
+  var targetPane: CGRect?
+  var remoteSize: CGSize? {
+    didSet { if remoteSize != oldValue, motionSource != nil { setNeedsLayout() } }
+  }
+  private var motionSource: CGSize?
+  private var motionDestination: CGSize?
+  private(set) var retainedBacking: CGSize?
+  private static let motionKey = "desktop.motion"
+
+  private func endMotion() {
+    guard motionSource != nil else { return }
+    motionSource = nil
+    motionDestination = nil
+    if retainedBacking != nil {
+      UIView.performWithoutAnimation { drawableView.frame = bounds }
+    }
+    retainedBacking = nil
+    drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
+    drawableView.layer.removeAnimation(forKey: Self.motionKey)
+    setNeedsLayout()
+  }
+
+  /// Size the Metal layer in the same transaction as UIKit's window rotation.
+  /// The compositor can then follow every screen refresh even on a static Mac.
+  private func animateMotion() -> Bool {
+    guard let source = remoteSize, source.width > 0, source.height > 0,
+      !bounds.isEmpty, retaining || fullSourceSize != nil
+    else { return false }
+    if motionSource == source, motionDestination == bounds.size,
+      drawableView.layer.animation(forKey: Self.motionKey) != nil
+    {
+      return true
+    }
+    guard UIView.inheritedAnimationDuration > 0, let start = layer.presentation()?.frame,
+      !start.isEmpty, metalLayer.drawableSize.width > 0, metalLayer.drawableSize.height > 0
+    else { return false }
+    let animation: CAAnimation
+    // A reversal can return to the original Mac mode before a new picture
+    // arrives. Keep the previous edge fill until the desktop covers the pane.
+    let previous = fullSourceSize == source ? metalLayer.drawableSize : nil
+    if let rotation, let canvas = superview, canvas.bounds.size == rotation.destination,
+      frame == targetPane
+    {
+      animation = rotationAnimation(rotation, canvas: canvas, start: start, source: source)
+    } else if let timing = layer.animation(forKey: "bounds.size")?.copy() as? CABasicAnimation {
+      // Copy the actual spring, including its velocity and damping. The model
+      // layer already has the final bounds, so animate absolute values.
+      let backing = previous ?? bounds.size
+      timing.isAdditive = false
+      timing.fromValue = NSValue(
+        cgSize: DesktopTransition.aperture(in: start.size, target: backing, source: source))
+      timing.toValue = NSValue(
+        cgSize: DesktopTransition.aperture(in: bounds.size, target: backing, source: source))
+      animation = timing
+    } else {
+      return false
+    }
+    motionSource = source
+    motionDestination = bounds.size
+    retainedBacking = previous
+    drawableView.contentMode = .scaleAspectFit
+    drawableView.frame = bounds
+    if let previous {
+      // The compositor can finish before the next display-link callback.
+      // Its model must already describe the same fit as the last keyframe.
+      drawableView.bounds.size = DesktopTransition.aperture(
+        in: bounds.size, target: previous, source: source)
+    }
+    drawableView.layer.removeAnimation(forKey: "bounds.size")
+    drawableView.layer.add(animation, forKey: Self.motionKey)
+    resizeDrawable()
+    return true
+  }
+
+  private func rotationAnimation(
+    _ rotation: DesktopRotation, canvas: UIView, start: CGRect, source: CGSize
+  ) -> CAKeyframeAnimation {
+    let startCanvas = canvas.layer.presentation()?.bounds.size ?? rotation.start
+    let animation = CAKeyframeAnimation(keyPath: "bounds.size")
+    let matching =
+      canvas.layer.animation(forKey: "bounds.size") ?? layer.animation(forKey: "bounds.size")
+    animation.duration = matching?.duration ?? UIView.inheritedAnimationDuration
+    animation.timingFunction = matching?.timingFunction ?? CATransaction.animationTimingFunction()
+    let sizes = rotation.apertures(
+      from: startCanvas, pane: start, to: frame, source: source,
+      previous: metalLayer.drawableSize)
+    animation.values = sizes.map { NSValue(cgSize: $0) }
+    return animation
+  }
+
+  func motionLayout(for viewport: Viewport) -> Viewport? {
+    guard let motionSource, motionSource == viewport.remoteSize,
+      let pane = layer.presentation()?.bounds.size,
+      let aperture = drawableView.layer.presentation()?.bounds.size,
+      min(pane.width, pane.height, aperture.width, aperture.height) > 0
+    else { return nil }
+    if rotation == nil {
+      return pane == viewport.viewSize ? viewport : viewport.fitted(in: pane)
+    }
+    let target = retainedBacking ?? viewport.viewSize
+    let scale =
+      min(aperture.width / target.width, aperture.height / target.height)
+      * min(target.width / motionSource.width, target.height / motionSource.height)
+    let fit = min(pane.width / motionSource.width, pane.height / motionSource.height)
+    return viewport.fitted(in: pane, scale: min(1, scale / fit))
+  }
+
+  var projection: DesktopProjection? {
+    guard let rotation, let canvas = superview?.layer.presentation(),
+      let pane = layer.presentation()
+    else { return nil }
+    return rotation.projection(canvas: canvas.bounds, paneCenter: pane.position)
+  }
+
   private var drawableView = DrawableView()
-  private(set) var movingBacking: CGSize?
   var metalLayer: CAMetalLayer { drawableView.metalLayer }
 
   func installDrawableLayer(device: any MTLDevice, retaining previous: DesktopSurface? = nil) {
-    movingBacking = nil
+    endMotion()
     updateLink?.invalidate()
     updateLink = nil
     displayScene = nil
@@ -21,6 +139,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
       drawableView = DrawableView()
     }
     if let previous, previous !== self {
+      previous.endMotion()
       previous.updateLink?.invalidate()
       previous.updateLink = nil
       previous.displayScene = nil
@@ -29,6 +148,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     }
     drawableView.frame = bounds
     clipsToBounds = true
+    backgroundColor = .black
     insertSubview(drawableView, at: 0)
     drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
     drawableView.clipsToBounds = true
@@ -80,33 +200,22 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
 
   var retaining = false {
     didSet {
-      if retaining != oldValue && movingBacking == nil {
+      if retaining != oldValue && motionSource == nil {
         drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
       }
     }
   }
 
-  /// The layer clips a centered drawable. UIKit may move the clip between
-  /// display-link ticks, but it cannot enlarge the last frame behind Metal.
-  var movingExtent: CGSize? {
-    guard let movingBacking else { return nil }
-    let scale = metalLayer.contentsScale
-    return CGSize(width: movingBacking.width / scale, height: movingBacking.height / scale)
-  }
+  var isMoving: Bool { motionSource != nil }
 
   func presentationSize() -> CGSize {
-    let layer = drawableView.layer
-    let animating = layer.animationKeys()?.isEmpty == false
-    if !animating, movingBacking != nil {
-      movingBacking = nil
-      setNeedsLayout()
+    if motionSource != nil, drawableView.layer.animation(forKey: Self.motionKey) == nil {
+      endMotion()
     }
-    let live = animating ? layer.presentation()?.bounds.size ?? bounds.size : bounds.size
-    let moving = live.width > 0 && live.height > 0 && live != drawableView.bounds.size
-    if moving && movingBacking == nil && drawableView.contentMode != .scaleAspectFill {
-      drawableView.contentMode = .scaleAspectFill
-    }
-    return moving ? live : bounds.size
+    guard let size = layer.presentation()?.bounds.size, size.width > 0, size.height > 0,
+      isMoving || layer.animation(forKey: "bounds.size") != nil
+    else { return bounds.size }
+    return size
   }
 
   var fullSourceSize: CGSize? {
@@ -114,6 +223,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
   }
 
   var pixelSize: CGSize {
+    if let retainedBacking { return retainedBacking }
     let scale = traitCollection.displayScale
     let panel = CGSize(
       width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
@@ -129,6 +239,10 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if rotation != nil && (targetPane == nil || frame != targetPane) { return }
+    if animateMotion() { return }
+    if motionSource != nil { endMotion() }
+    drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
     if let fullSourceSize {
       var layout = Viewport()
       layout.resize(view: bounds.size, remote: fullSourceSize, displayScale: .resizing)
@@ -136,25 +250,10 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     } else {
       drawableView.frame = bounds
     }
-    // Allocate for the union once. A reversal can immediately reuse this pool.
-    // Keep center gravity through the final pool change. The outgoing drawable
-    // still contains the fitted desktop until the next presentation.
-    if UIView.inheritedAnimationDuration > 0, retaining || fullSourceSize != nil,
-      updateLink != nil, metalLayer.drawableSize.width > 0, metalLayer.drawableSize.height > 0
-    {
-      let current = metalLayer.drawableSize
-      let scale = traitCollection.displayScale
-      let extent = CGSize(
-        width: max(current.width, ceil(bounds.width * scale)),
-        height: max(current.height, ceil(bounds.height * scale)))
-      movingBacking = extent
-      drawableView.contentMode = .center
-      metalLayer.contentsScale = scale
-      if current != extent { metalLayer.drawableSize = extent }
-      return
-    }
-    if movingBacking != nil, drawableView.layer.animationKeys()?.isEmpty == false { return }
-    movingBacking = nil
+    resizeDrawable()
+  }
+
+  private func resizeDrawable() {
     let size = pixelSize
     if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
       metalLayer.contentsScale = traitCollection.displayScale

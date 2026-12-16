@@ -12,13 +12,6 @@ struct DesktopDraw {
     encoder.setRenderPipelineState(pipeline)
     encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)
     encoder.setFragmentTexture(texture, index: 0)
-    if frame.needsTransitionPipeline {
-      var previous = frame.outgoing?.rect ?? rect
-      var weights = SIMD2(frame.backdrop, frame.outgoing?.opacity ?? 0)
-      encoder.setFragmentTexture(frame.outgoing?.texture ?? texture, index: 1)
-      encoder.setFragmentBytes(&previous, length: MemoryLayout.size(ofValue: previous), index: 0)
-      encoder.setFragmentBytes(&weights, length: MemoryLayout.size(ofValue: weights), index: 1)
-    }
     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
   }
 

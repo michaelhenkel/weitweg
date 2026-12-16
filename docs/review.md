@@ -1,6 +1,22 @@
 # Weitweg engineering review
 
-## Metal presentation during rotation and keyboard changes
+## Match the Metal surface to UIKit rotation and keyboard motion
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `Input/DesktopCanvas.swift` | 1, 7–10, 13 | Read the coordinator transform and wait for the matching pane. Only the owning transition can clear it. Place the arrow row at the previous desktop edge before starting the keyboard spring. |
+| `Rendering/DesktopTransition.swift`, `Rendering/DesktopSurface.swift` | 3, 4, 7–10, 13 | Project all four corners into the display, including the offset of a keyboard or hinge pane. Animate the layer in the UIKit transaction. Keep the final model aligned with the last compositor frame. Reuse the previous backing on return to the original source. |
+| `Rendering/DesktopRenderer.swift`, `Rendering/DesktopDraw.swift`, `Rendering/Desktop.metal` | 3, 4, 7, 8, 10, 14 | Use one accepted texture and the live input transform. Remove the independent clock, pullback and two-texture blend. Preserve the existing mode admission, video pacing and distinct-frame accounting. |
+| `Tests/DesktopTransitionTests.swift`, `Tests/RenderingTests.swift` | 4, 7, 8, 11 | Check fitted Metal pixels, pointer geometry, quarter turns, equivalent half turns, interrupted returns, padding and the fit boundary of a keyboard spring. |
+| `LiveTests/CanvasMotionTests.swift`, `docs/display-transitions.md` | 5, 7, 8, 11, 12 | Keep instrumentation in test targets. Record actual simulator output and separate a stationary source from a remote session. Keep all captures local. |
+
+Validation on December 15, 2026
+
+- The Duo simulator passed 95 unit tests. The two quarter turns, portrait keyboard test and landscape keyboard test each passed in separate runs. A concurrent simulator launch was killed before test attachment. Both keyboard orientations were rerun separately. The final landscape recording verifies the retained backing at dismissal. See [measurements](display-transitions.md#compositor-check-with-a-stationary-test-image).
+- Formatting, strict Swift lint, Clippy with warnings denied and the Rust workspace passed. Rust ran 85 tests with two ignored. The dependency audit retained two allowed unmaintained package notices. The signed iOS Release build and bundle ID verified. Xcode skipped metadata extraction for the target without App Intents.
+- The Mac was serving an active Screen Sharing session. No live connection or physical device test was run against this revision. The previous hardware results below apply to the earlier implementation.
+
+## Earlier Metal presentation during rotation and keyboard changes
 
 | Files | Rules | Review |
 | --- | --- | --- |
