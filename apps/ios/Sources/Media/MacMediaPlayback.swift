@@ -6,6 +6,7 @@ import RFBRendering
 /// retains at most the newest image while Metal presents its predecessor.
 struct DecodedDesktop: @unchecked Sendable {
   let buffer: CVPixelBuffer
+  let decodedAt = CACurrentMediaTime()
   var period: TimeInterval?
   var playback: Playback?
 }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A pane in UIKit points. Both framebuffer axes use the same density.
 struct DesktopPane: Equatable {
@@ -114,6 +115,7 @@ struct DesktopModeHistory: Codable, Equatable {
 
 enum DesktopScale: Equatable {
   case resizing
+  case retaining
   case local(CGFloat)
   case matching(pixelsPerPoint: CGFloat)
 }
@@ -141,18 +143,29 @@ struct Viewport: Equatable {
   var pointScale: CGFloat {
     let fill = max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
     switch displayScale {
+    case .retaining:
+      return min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height) * zoom
     case .resizing: return fill * zoom
     case .local(let factor): return fill * factor * zoom
     case .matching(let density): return max(fill, 1 / density) * zoom
     }
   }
 
+  /// Keep every corner accessible until the Mac supplies the new layout.
+  /// A matched mode is rounded to the nearest even pixel on both axes.
+  static func reflowScale(view: CGSize, source: CGSize) -> DesktopScale {
+    let error = abs(source.width * view.height - source.height * view.width)
+    return error <= view.width + view.height ? .resizing : .retaining
+  }
+
   /// Map a retained drawable into the pane while its replacement is in flight.
-  func aspectFilled(to size: CGSize) -> Viewport {
+  func projected(to size: CGSize) -> Viewport {
     guard size != viewSize, size.width > 0, size.height > 0 else { return self }
     var copy = self
-    if drawsFullSource {
-      copy.resize(view: size, remote: remoteSize)
+    if drawsFullSource || displayScale == .retaining {
+      copy.resize(
+        view: size, remote: remoteSize,
+        displayScale: Self.reflowScale(view: size, source: remoteSize))
       return copy
     }
     let enlargement = max(size.width / viewSize.width, size.height / viewSize.height)
@@ -219,6 +232,10 @@ struct Viewport: Equatable {
   private mutating func constrain() {
     let visibleX = min(1, viewSize.width / (remoteSize.width * pointScale)) / 2
     let visibleY = min(1, viewSize.height / (remoteSize.height * pointScale)) / 2
+    if displayScale == .retaining && zoom == 1 {
+      center = CGPoint(x: 0.5, y: 0.5)
+      return
+    }
     if drawsFullSource {
       // Keep the menu bar and window controls at their original corner during a reflow.
       center = CGPoint(x: visibleX, y: visibleY)
@@ -251,7 +268,161 @@ struct DesktopPointer {
   }
 }
 
+/// Keep layout and network commits separate until UIKit supplies a coherent pane.
+/// Only the most recent coordinator can release a superseded transition.
+struct CanvasTransition {
+  private var active: UUID?
+  private var destinationBounds: CGSize?
+  private var coverActive: Bool?
+  private var retiringScreen = false
+  var hasDestination: Bool { destinationBounds == nil && !retiringScreen }
+  private var dockedFrame: CGRect?
+  private var alternateFrame: CGRect?
+  private var keyboardDestination: CGRect?
+  // During a window handoff UIKit can start a second presentation before
+  // completing the first. A nil count means the keyboard is attached.
+  private var pendingShows: Int?
+
+  mutating func begin(to size: CGSize) -> UUID {
+    let id = UUID()
+    active = id
+    destinationBounds = size
+    keyboardDestination = nil
+    return id
+  }
+
+  mutating func layout(_ id: UUID, bounds: CGSize) {
+    if active == id, destinationBounds == bounds {
+      destinationBounds = nil
+      retiringScreen = false
+    }
+  }
+
+  mutating func finish(_ id: UUID) {
+    guard active == id else { return }
+    active = nil
+    destinationBounds = nil
+    retiringScreen = false
+  }
+
+  // The outgoing screen can still report changes to its keyboard before
+  // UIKit moves the scene to the other side of the hinge.
+  mutating func hingeChanged(closed: Bool?) {
+    if let closed, let coverActive, closed != coverActive {
+      retiringScreen = true
+    }
+    coverActive = closed
+  }
+
+  mutating func keyboardFrame(
+    expected: Bool, guide: CGRect, bounds: CGRect, bottomInset: CGFloat
+  ) -> CGRect? {
+    guard expected else { return nil }
+    // The guide can catch up after the last keyboard notification. Reconcile
+    // it on layout as well, including a return to the other confirmed pose.
+    if pendingShows == nil, guide.height > bottomInset + 1, guide != dockedFrame {
+      if guide == alternateFrame {
+        confirmKeyboard(guide, guide: guide, bounds: bounds)
+      } else if let keyboardDestination {
+        confirmKeyboard(keyboardDestination, guide: guide, bounds: bounds)
+      }
+    }
+    // Retain a confirmed typing pane when the keyboard temporarily retracts
+    // on a half-turn. Never project the old height onto a new screen.
+    if let dockedFrame, dockedFrame.maxY == bounds.maxY, dockedFrame.width == bounds.width {
+      return dockedFrame
+    }
+    return guide.height > bottomInset + 1 ? guide : nil
+  }
+
+  mutating func detach() {
+    retiringScreen = false
+    coverActive = nil
+    alternateFrame = nil
+    keyboardDestination = nil
+    pendingShows = dockedFrame == nil ? nil : 0
+  }
+
+  mutating func resetKeyboard() {
+    dockedFrame = nil
+    alternateFrame = nil
+    keyboardDestination = nil
+    pendingShows = nil
+  }
+
+  // A predicted end frame can change while the keyboard is opening.
+  // The matching didShow event owns the first typing layout.
+  mutating func keyboardOpening() {
+    if let pendingShows {
+      self.pendingShows = pendingShows + 1
+    } else if active == nil, dockedFrame == nil {
+      pendingShows = 1
+    }
+  }
+
+  // A keyboard notification can describe the new width with the old height.
+  // Accept it only when all three frames agree in the same coordinate space.
+  mutating func keyboardArrived(
+    _ end: CGRect, guide: CGRect, bounds: CGRect, didShow: Bool = false
+  ) {
+    // UIKit reattaches the responder on a new screen. Its first frame change
+    // can still contain the outgoing keyboard's insets.
+    if let pendingShows {
+      guard didShow else { return }
+      if pendingShows > 1 {
+        self.pendingShows = pendingShows - 1
+        return
+      }
+      self.pendingShows = nil
+    }
+    guard !retiringScreen else { return }
+    keyboardDestination = end
+    confirmKeyboard(end, guide: guide, bounds: bounds)
+  }
+
+  private mutating func confirmKeyboard(_ end: CGRect, guide: CGRect, bounds: CGRect) {
+    guard hasDestination, guide.width > 0, guide.height > 0,
+      guide.minX == bounds.minX, guide.maxX == bounds.maxX, guide.maxY == bounds.maxY,
+      abs(end.minX - guide.minX) < 1, abs(end.maxX - guide.maxX) < 1,
+      abs(end.minY - guide.minY) < 1, abs(end.maxY - guide.maxY) < 1
+    else { return }
+    keyboardDestination = nil
+    if dockedFrame != guide { alternateFrame = dockedFrame }
+    dockedFrame = guide
+  }
+
+  mutating func canCommit(
+    keyboardExpected: Bool, keyboardConstrained: Bool, guide: CGRect, bounds: CGRect
+  ) -> Bool {
+    guard hasDestination else { return false }
+    if !keyboardExpected {
+      resetKeyboard()
+      return !keyboardConstrained
+    }
+    // Even a matching notification and guide may describe a keyboard in
+    // transit. Only the coordinator's completion releases a typing layout.
+    guard active == nil, pendingShows == nil else { return false }
+    // UIKit withdraws the software keyboard during a half-turn. Its safe-area
+    // guide must never replace the typing pane on the Mac.
+    if keyboardConstrained {
+      // The container can still resize after the guide was validated.
+      return dockedFrame == guide && guide.minX == bounds.minX
+        && guide.maxX == bounds.maxX && guide.maxY == bounds.maxY
+    }
+    return dockedFrame == nil
+  }
+}
+
 enum CanvasLayout {
+  static func accepts(_ division: CGRect?, in bounds: CGRect) -> Bool {
+    guard let division, bounds.intersects(division) else { return true }
+    // During a fold the incoming screen can still report the previous hinge.
+    if division.width > division.height {
+      return abs(division.width - bounds.width) < 1 && abs(division.minX - bounds.minX) < 1
+    }
+    return abs(division.height - bounds.height) < 1 && abs(division.minY - bounds.minY) < 1
+  }
+
   static func regions(in bounds: CGRect, division: CGRect?) -> (desktop: CGRect, trackpad: CGRect?)
   {
     guard let division, bounds.intersects(division) else { return (bounds, nil) }

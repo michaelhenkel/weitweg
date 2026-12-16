@@ -48,6 +48,228 @@ final class ViewportTests: XCTestCase {
       history.preferred(DesktopMode(logical: wide, retina: true), resizingPane: true).retina)
   }
 
+  func testOnlyTheLatestTransitionCanPublishGeometry() {
+    var transition = CanvasTransition()
+    let size = CGSize(width: 669, height: 951)
+    let original = transition.begin(to: size)
+    let replacement = transition.begin(to: size)
+    transition.layout(original, bounds: size)
+    transition.finish(original)
+    XCTAssertFalse(transition.hasDestination)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: false, keyboardConstrained: false, guide: .zero, bounds: .zero))
+    transition.layout(replacement, bounds: CGSize(width: 670, height: 951))
+    XCTAssertFalse(transition.hasDestination)
+    transition.layout(replacement, bounds: size)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: false, keyboardConstrained: false, guide: .zero, bounds: .zero))
+    transition.finish(replacement)
+    XCTAssertTrue(transition.hasDestination)
+  }
+
+  func testRotatingKeyboardRejectsTheOldHeightAtTheNewWidth() {
+    var transition = CanvasTransition()
+    let wide = CGRect(x: 0, y: 0, width: 678, height: 466)
+    let tall = CGRect(x: 0, y: 0, width: 466, height: 678)
+    let initial = CGRect(x: 0, y: 273, width: 678, height: 193)
+    transition.keyboardArrived(initial, guide: initial, bounds: wide, didShow: true)
+    let id = transition.begin(to: tall.size)
+    transition.layout(id, bounds: tall.size)
+    let stale = CGRect(x: 0, y: 485, width: 466, height: 193)
+    let oldGuide = CGRect(x: 0, y: 485, width: 678, height: 193)
+    transition.keyboardArrived(stale, guide: oldGuide, bounds: tall)
+    transition.finish(id)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: stale, bounds: tall))
+    let end = CGRect(x: 0, y: 413, width: 466, height: 265)
+    transition.keyboardArrived(end, guide: end, bounds: tall)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: end, bounds: tall))
+  }
+
+  func testKeyboardNotificationBeforeLayoutAndReturnWithoutAnotherNotification() {
+    var transition = CanvasTransition()
+    let wide = CGRect(x: 0, y: 0, width: 951, height: 669)
+    let tall = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let wideKeyboard = CGRect(x: 0, y: 442, width: 951, height: 227)
+    let tallKeyboard = CGRect(x: 0, y: 640, width: 669, height: 311)
+    transition.keyboardArrived(wideKeyboard, guide: wideKeyboard, bounds: wide, didShow: true)
+    let id = transition.begin(to: tall.size)
+    transition.keyboardArrived(tallKeyboard, guide: wideKeyboard, bounds: wide)
+    transition.layout(id, bounds: tall.size)
+    XCTAssertEqual(
+      transition.keyboardFrame(expected: true, guide: tallKeyboard, bounds: tall, bottomInset: 34),
+      tallKeyboard)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: tallKeyboard, bounds: tall))
+    transition.finish(id)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: tallKeyboard, bounds: tall))
+    let back = transition.begin(to: wide.size)
+    transition.layout(back, bounds: wide.size)
+    transition.finish(back)
+    XCTAssertEqual(
+      transition.keyboardFrame(expected: true, guide: wideKeyboard, bounds: wide, bottomInset: 34),
+      wideKeyboard)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: wideKeyboard, bounds: wide))
+  }
+
+  func testRotatingKeyboardRequiresCompletionEvenWhenProvisionalFramesAgree() {
+    var transition = CanvasTransition()
+    let bounds = CGRect(x: 0, y: 0, width: 466, height: 678)
+    let id = transition.begin(to: bounds.size)
+    transition.layout(id, bounds: bounds.size)
+    for height in stride(from: 120, through: 262, by: 1) {
+      let interim = CGRect(x: 0, y: 678 - height, width: 466, height: height)
+      transition.keyboardArrived(interim, guide: interim, bounds: bounds)
+      XCTAssertFalse(
+        transition.canCommit(
+          keyboardExpected: true, keyboardConstrained: true, guide: interim, bounds: bounds))
+    }
+    let destination = CGRect(x: 0, y: 413, width: 466, height: 265)
+    transition.keyboardArrived(destination, guide: destination, bounds: bounds)
+    transition.finish(id)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: destination, bounds: bounds))
+  }
+
+  func testFirstKeyboardWaitsForAttachmentAndExactCanvasBounds() {
+    var transition = CanvasTransition()
+    let bounds = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let predicted = CGRect(x: 0, y: 642, width: 669, height: 309)
+    let final = CGRect(x: 0, y: 640, width: 669, height: 311)
+    transition.keyboardOpening()
+    transition.keyboardArrived(predicted, guide: predicted, bounds: bounds)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: predicted, bounds: bounds))
+    transition.keyboardArrived(final, guide: final, bounds: bounds, didShow: true)
+    var wider = bounds
+    wider.size.width += 2.0 / 3
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: final, bounds: wider))
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: final, bounds: bounds))
+  }
+
+  func testOutgoingCoverCannotPublishItsRetractingKeyboard() {
+    var transition = CanvasTransition()
+    transition.hingeChanged(closed: true)
+    transition.hingeChanged(closed: false)
+    let cover = CGRect(x: 0, y: 0, width: 466, height: 678)
+    let guide = CGRect(x: 0, y: 619, width: 466, height: 59)
+    transition.keyboardArrived(
+      guide, guide: guide, bounds: cover)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: guide, bounds: cover))
+    let size = CGSize(width: 951, height: 669)
+    let id = transition.begin(to: size)
+    transition.detach()
+    XCTAssertFalse(transition.hasDestination)
+    transition.layout(id, bounds: size)
+    XCTAssertTrue(transition.hasDestination)
+  }
+
+  func testKeyboardSurvivesHalfTurnAndDismissesExplicitly() {
+    var transition = CanvasTransition()
+    let bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+    let visible = CGRect(x: 0, y: 442, width: 951, height: 227)
+    let inset = CGRect(x: 0, y: 635, width: 951, height: 34)
+    transition.keyboardArrived(visible, guide: visible, bounds: bounds, didShow: true)
+    XCTAssertEqual(
+      transition.keyboardFrame(expected: true, guide: inset, bounds: bounds, bottomInset: 34),
+      visible)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: inset, bounds: bounds))
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: visible, bounds: bounds))
+    XCTAssertNil(
+      transition.keyboardFrame(expected: false, guide: visible, bounds: bounds, bottomInset: 34))
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: false, keyboardConstrained: false, guide: visible, bounds: bounds))
+    XCTAssertNil(
+      transition.keyboardFrame(expected: true, guide: inset, bounds: bounds, bottomInset: 34))
+  }
+
+  func testKeyboardWindowHandoffWaitsForOverlappingPresentations() {
+    var transition = CanvasTransition()
+    let inner = CGRect(x: 0, y: 0, width: 951, height: 669)
+    let cover = CGRect(x: 0, y: 0, width: 466, height: 678)
+    let first = CGRect(x: 0, y: 416, width: 466, height: 262)
+    let final = CGRect(x: 0, y: 413, width: 466, height: 265)
+    let original = CGRect(x: 0, y: 442, width: 951, height: 227)
+    transition.keyboardArrived(original, guide: original, bounds: inner, didShow: true)
+    transition.detach()
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: false, guide: .zero, bounds: cover))
+    transition.keyboardOpening()
+    transition.keyboardOpening()
+    transition.keyboardArrived(first, guide: first, bounds: cover)
+    transition.keyboardArrived(first, guide: first, bounds: cover, didShow: true)
+    XCTAssertFalse(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: first, bounds: cover))
+    transition.keyboardArrived(final, guide: final, bounds: cover, didShow: true)
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: final, bounds: cover))
+    transition.resetKeyboard()
+    XCTAssertTrue(
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: false, guide: .zero, bounds: cover))
+  }
+
+  func testOutgoingHingeCannotDivideTheIncomingCover() {
+    let hinge = CGRect(x: 0, y: 455, width: 669, height: 41)
+    XCTAssertFalse(CanvasLayout.accepts(hinge, in: CGRect(x: 0, y: 0, width: 466, height: 678)))
+    XCTAssertTrue(CanvasLayout.accepts(hinge, in: CGRect(x: 0, y: 0, width: 669, height: 951)))
+  }
+
+  func testEveryUnpinchedReflowPreservesAllFourCornersAndTheirInput() {
+    let panes = [
+      CGSize(width: 466, height: 678), CGSize(width: 678, height: 174),
+      CGSize(width: 951, height: 669), CGSize(width: 669, height: 951),
+      CGSize(width: 455, height: 669), CGSize(width: 669, height: 455),
+      CGSize(width: 951, height: 394), CGSize(width: 466, height: 365),
+    ]
+    for size in panes {
+      let source = CGSize(width: size.width * 2, height: size.height * 2)
+      var original = Viewport()
+      original.resize(view: size, remote: source, displayScale: .resizing)
+      for destination in panes {
+        let retained = original.projected(to: destination)
+        let rect = retained.desktopRect
+        XCTAssertTrue(
+          CGRect(origin: .zero, size: destination).insetBy(dx: -0.001, dy: -0.001).contains(rect))
+        XCTAssertEqual(rect.width / rect.height, size.width / size.height, accuracy: 0.0001)
+        for x in [CGFloat.zero, source.width - 1] {
+          for y in [CGFloat.zero, source.height - 1] {
+            let touch = CGPoint(
+              x: rect.minX + x * retained.pointScale, y: rect.minY + y * retained.pointScale)
+            XCTAssertEqual(retained.remotePoint(touch).x, x, accuracy: 0.001)
+            XCTAssertEqual(retained.remotePoint(touch).y, y, accuracy: 0.001)
+          }
+        }
+      }
+    }
+  }
+
   func testReflowKeepsTheSamePixelsUnderTouchesBeforeTheNewPictureArrives() {
     let original = CGSize(width: 951, height: 669)
     let rotated = CGSize(width: 669, height: 951)
@@ -57,7 +279,7 @@ final class ViewportTests: XCTestCase {
     viewport.magnify(by: 2, at: CGPoint(x: 290, y: 220))
     viewport.pan(by: CGPoint(x: -75, y: 14))
     for size in [rotated, CGSize(width: 669, height: 576), original] {
-      let presented = viewport.aspectFilled(to: size)
+      let presented = viewport.projected(to: size)
       let layerScale = max(size.width / original.width, size.height / original.height)
       XCTAssertEqual(presented.pointScale, viewport.pointScale * layerScale, accuracy: 0.0001)
       for unit in [CGPoint.zero, CGPoint(x: 0.76, y: 0.31), CGPoint(x: 1, y: 1)] {
@@ -72,17 +294,19 @@ final class ViewportTests: XCTestCase {
       }
     }
     viewport.fit()
-    viewport.resize(view: rotated, remote: remote, displayScale: .resizing)
+    viewport.resize(
+      view: rotated, remote: remote,
+      displayScale: Viewport.reflowScale(view: rotated, source: remote))
     let rect = viewport.desktopRect
-    XCTAssertEqual(rect.height, rotated.height, accuracy: 0.001)
-    XCTAssertGreaterThan(rect.width, rotated.width)
+    XCTAssertEqual(rect.width, rotated.width, accuracy: 0.001)
+    XCTAssertLessThan(rect.height, rotated.height)
     XCTAssertEqual(rect.width / rect.height, remote.width / remote.height, accuracy: 0.0001)
-    let restored = viewport.aspectFilled(to: original)
+    let restored = viewport.projected(to: original)
     XCTAssertTrue(restored.drawsFullSource)
     XCTAssertEqual(
       restored.pointScale, max(original.width / remote.width, original.height / remote.height),
       accuracy: 0.0001)
-    let anchor = CGPoint(x: 180, y: 270)
+    let anchor = CGPoint(x: 180, y: rotated.height / 2)
     let pixel = viewport.remotePoint(anchor)
     viewport.magnify(by: 1.5, at: anchor)
     XCTAssertEqual(viewport.remotePoint(anchor).x, pixel.x, accuracy: 0.001)
@@ -97,11 +321,11 @@ final class ViewportTests: XCTestCase {
     let anchor = CGPoint(x: 320, y: 160)
     for height in [610.0, 522, 380, 450, 600] {
       let pane = CGSize(width: full.width, height: height)
-      var retained = viewport.aspectFilled(to: pane)
+      var retained = viewport.projected(to: pane)
       XCTAssertEqual(retained.desktopRect.minY, 0, accuracy: 0.001)
       XCTAssertGreaterThanOrEqual(retained.desktopRect.maxY, height)
       let pixel = retained.remotePoint(anchor)
-      retained.magnify(by: 1.6, at: anchor)
+      retained.magnify(by: 3.5, at: anchor)
       XCTAssertEqual(retained.remotePoint(anchor).x, pixel.x, accuracy: 0.001)
       XCTAssertEqual(retained.remotePoint(anchor).y, pixel.y, accuracy: 0.001)
     }

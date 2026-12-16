@@ -590,7 +590,7 @@ final class DesktopInteractionTests: XCTestCase {
       print("DUO_KEYBOARD \(phase) pane=\(surface.frame.size) desktop=\(resolution)")
       XCTAssertEqual(result, .completed, "\(phase) desktop \(resolution) in \(surface.frame.size)")
       try checkMacCorners(on: surface)
-      _ = try checkMacCircle()
+      _ = try checkMacCircle(on: surface)
       return resolution
     }
     let original = try settled("connected")
@@ -648,7 +648,7 @@ final class DesktopInteractionTests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
     XCTAssertEqual(surface.frame, full)
     try checkMacCorners(on: surface)
-    _ = try checkMacCircle()
+    _ = try checkMacCircle(on: surface)
     try revealControls(in: app)
     tapDisconnect(in: app)
   }
@@ -665,7 +665,7 @@ final class DesktopInteractionTests: XCTestCase {
     try connectSavedMac(in: app, revealControls: false)
     let surface = app.descendants(matching: .any)["remote-input-surface"]
     XCTAssertTrue(surface.waitForExistence(timeout: 30))
-    let scale = XCUIScreen.main.screenshot().image.scale / 4
+    let scale = surface.screenshot().image.scale / 4
     let checkEdges = ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1"
     var previous: CGSize?
     var previousDiameter: CGFloat = 0
@@ -679,7 +679,7 @@ final class DesktopInteractionTests: XCTestCase {
           object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 20), .completed)
         XCTAssertTrue(surface.isHittable)
-        let diameter = try checkMacCircle()
+        let diameter = try checkMacCircle(on: surface, transitioning: true)
         let size = surface.frame.size
         let fill = max(size.width / prior.width, size.height / prior.height)
         XCTAssertLessThanOrEqual(diameter, previousDiameter * fill + 3)
@@ -699,7 +699,7 @@ final class DesktopInteractionTests: XCTestCase {
       let ready = XCTNSPredicateExpectation(predicate: fitted, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
       if checkEdges {
-        previousDiameter = try checkMacCircle()
+        previousDiameter = try checkMacCircle(on: surface)
         try checkMacCorners(on: surface)
       }
       previous = surface.frame.size
@@ -1011,13 +1011,16 @@ final class DesktopInteractionTests: XCTestCase {
 
   // Sample the opaque Mac fixture at all four edges. The Mac menu bar
   // and Duo controls occupy the corners, so sample inside each edge.
-  private func checkMacCircle() throws -> CGFloat {
-    // Accessibility bounds and the screen can report orientation changes on
-    // different ticks. Measure the physical screen without cropping to an element.
-    let shot = XCUIScreen.main.screenshot()
+  private func checkMacCircle(on surface: XCUIElement, transitioning: Bool = false) throws
+    -> CGFloat
+  {
+    // The inactive cover can be XCUIScreen.main in a Duo simulator.
+    let shot = surface.screenshot()
     let pixels = try DesktopScreenshot(shot.image)
     let circle = try XCTUnwrap(pixels.magentaBounds())
-    XCTAssertGreaterThan(circle.width, min(pixels.size.width, pixels.size.height) * 0.08)
+    if !transitioning {
+      XCTAssertGreaterThan(circle.width, min(pixels.size.width, pixels.size.height) * 0.08)
+    }
     XCTAssertEqual(circle.width, circle.height, accuracy: 3)
     print("DUO_CIRCLE diameter=\(Int(circle.width))×\(Int(circle.height)) screen=\(pixels.size)")
     return circle.width

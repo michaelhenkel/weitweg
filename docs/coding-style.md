@@ -61,12 +61,12 @@ not replace the review.
    Open connections edge to edge. Keep the session menu hidden during input. Open it from the right edge and place it in the lower pane in laptop posture. Keep keyboard accessories clear of the upper desktop. Verify all four window edges against real desktop pixels.
    Test scrolls on a native scroll view and drags against a movable Mac window.
    Preserve the starting pointer position and send the matching release.
-   Cover the pane with the same transform used for input during each resize.
+   Use the displayed transform for input throughout a resize.
    Preview continuous slider gestures locally. Commit one distinct resolution
    on release and restore the previous transform on cancellation. Verify a
    matched zoom against the Mac's confirmed dimensions and the visible bounds
    of the desktop, including after reconnecting at the largest zoom.
-   Keep the last presented desktop visible and interactive during pane changes. Use one scale on both axes for the retained layer, every Metal draw and pointer mapping. Keep the upper-left corner of an unpinched, matched desktop anchored as its pane changes. Clip at the trailing and bottom edges until the replacement picture arrives. Check the diameter of a circle on both axes during rotation and the four corners after the new native picture arrives. Clear the surface at authenticated session boundaries. Verify the first and settled presentations at the saved zoom. Measure local presentation and the arrival of native-resolution pixels separately.
+   Keep the last presented desktop visible and interactive during pane changes. Use one scale on both axes for the retained layer, every Metal draw and pointer mapping. Fit all four corners of the last unpinched desktop inside the changing pane. Return to edge-to-edge rendering when the latest destination, announced desktop and picture geometry agree. Recheck queued pictures at presentation. Never use a list of previously observed bad resolutions. Provisional keyboard frames, outgoing hinges and equivalent half-turns must never cause remote resizes. Check the diameter of a circle on both axes during rotation and the four corners after the new native picture arrives. Clear the surface at authenticated session boundaries. Verify the first and settled presentations at the saved zoom. Measure local presentation and the arrival of native-resolution pixels separately.
    After a local pinch, route a one-finger drag to the viewport and a two-finger
    swipe to the Mac. Test both against a visible target on the remote desktop.
 9. **Interface.** Use short labels, native controls, Dynamic Type, VoiceOver labels,

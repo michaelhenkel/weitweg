@@ -1,5 +1,6 @@
 import CoreImage
 import MetalKit
+import OSLog
 
 @MainActor
 final class DesktopRenderer: NSObject {
@@ -20,12 +21,16 @@ final class DesktopRenderer: NSObject {
   private var canDraw: Bool { viewerVisible && canvasActive }
   let frameRate = FrameRate()
   var videoSizeChanged: ((CGSize) -> Void)?
+  var permitsVideo: ((CGSize) -> Bool)?
   var awaitingNewModePicture: Bool { video.awaitingNewMode }
   var layoutPresented: ((Viewport, TimeInterval) -> Void)?
   private(set) var presentedViewport: Viewport?
+  private let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Display")
+  private var decodedSize: CGSize?
   private var lastPresentationTime: TimeInterval = 0
   var inputViewport: Viewport {
-    (presentedViewport ?? viewport).aspectFilled(to: viewport.viewSize)
+    (presentedViewport ?? viewport).projected(to: viewport.viewSize)
   }
   weak var mediaClock: MacMediaClock?
   private var displayedPlayback: Playback?
@@ -53,6 +58,7 @@ final class DesktopRenderer: NSObject {
   var viewport = Viewport() {
     didSet {
       guard viewport != oldValue else { return }
+      view?.retaining = viewport.displayScale == .retaining
       view?.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
       revision &+= 1
       redraw()
@@ -90,6 +96,7 @@ final class DesktopRenderer: NSObject {
     view.displayUpdate = { [weak self] update in self?.display(update) }
     view.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
     view.installDrawableLayer(device: device, retaining: previous)
+    view.retaining = viewport.displayScale == .retaining
     view.isOpaque = true
     view.accessibilityLabel = String(localized: "Remote desktop")
     redraw()
@@ -98,6 +105,12 @@ final class DesktopRenderer: NSObject {
   /// A Retina switch can change the Mac layout without changing the pixel extent.
   func awaitNewModePicture() {
     video.awaitNewMode()
+    updateDisplayLink()
+  }
+
+  func discardQueuedVideo() {
+    guard !video.isEmpty else { return }
+    video.restart()
     updateDisplayLink()
   }
 
@@ -129,6 +142,7 @@ final class DesktopRenderer: NSObject {
   func clear() {
     // A different authenticated session must never inherit the previous desktop.
     if hasContent || presentedViewport != nil { view?.installDrawableLayer(device: device) }
+    decodedSize = nil
     presentedViewport = nil
     lastPresentationTime = 0
     viewport.fit()
@@ -149,20 +163,23 @@ final class DesktopRenderer: NSObject {
   /// on the desktop Metal queue. Returns the source dimensions after removing padding.
   @discardableResult
   func displayVideo(
-    _ image: DecodedDesktop, desktopSize announced: CGSize, pendingSize: CGSize? = nil,
-    previousSize: CGSize? = nil, acceptsPicture: (CGSize) -> Bool = { _ in true }
+    _ image: DecodedDesktop, desktopSize: CGSize, acceptsPicture: (CGSize) -> Bool = { _ in true }
   ) async throws -> CGSize? {
     let received = CACurrentMediaTime()
     let buffer = image.buffer
     let pixels = CIImage(cvPixelBuffer: buffer)
     let aperture = CVImageBufferGetCleanRect(buffer).intersection(pixels.extent)
     guard
-      let desktopSize = VideoGeometry.pictureExtent(
-        aperture: aperture, announced: announced, pending: pendingSize, previous: previousSize),
+      let content = VideoGeometry.content(in: aperture, for: desktopSize),
       acceptsPicture(desktopSize)
     else { return nil }
-    let content = VideoGeometry.videoContentRect(aperture: aperture, desktopSize: desktopSize)
-    guard !content.isEmpty else { throw RenderError.invalidFrame }
+    if decodedSize != desktopSize {
+      decodedSize = desktopSize
+      let delivery = Int((received - image.decodedAt) * 1_000_000)
+      logger.info(
+        "Decoded display \(Int(desktopSize.width)) × \(Int(desktopSize.height)), delivery \(delivery) µs, aperture \(Int(aperture.width)) × \(Int(aperture.height))"
+      )
+    }
     let width = Int(content.width)
     let height = Int(content.height)
     guard width > 0, height > 0, width <= 16_777_216 / height,
@@ -195,13 +212,13 @@ final class DesktopRenderer: NSObject {
     return content.size
   }
 
-  func upload(_ frame: Frame) async throws {
+  func upload(_ frame: Frame, acceptsPicture: () -> Bool = { true }) async throws {
     guard viewerVisible, !frame.patches.isEmpty else { return }
     let received = frameRate.enabled ? CACurrentMediaTime() : nil
     let uploader = self.uploader
     try await uploader.upload(
       frame, currentTexture: { self.texture },
-      isCurrent: { self.viewerVisible && self.uploader === uploader },
+      isCurrent: { self.viewerVisible && self.uploader === uploader && acceptsPicture() },
       committed: { target in
         texture = target
         pictureID &+= 1
@@ -235,9 +252,21 @@ final class DesktopRenderer: NSObject {
   private func display(_ update: CAMetalDisplayLink.Update) {
     guard canDraw, !drawing.inFlight, let view, view.window != nil, !view.bounds.isEmpty
     else { return }
+    // A display-link update can still supply a drawable from before rotation.
+    // Leave the previous presentation in place until the drawable and layout agree.
+    let drawable = update.drawable
+    let pixels = view.pixelSize
+    guard viewport.viewSize == view.bounds.size, drawable.texture.width == Int(pixels.width),
+      drawable.texture.height == Int(pixels.height)
+    else { return }
     let now = CACurrentMediaTime()
     let target = update.targetPresentationTimestamp
     if case (let next, let startsMode)? = video.next(at: target, now: now) {
+      // The destination can change between decoding and this display-link tick.
+      guard permitsVideo?(next.desktopSize) != false else {
+        updateDisplayLink()
+        return
+      }
       if let texture { video.recycle(texture, replacedBy: next.texture) }
       texture = next.texture
       if viewport.remoteSize != next.desktopSize || startsMode {
@@ -259,13 +288,6 @@ final class DesktopRenderer: NSObject {
       if !video.isActive(at: now) { updateDisplayLink() }
       return
     }
-    // A display-link update can still supply a drawable from before rotation.
-    // Leave the previous presentation in place until the drawable and layout agree.
-    let drawable = update.drawable
-    let pixels = view.pixelSize
-    guard viewport.viewSize == view.bounds.size, drawable.texture.width == Int(pixels.width),
-      drawable.texture.height == Int(pixels.height)
-    else { return }
     draw(drawable, texture: texture, target: target, acquired: now)
   }
 
@@ -275,7 +297,7 @@ final class DesktopRenderer: NSObject {
   ) {
     let geometry: SIMD4<Float>
     if viewport.drawsFullSource {
-      // Core Animation performs the only crop, including during the rotation animation.
+      // The full-source layer absorbs the rounding difference of an even-pixel mode.
       geometry = SIMD4(0, 0, 1, 1)
     } else {
       let rect = viewport.desktopRect
@@ -337,6 +359,14 @@ final class DesktopRenderer: NSObject {
     guard time > lastPresentationTime else { return }
     lastPresentationTime = time
     guard presentedViewport != layout else { return }
+    if presentedViewport?.remoteSize != layout.remoteSize {
+      let size = layout.remoteSize
+      #if targetEnvironment(simulator)
+        logger.info("Metal completed \(Int(size.width)) × \(Int(size.height))")
+      #else
+        logger.info("Metal presented \(Int(size.width)) × \(Int(size.height))")
+      #endif
+    }
     presentedViewport = layout
     layoutPresented?(layout, time)
   }

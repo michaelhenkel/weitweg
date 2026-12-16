@@ -20,6 +20,13 @@ final class SessionModel: DesktopDisplayHost {
     case disconnected, connecting, connected, reconnecting, waitingForMedia, disconnecting
     case failed(SessionFailure)
   }
+  var viewing: Bool {
+    switch status {
+    case .connected, .connecting, .reconnecting, .waitingForMedia: true
+    case .disconnected, .disconnecting, .failed: false
+    }
+  }
+
   private(set) var status: Status = .disconnected
   private(set) var viewerVisible = true
   private(set) var profile: ComputerProfile?
@@ -94,6 +101,9 @@ final class SessionModel: DesktopDisplayHost {
       active = try DesktopRenderer(view: view)
       renderer = active
       if status == .connected { send(.refresh) }
+    }
+    active.permitsVideo = { [weak display] size in
+      display?.permitsPicture(size) == true
     }
     active.videoSizeChanged = { [weak self] size in
       guard let self else { return }
@@ -390,13 +400,15 @@ final class SessionModel: DesktopDisplayHost {
       if display.remoteSize == size { display.setSource(size: size, resizable: frame.canResize) }
       return
     }
-    if !desktopReady {
-      // Input uses the coordinates of the currently displayed desktop.
+    if !desktopReady || display.remoteSize != size || display.canResize != frame.canResize {
       display.setSource(size: size, resizable: frame.canResize)
       if let pane = display.pane { display.updateDisplay(pane) }
     }
-    if let renderer {
-      do { try await renderer.upload(frame) } catch  where !viewerVisible { return }
+    if let renderer, display.acceptsPicture(size) {
+      do {
+        // The pane can change while the upload worker prepares the patches.
+        try await renderer.upload(frame) { self.display.acceptsPicture(size) }
+      } catch  where !viewerVisible { return }
     }
     guard self.generation == generation else { return }
     display.setSource(size: size, resizable: frame.canResize)
@@ -409,9 +421,8 @@ final class SessionModel: DesktopDisplayHost {
       let desktopSize = display.remoteSize
       guard
         let pixels = try await renderer.displayVideo(
-          image, desktopSize: desktopSize, pendingSize: display.pendingMode?.pixels,
-          previousSize: display.sizeBeforeRequest,
-          acceptsPicture: { self.desktopReady || self.display.acceptsOpeningPicture($0) })
+          image, desktopSize: desktopSize,
+          acceptsPicture: display.acceptsPicture)
       else { return }
       guard self.generation == generation, !Task.isCancelled else { return }
       if videoPixels != pixels { videoPixels = pixels }

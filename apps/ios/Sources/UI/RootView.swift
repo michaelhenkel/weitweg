@@ -19,7 +19,14 @@ struct RootView: View {
   }
 
   var body: some View {
-    NavigationSplitView(columnVisibility: $columns) {
+    // A size-class change must not implicitly reopen the computer list.
+    // The drawer can still request it directly.
+    let visibility = Binding(
+      get: { columns },
+      set: { value in
+        if !session.viewing || columns != .detailOnly || value == .detailOnly { columns = value }
+      })
+    NavigationSplitView(columnVisibility: visibility) {
       List(selection: $selection) {
         if !profiles.isEmpty {
           Section("Saved") {
@@ -192,9 +199,7 @@ private struct SessionView: View {
 
   var body: some View {
     let interactive = session.status == .connected && session.desktopReady
-    let viewing =
-      session.status == .connected || session.status == .connecting
-      || session.status == .reconnecting || session.status == .waitingForMedia
+    let viewing = session.viewing
     return ZStack {
       DesktopCanvas(session: session, configuration: CanvasConfiguration(session: session))
         .ignoresSafeArea(.all, edges: viewing ? .all : [])

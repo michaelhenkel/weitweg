@@ -28,7 +28,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     drawableView.frame = bounds
     clipsToBounds = true
     insertSubview(drawableView, at: 0)
-    drawableView.contentMode = .scaleAspectFill
+    drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
     drawableView.clipsToBounds = true
     metalLayer.device = device
     metalLayer.pixelFormat = .bgra8Unorm
@@ -73,6 +73,14 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
       updateLink?.invalidate()
       updateLink = nil
       displayScene = nil
+    }
+  }
+
+  var retaining = false {
+    didSet {
+      if retaining != oldValue {
+        drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
+      }
     }
   }
 

@@ -18,10 +18,23 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     // boundary. At native size or below this is ordinary linear sampling.
     float2 size = float2(desktop.get_width(), desktop.get_height());
     float2 texel = input.uv * size;
+    // Compute the footprint and sample before lanes diverge at the panel edges.
     float2 footprint = clamp(fwidth(texel), float2(1e-4), float2(1));
     float2 blend = clamp((fract(texel - 0.5) - 0.5) / footprint + 0.5, 0.0, 1.0);
     float2 uv = (floor(texel - 0.5) + 0.5 + blend) / size;
     float3 color = desktop.sample(sampling, uv).rgb;
+    // The old desktop can have a different aspect ratio during a mode change.
+    // Extend its edge colors outside the live rectangle without stretching text.
+    if (any(input.uv < 0.0) || any(input.uv > 1.0)) {
+        float2 edge = saturate(input.uv);
+        float distance = length(input.uv - edge);
+        float2 axis = float2(edge.x == input.uv.x, edge.y == input.uv.y);
+        float3 tint = 0;
+        for (int i = -4; i <= 4; i++) {
+            tint += desktop.sample(sampling, edge + axis * float(i) * 0.015, level(0)).rgb;
+        }
+        return float4(tint * (0.28 / 9.0) / (1.0 + distance), 1);
+    }
     // A partial texel on an antialiased stroke represents edge coverage. At high
     // magnification, reconstruct the edge across the texel using its neighbors.
     float magnification = 1.0 - max(footprint.x, footprint.y);

@@ -31,13 +31,12 @@ final class RenderingTests: XCTestCase {
       XCTAssertEqual(layout.remoteSize, pixels)
       let rect = layout.desktopRect
       XCTAssertEqual(rect.width / rect.height, pixels.width / pixels.height, accuracy: 0.0001)
-      XCTAssertTrue(rect.contains(CGRect(origin: .zero, size: layout.viewSize)))
+      XCTAssertTrue(CGRect(origin: .zero, size: layout.viewSize).contains(rect))
       if layout.viewSize == portrait { first.fulfill() }
       if layout.viewSize == landscape { rotated.fulfill() }
     }
     XCTAssertEqual(layer.contentsGravity, .resizeAspectFill)
-    let fill = DesktopScale.resizing
-    renderer.viewport.resize(view: portrait, remote: pixels, displayScale: fill)
+    renderer.viewport.resize(view: portrait, remote: pixels, displayScale: .resizing)
     renderer.setActive(true)
     let patch = Patch(
       x: 0, y: 0, width: 24, height: 36, pixels: Data(repeating: 128, count: 24 * 36 * 4))
@@ -45,11 +44,15 @@ final class RenderingTests: XCTestCase {
     await fulfillment(of: [first], timeout: 5)
     surface.frame.size = landscape
     surface.layoutIfNeeded()
-    renderer.viewport.resize(view: landscape, remote: pixels, displayScale: fill)
+    renderer.viewport.resize(
+      view: landscape, remote: pixels,
+      displayScale: Viewport.reflowScale(view: landscape, source: pixels))
+    XCTAssertEqual(layer.contentsGravity, .resizeAspect)
+    XCTAssertEqual(renderer.inputViewport.desktopRect, renderer.viewport.desktopRect)
     XCTAssertEqual(renderer.inputViewport.viewSize, landscape)
     await fulfillment(of: [rotated], timeout: 5)
     XCTAssertEqual(
-      layer.drawableSize.width / layer.drawableSize.height, pixels.width / pixels.height,
+      layer.drawableSize.width / layer.drawableSize.height, landscape.width / landscape.height,
       accuracy: 0.001)
     XCTAssertTrue(surface.metalLayer === layer)
   }
@@ -81,6 +84,24 @@ final class RenderingTests: XCTestCase {
     renderer.clear()
     XCTAssertFalse(replacement.metalLayer === visibleLayer)
     XCTAssertFalse(renderer.hasContent)
+  }
+
+  func testRetainedDesktopShadesOnlyOutsideTheLiveRectangle() async throws {
+    let pixels = try await magnify(
+      Array(repeating: 200, count: 16), width: 4, height: 4, scale: 3,
+      rect: SIMD4(0.25, 0, 0.5, 1)
+    ).pixels
+    for y in 0..<12 {
+      for x in 0..<12 {
+        let value = pixels[12 * y + x]
+        if (3..<9).contains(x) {
+          XCTAssertEqual(value, 200, accuracy: 1)
+        } else {
+          XCTAssertGreaterThan(value, 0)
+          XCTAssertLessThan(value, 60)
+        }
+      }
+    }
   }
 
   func testMetalMagnifiesASinglePixelStrokeWithoutBlurringItsEdges() async throws {
@@ -170,7 +191,9 @@ final class RenderingTests: XCTestCase {
   #endif
 
   /// GPU time covers the desktop draw. CPU setup and pixel readback are outside that interval.
-  private func magnify(_ samples: [UInt8], width: Int, height: Int, scale: Int) async throws
+  private func magnify(
+    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1)
+  ) async throws
     -> (pixels: [UInt8], gpuMilliseconds: Double)
   {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
@@ -203,7 +226,7 @@ final class RenderingTests: XCTestCase {
     let buffer = try XCTUnwrap(queue.makeCommandBuffer())
     let encoder = try XCTUnwrap(buffer.makeRenderCommandEncoder(descriptor: pass))
     encoder.setRenderPipelineState(pipeline)
-    var rect = SIMD4<Float>(0, 0, 1, 1)
+    var rect = rect
     encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)
     encoder.setFragmentTexture(source, index: 0)
     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
@@ -223,60 +246,41 @@ final class RenderingTests: XCTestCase {
   func testVideoApertureRemovesEncoderPaddingWithoutCroppingTheDesktop() {
     let desktop = CGSize(width: 960, height: 674)
     XCTAssertEqual(
-      VideoGeometry.videoContentRect(
-        aperture: CGRect(x: 0, y: 0, width: 960, height: 688), desktopSize: desktop),
+      VideoGeometry.content(in: CGRect(x: 0, y: 0, width: 960, height: 688), for: desktop),
       CGRect(x: 0, y: 7, width: 960, height: 674))
     let retina = CGSize(width: 1904, height: 1340)
     XCTAssertEqual(
-      VideoGeometry.videoContentRect(
-        aperture: CGRect(x: 0, y: 0, width: 1920, height: 1344), desktopSize: retina),
+      VideoGeometry.content(in: CGRect(x: 0, y: 0, width: 1920, height: 1344), for: retina),
       CGRect(x: 8, y: 2, width: 1904, height: 1340))
     let clean = CGRect(x: 8, y: 4, width: 480, height: 337)
-    XCTAssertEqual(VideoGeometry.videoContentRect(aperture: clean, desktopSize: desktop), clean)
+    XCTAssertEqual(VideoGeometry.content(in: clean, for: desktop), clean)
   }
 
   @MainActor
-  func testPicturesUseTheMatchingDesktopWhileTheControlLayoutIsInFlight() {
+  func testVideoApertureCannotChooseANewDesktop() {
+    let desktop = CGSize(width: 1252, height: 882)
     let old = CGSize(width: 1920, height: 1080)
-    let requested = CGSize(width: 1252, height: 882)
     for coded in [CGSize(width: 1264, height: 896), CGSize(width: 640, height: 448)] {
-      XCTAssertEqual(
-        VideoGeometry.pictureExtent(
-          aperture: CGRect(origin: .zero, size: coded),
-          announced: old, pending: requested), requested)
+      let aperture = CGRect(origin: .zero, size: coded)
+      XCTAssertNotNil(VideoGeometry.content(in: aperture, for: desktop))
+      XCTAssertNil(VideoGeometry.content(in: aperture, for: old))
     }
-    XCTAssertEqual(
-      VideoGeometry.pictureExtent(
-        aperture: CGRect(origin: .zero, size: old),
-        announced: old, pending: requested), old)
-    XCTAssertEqual(
-      VideoGeometry.pictureExtent(
-        aperture: CGRect(x: 0, y: 0, width: 320, height: 180),
-        announced: old, pending: CGSize(width: 1280, height: 720)), old)
+    XCTAssertNil(VideoGeometry.content(in: .zero, for: desktop))
+    XCTAssertNil(VideoGeometry.content(in: CGRect(origin: .zero, size: old), for: desktop))
   }
 
   @MainActor
-  func testLateLandscapePicturesCannotOpenThePortraitDesktop() {
-    let landscape = CGSize(width: 1428, height: 1004)
+  func testUnrelatedPicturesCannotOpenThePortraitDesktop() {
     let portrait = CGSize(width: 1004, height: 1428)
-    for stale in [CGSize(width: 1440, height: 1008), CGSize(width: 720, height: 512)] {
-      let aperture = CGRect(origin: .zero, size: stale)
-      for pending in [portrait, CGSize(width: 502, height: 432), nil] {
-        XCTAssertNil(
-          VideoGeometry.pictureExtent(
-            aperture: aperture, announced: portrait, pending: pending, previous: landscape))
-      }
+    for width in stride(from: 512, through: 4096, by: 16) {
+      let aperture = CGRect(x: 0, y: 0, width: width, height: 512)
+      XCTAssertNil(VideoGeometry.content(in: aperture, for: portrait))
     }
-    XCTAssertEqual(
-      VideoGeometry.pictureExtent(
-        aperture: CGRect(x: 0, y: 0, width: 512, height: 720), announced: portrait,
-        pending: nil, previous: landscape), portrait)
-    // An encoder can legitimately halve the resolution across a 1× to 2× switch.
+    XCTAssertNotNil(
+      VideoGeometry.content(in: CGRect(x: 0, y: 0, width: 512, height: 720), for: portrait))
     let retina = CGSize(width: portrait.width * 2, height: portrait.height * 2)
     XCTAssertEqual(
-      VideoGeometry.pictureExtent(
-        aperture: CGRect(origin: .zero, size: portrait), announced: retina,
-        pending: retina, previous: portrait), retina)
+      VideoGeometry.content(in: CGRect(origin: .zero, size: portrait), for: retina)?.size, portrait)
   }
 
   @MainActor
@@ -294,9 +298,9 @@ final class RenderingTests: XCTestCase {
       let desktopSize = CGSize(width: width + 8, height: 40)
       let videoPixels = try await renderer.displayVideo(
         DecodedDesktop(buffer: try XCTUnwrap(buffer)), desktopSize: desktopSize)
-      let content = VideoGeometry.videoContentRect(
-        aperture: CGRect(x: 0, y: 0, width: width, height: 32), desktopSize: desktopSize)
-      XCTAssertEqual(videoPixels, content.size)
+      let content = VideoGeometry.content(
+        in: CGRect(x: 0, y: 0, width: width, height: 32), for: desktopSize)
+      XCTAssertEqual(videoPixels, content?.size)
       XCTAssertNotEqual(videoPixels, desktopSize)
       XCTAssertTrue(renderer.hasContent)
       XCTAssertEqual(renderer.viewport.remoteSize, desktopSize)
