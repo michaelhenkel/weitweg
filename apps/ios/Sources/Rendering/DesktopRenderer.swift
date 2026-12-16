@@ -8,6 +8,11 @@ final class DesktopRenderer: NSObject {
   private let queue: any MTLCommandQueue
   private let pipeline: any MTLRenderPipelineState
   private var followingBounds = false
+  private var alignment: DesktopAlignment?
+  var awaitingResize: (() -> Bool)?
+  private var handoff: DesktopHandoff?
+  private var pictureDensity: CGFloat = 1
+  var backingScale: CGFloat = 1
   private let converter: VideoTextureConverter
   private var uploader: FramebufferUploader
   private var texture: (any MTLTexture)?
@@ -62,6 +67,14 @@ final class DesktopRenderer: NSObject {
   var viewport = Viewport() {
     didSet {
       guard viewport != oldValue else { return }
+      if viewport.viewSize != oldValue.viewSize, let last = presentedViewport,
+        last.displayScale == .retaining, last.remoteSize == viewport.remoteSize,
+        last.reveal != nil || last.center != CGPoint(x: 0.5, y: 0.5)
+      {
+        view?.interruptedLayout = last
+      }
+      alignment = nil
+      if handoff?.destination != viewport { handoff = nil }
       view?.remoteSize = viewport.remoteSize
       view?.retaining = viewport.displayScale == .retaining
       view?.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
@@ -170,6 +183,9 @@ final class DesktopRenderer: NSObject {
   }
 
   private func endTransition() {
+    view?.interruptedLayout = nil
+    alignment = nil
+    handoff = nil
     view?.rotation = nil
     followingBounds = false
     presentedDuringMotion = false
@@ -261,7 +277,8 @@ final class DesktopRenderer: NSObject {
 
   private func updateDisplayLink() {
     let pending =
-      !video.isEmpty || drawing.hasWork || followingBounds || view?.rotation != nil
+      handoff != nil || !video.isEmpty || drawing.hasWork || followingBounds
+      || view?.rotation != nil
       || video.isActive(at: CACurrentMediaTime())
     view?.setDisplayActive(canDraw && hasContent && pending)
   }
@@ -303,8 +320,16 @@ final class DesktopRenderer: NSObject {
       #endif
     }
     let wasAnimating = followingBounds
+    let moving = visible != viewport.viewSize || view.rotation != nil || view.isMoving
+    if !moving || view.interruptedLayout?.remoteSize != viewport.remoteSize {
+      view.interruptedLayout = nil
+    }
+    let transition = transitionLayout(at: target, moving: moving)
+    pictureDensity = backingScale
+    let aligning = alignment?.isMoving(at: target) == true
     followingBounds =
-      (visible != viewport.viewSize || view.rotation != nil || view.isMoving) && viewport.zoom == 1
+      (handoff != nil || aligning || moving)
+      && viewport.zoom == 1
       && (viewport.displayScale == .retaining || viewport.drawsFullSource)
     if wasAnimating || followingBounds || view.isMoving {
       revision &+= 1
@@ -315,16 +340,42 @@ final class DesktopRenderer: NSObject {
       return
     }
     let frame: DesktopTransition.Frame
-    if let layout = view.motionLayout(for: viewport) {
+    if let transition {
+      frame = DesktopTransition.frame(for: transition, visible: transition.viewSize)
+    } else if let layout = view.motionLayout(for: viewport) {
       let backing = view.retainedBacking.map { viewport.fitted(in: $0) } ?? viewport
       let image = DesktopTransition.frame(for: backing, visible: backing.viewSize)
       frame = DesktopTransition.Frame(layout: layout, rect: image.rect)
     } else {
       frame = DesktopTransition.frame(
         for: viewport, visible: followingBounds ? visible : viewport.viewSize,
-        projection: followingBounds ? view.projection : nil)
+        projection: followingBounds ? view.projection : nil, interrupted: view.interruptedLayout)
     }
     draw(drawable, texture: texture, frame: frame, target: target, acquired: now)
+  }
+
+  private func transitionLayout(at time: TimeInterval, moving: Bool) -> Viewport? {
+    guard !moving, viewport.zoom == 1, !UIAccessibility.isReduceMotionEnabled else {
+      alignment = nil
+      handoff = nil
+      return nil
+    }
+    if viewport.displayScale == .retaining, awaitingResize?() == true {
+      if alignment == nil {
+        alignment = DesktopAlignment(pane: viewport, start: time)
+      }
+      return alignment?.layout(at: time)
+    }
+    alignment = nil
+    if handoff == nil, let prior = presentedViewport, prior.remoteSize != viewport.remoteSize {
+      handoff = DesktopHandoff(
+        from: prior, to: viewport, oldDensity: pictureDensity, newDensity: backingScale, at: time)
+    }
+    guard let incoming = handoff?.layout(at: time) else {
+      handoff = nil
+      return nil
+    }
+    return incoming
   }
 
   private func draw(

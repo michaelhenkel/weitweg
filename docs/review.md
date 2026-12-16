@@ -1,5 +1,25 @@
 # Weitweg engineering review
 
+## Render through the wait for a new Mac picture
+
+| Files under `apps/ios` | Rules | Review |
+| --- | --- | --- |
+| `Sources/Input/DesktopCanvas.swift`, `Sources/Models/Viewport.swift`, `Sources/Input/InputSurface.swift` | 1, 7, 8, 9, 10 | Resolve an identity transition from accepted scene orientations. Forget the previous geometry on detachment. Use a single scale and restrict direct touch to the visible part of the picture. |
+| `Sources/Session/SessionDisplay.swift`, `Sources/Session/SessionModel.swift` | 1, 6, 10, 13 | Supply backing density and read the existing pending request through a weak reference. Keep resize requests, authentication and frame admission unchanged. |
+| `Sources/Rendering/DesktopRenderer.swift`, `Sources/Rendering/DesktopSurface.swift`, `Sources/Rendering/DesktopTransition.swift` | 3, 4, 7, 8, 9, 10, 14 | Use the display link for retained motion and a single accepted replacement. Resume from the last presented geometry on reversal. Stop motion for manual zoom, Reduce Motion and detachment. Keep local redraws out of media counts. |
+| `Sources/Rendering/DesktopDraw.swift`, `Sources/Rendering/Desktop.metal` | 4, 7, 13 | Pass normalized bounds to the existing pipeline. Limit the opening in texture coordinates without allocating a second desktop. |
+| `Tests/DesktopTransitionTests.swift`, `Tests/RenderingTests.swift` | 7, 8, 11 | Exercise orientation pairs, interruption, Retina conversion, touch coordinates and Metal readback across three opening widths. |
+| `LiveTests/MacSessionTests.swift`, `InteractionTests/DesktopInteractionTests.swift`, [display measurements](display-transitions.md) | 5, 7, 11, 12, 14 | Preserve the saved zoom case, add a 400% turn, and require movement between the endpoints of a delayed resize. Log presentation intervals and keep the recordings private. |
+
+The Duo simulator passed 99 tests. A live simulator recording verified the
+quarter-turn correction. The physical Duo passed the live Mac keyboard
+presentation check after the alignment change. The signed Release build
+installed on that device. Physical rotation of this build remains unverified.
+The workspace check passed formatting, strict Swift lint, Clippy and 85 Rust
+tests with two ignored. The audit reported the two permitted advisories for
+`basic-toml` and `pin-utils`. Xcode skipped metadata extraction for targets
+without App Intents.
+
 ## Match the Metal surface to UIKit rotation and keyboard motion
 
 | Files | Rules | Review |

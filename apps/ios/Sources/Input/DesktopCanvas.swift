@@ -2,6 +2,28 @@ import GameController
 import MetalKit
 import SwiftUI
 
+extension UIInterfaceOrientation {
+  private var quarterTurns: Int? {
+    switch self {
+    case .portrait: 0
+    case .landscapeRight: 1
+    case .portraitUpsideDown: 2
+    case .landscapeLeft: 3
+    default: nil
+    }
+  }
+
+  func rotation(to destination: UIInterfaceOrientation) -> CGAffineTransform {
+    guard let from = quarterTurns, let to = destination.quarterTurns else { return .identity }
+    switch (to - from + 4) % 4 {
+    case 1: return CGAffineTransform(rotationAngle: .pi / 2)
+    case 2: return CGAffineTransform(rotationAngle: .pi)
+    case 3: return CGAffineTransform(rotationAngle: -.pi / 2)
+    default: return .identity
+    }
+  }
+}
+
 struct CanvasConfiguration: Equatable {
   let rendering: Bool
   let connected: Bool
@@ -80,6 +102,7 @@ final class CanvasContainer: UIView {
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
+  private var lastLayout: (size: CGSize, orientation: UIInterfaceOrientation)?
   private let session: SessionModel
   private var configuration: CanvasConfiguration
   private var renderer: DesktopRenderer?
@@ -180,6 +203,7 @@ final class CanvasContainer: UIView {
     // Folding can move this canvas between windows mid-transition. Keep the
     // coordinator and the last confirmed keyboard until the new layout arrives.
     if window == nil {
+      lastLayout = nil
       desktop.rotation = nil
       transition.detach()
       keyboardAnimation = nil
@@ -191,8 +215,18 @@ final class CanvasContainer: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     let division = reservedRegions(kind: .division).first?.frame
-    guard window != nil, transition.hasDestination, CanvasLayout.accepts(division, in: bounds)
+    guard let scene = window?.windowScene, transition.hasDestination,
+      CanvasLayout.accepts(division, in: bounds)
     else { return }
+    // A hosted controller can receive an identity transform even when its
+    // scene turns. Compare only layouts admitted by the same window.
+    let orientation = scene.effectiveGeometry.interfaceOrientation
+    if let id = transition.active, desktop.rotation == nil, let lastLayout {
+      desktop.rotation = DesktopRotation(
+        id: id, from: lastLayout.size, to: bounds.size,
+        transform: lastLayout.orientation.rotation(to: orientation))
+    }
+    if orientation != .unknown, !bounds.isEmpty { lastLayout = (bounds.size, orientation) }
     let regions = CanvasLayout.regions(in: bounds, division: division)
     let lower = regions.trackpad.flatMap { $0.minY >= regions.desktop.maxY ? $0 : nil }
     if lower != nil, configuration.connected {

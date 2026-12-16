@@ -4,12 +4,14 @@ using namespace metal;
 struct Vertex {
     float4 position [[position]];
     float2 uv;
+    float4 visible [[flat]];
 };
 
-vertex Vertex desktopVertex(uint id [[vertex_id]], constant float4 &rect [[buffer(0)]]) {
+vertex Vertex desktopVertex(uint id [[vertex_id]], constant float4 &rect [[buffer(0)]],
+                            constant float4 &visible [[buffer(1)]]) {
     constexpr float2 corners[] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     float2 point = corners[id];
-    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw};
+    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw, visible};
 }
 
 fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desktop [[texture(0)]]) {
@@ -25,8 +27,8 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     float3 color = desktop.sample(sampling, uv).rgb;
     // The old desktop can have a different aspect ratio during a mode change.
     // Extend its edge colors outside the live rectangle without stretching text.
-    if (any(input.uv < 0.0) || any(input.uv > 1.0)) {
-        float2 edge = saturate(input.uv);
+    if (any(input.uv < input.visible.xy) || any(input.uv > input.visible.zw)) {
+        float2 edge = clamp(input.uv, input.visible.xy, input.visible.zw);
         float distance = length(input.uv - edge);
         float2 axis = float2(edge.x == input.uv.x, edge.y == input.uv.y);
         float3 tint = 0;

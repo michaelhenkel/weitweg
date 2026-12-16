@@ -211,9 +211,26 @@ final class RenderingTests: XCTestCase {
     }
   }
 
+  func testMetalOpensOnlyTheVisibleRegionOfTheNewPicture() async throws {
+    let pane = CGSize(width: 24, height: 24)
+    var next = Viewport()
+    next.resize(view: pane, remote: pane, displayScale: .resizing)
+    for width in [8, 16, 24] {
+      let opening = CGRect(x: (24 - width) / 2, y: 0, width: width, height: 24)
+      let layout = next.revealing(in: opening, scale: 1)
+      let image = try await magnify(
+        Array(repeating: 240, count: 24 * 24), width: 24, height: 24, scale: 10,
+        layout: layout)
+      let row = image.pixels[(120 * 240)..<(121 * 240)]
+      XCTAssertEqual(row.count { $0 > 170 }, width * 10)
+      XCTAssertEqual(row.firstIndex { $0 > 170 }, row.startIndex + (24 - width) * 5)
+    }
+  }
+
   /// GPU time covers the desktop draw. CPU setup and pixel readback are outside that interval.
   private func magnify(
-    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1)
+    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
+    layout: Viewport = Viewport()
   ) async throws
     -> (pixels: [UInt8], gpuMilliseconds: Double)
   {
@@ -246,7 +263,7 @@ final class RenderingTests: XCTestCase {
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let buffer = try XCTUnwrap(queue.makeCommandBuffer())
     let encoder = try XCTUnwrap(buffer.makeRenderCommandEncoder(descriptor: pass))
-    let frame = DesktopTransition.Frame(layout: Viewport(), rect: rect)
+    let frame = DesktopTransition.Frame(layout: layout, rect: rect)
     DesktopDraw(queue: queue, pipeline: pipeline, texture: source, frame: frame).encode(
       into: encoder)
     encoder.endEncoding()

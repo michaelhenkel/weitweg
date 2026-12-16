@@ -745,15 +745,20 @@ final class DesktopInteractionTests: XCTestCase {
   }
 
   func testRotationAndKeyboardReturnToTheOriginalDesktop() throws {
-    try XCTSkipUnless(
-      ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",
-      "Turn the Duo or use Simulator’s rotation controls at the two DUO_TURN prompts.")
     try checkKeyboard(rotate: true)
   }
 
-  private func checkKeyboard(rotate: Bool) throws {
+  func testMagnifiedRotationAndKeyboardReturnToTheOriginalDesktop() throws {
+    try checkKeyboard(rotate: true, zoom: 4)
+  }
+
+  private func checkKeyboard(rotate: Bool, zoom: Int? = nil) throws {
+    try XCTSkipUnless(
+      !rotate || ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",
+      "Turn the Duo or use Simulator’s rotation controls at the two DUO_TURN prompts.")
     continueAfterFailure = false
     let app = XCUIApplication()
+    if let zoom { app.launchArguments += ["-remote.displayZoom", String(zoom)] }
     configureSimulatorProfile(in: app)
     app.launch()
     let surface = app.descendants(matching: .any)["remote-input-surface"]

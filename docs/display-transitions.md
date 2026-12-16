@@ -2,7 +2,10 @@
 
 ## Local motion while the Mac changes mode
 
-UIKit supplies the destination bounds and rotation transform. Weitweg reads
+UIKit supplies the destination bounds. A SwiftUI host can pass an identity
+transform to a rotating child controller. In that case Weitweg uses the turn
+between the last accepted and destination interface orientations in the same
+window. A keyboard change with no turn keeps its own spring. Weitweg reads
 the current pane from the presentation layer and takes the destination pane
 from the keyboard guide and the hinge layout. The desktop and input surface
 move in one transaction. A new rotation replaces the previous one. Completion
@@ -24,13 +27,49 @@ drawable before applying aspect fit. It keeps the previous drawable's extent
 when the pane returns to the original desktop before a reply. Pointer input
 reads the moving layout. The arrow keys enter from the desktop's lower edge.
 
-Only the confirmed destination can trigger a remote resize. The last accepted
-picture stays visible until the first usable picture of the new mode. A change
-in aspect can leave space around the retained picture. Metal shades the area
-outside the desktop. The renderer no longer zooms on a timer or blends two
-window layouts. It cannot predict how Mac windows will reflow, or when the
-first picture of that layout will arrive. Local movement does not count as
-new video frames or advance the media clock.
+Only the confirmed destination can trigger a remote resize. If the Mac has
+not replied when the system motion ends, Metal keeps the entire accepted
+picture at its fitted scale. It moves the menu bar's left corner toward the
+destination origin with a critically damped curve. Each draw uses the display
+link's presentation timestamp. The movement ends within a tenth of a point of
+the origin or when the Mac replies. A longer wait leaves the desktop there.
+
+The first accepted new picture takes over at the last presented rectangle.
+The renderer accounts for the old and new backing densities, then opens the
+remaining edges over 240 ms. It draws one texture per frame. Metal shades
+the unused area and direct touches only hit visible content. A reversal
+starts at the last visible rectangle and follows the returning pane's actual
+size. Reduce Motion skips the extra movement. Local redraws do not advance
+the media clock or count as new video frames. The Mac still determines when
+new pixels arrive and where each application lays out its windows.
+
+### Live rotation trace
+
+The Duo simulator ran the full app at 400% zoom with a live High Performance
+connection. A 43.44 s capture contained 2,708 frames. The hosted controller
+had reported an identity transform in both directions before the correction.
+After the correction, a control 380 pixels wide in landscape measured 221
+pixels near 45° on a 576 × 406 analysis copy. Its expected width at 45° was
+about 222 pixels. Both turns, keyboard opening and dismissal reached their
+requested pane ratios. This run verified the rotation correction before the
+additional movement during the server wait. It did not measure a physical turn.
+
+### Physical Duo with a live Mac
+
+The cover ran the app's viewer over High Performance with its saved zoom.
+The test collected distinct layouts in Metal presentation callbacks, starting
+at the first layout that matched the pane condition. The count before arrival
+measures motion of the previous desktop. The count after arrival measures
+the opening of the new desktop. Neither count is a video frame rate.
+
+| Action | Target pane (pt) | Before arrival | Opening | Largest presentation gap | First target picture | Settled |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Show keyboard | 466 × 365 | 239 | 29 | 33.34 ms | 2.190 s | 2.431 s |
+| Hide keyboard | 466 × 678 | 154 | 28 | 25.00 ms | 1.743 s | 1.977 s |
+
+These measurements cover one round trip with the corrected alignment. They
+exclude the interval before the first matching pane. They do not establish
+frame-by-frame smoothness on every display or a subsecond remote resize.
 
 ### How to verify a transition
 
@@ -43,7 +82,8 @@ new video frames or advance the media clock.
   first target picture and settled viewport separately on a saved Mac.
 - In WeitwegInteraction, run `testKeyboardReturnsToTheOriginalDesktop`.
   For physical rotation, enable `REMOTE_TEST_ROTATION` and run
-  `testRotationAndKeyboardReturnToTheOriginalDesktop`. Turn at each
+  `testRotationAndKeyboardReturnToTheOriginalDesktop` or
+  `testMagnifiedRotationAndKeyboardReturnToTheOriginalDesktop` at 400%. Turn at each
   `DUO_TURN` prompt. Keep the XCTest screen recording and check the encoded
   frames around both ends of the keyboard animation. A presentation callback
   alone cannot detect a second layer transform. Keep recordings private.

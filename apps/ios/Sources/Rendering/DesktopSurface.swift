@@ -13,6 +13,9 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     }
   }
   var targetPane: CGRect?
+  // An interrupted, off-center picture needs per-frame placement. Let
+  // Metal handle it instead of applying a second centered layer animation.
+  var interruptedLayout: Viewport?
   var remoteSize: CGSize? {
     didSet { if remoteSize != oldValue, motionSource != nil { setNeedsLayout() } }
   }
@@ -37,7 +40,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
   /// Size the Metal layer in the same transaction as UIKit's window rotation.
   /// The compositor can then follow every screen refresh even on a static Mac.
   private func animateMotion() -> Bool {
-    guard let source = remoteSize, source.width > 0, source.height > 0,
+    guard interruptedLayout == nil, let source = remoteSize, source.width > 0, source.height > 0,
       !bounds.isEmpty, retaining || fullSourceSize != nil
     else { return false }
     if motionSource == source, motionDestination == bounds.size,
@@ -242,7 +245,8 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     if rotation != nil && (targetPane == nil || frame != targetPane) { return }
     if animateMotion() { return }
     if motionSource != nil { endMotion() }
-    drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
+    drawableView.contentMode =
+      retaining && interruptedLayout == nil ? .scaleAspectFit : .scaleAspectFill
     if let fullSourceSize {
       var layout = Viewport()
       layout.resize(view: bounds.size, remote: fullSourceSize, displayScale: .resizing)
