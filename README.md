@@ -43,7 +43,7 @@ Weitweg requires iOS or iPadOS 27.1 or later. An Apple silicon Mac running macOS
 
 ## Touch controls
 
-The screen starts in trackpad mode. Slide a finger anywhere to move the pointer and tap anywhere to click at its current position. To tap an item directly, swipe in from the upper right edge and choose **Use direct touch**. Weitweg remembers your choice.
+The screen starts in trackpad mode. Slide a finger anywhere to move the pointer and tap anywhere to click at its current position. To tap an item directly, swipe in from the upper left edge, or choose **Use direct touch** in the menu. Weitweg remembers your choice.
 
 | What you want to do | Trackpad | Direct touch |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ The screen starts in trackpad mode. Slide a finger anywhere to move the pointer 
 
 To reach the window buttons in a full-screen Mac app, slide the pointer to the top-left edge and pause. When the buttons appear, move onto the green button and click.
 
-Swipe in from the upper half of the right edge for zoom, display settings and shortcuts. Swipe in from the lower half to show or hide the keyboard. In laptop posture the controls open below the hinge, and the lower half switches between keyboard and trackpad. With VoiceOver, use the **Session controls** and **Show or hide keyboard** actions. [View the laptop session controls](docs/screenshots/duo-laptop-controls.jpg)
+Swipe in from the upper half of the right edge for zoom, display settings and shortcuts. Swipe in from the lower half to show or hide the keyboard. Swipe in from the upper half of the left edge to switch between trackpad and direct touch. In laptop posture the controls open below the hinge, and the lower half of either edge switches between keyboard and trackpad. With VoiceOver, use the **Session controls** and **Show or hide keyboard** actions. [View the laptop session controls](docs/screenshots/duo-laptop-controls.jpg)
 
 ## Keyboard and laptop posture
 

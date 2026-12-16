@@ -357,6 +357,10 @@ struct SessionDrawer: View {
       gesture("Open controls", "Swipe in from the upper half")
       gesture("Show or hide keyboard", "Swipe in from the lower half")
     }
+    Section("Left edge") {
+      gesture("Switch trackpad and direct touch", "Swipe in from the upper half")
+      gesture("Switch keyboard and trackpad", "Half folded, swipe in from the lower half")
+    }
     Section("Direct touch") {
       gesture("Click", "Tap")
       gesture("Scroll", "Swipe with two fingers")

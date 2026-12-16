@@ -292,7 +292,7 @@ private struct SessionView: View {
     .toolbarVisibility(viewing ? .hidden : .visible, for: .navigationBar)
     .statusBarHidden(viewing)
     .persistentSystemOverlays(viewing ? .hidden : .automatic)
-    .defersSystemGestures(on: viewing ? .trailing : [])
+    .defersSystemGestures(on: viewing ? .horizontal : [])
     .onChange(of: viewing, initial: true) { _, entered in
       // Keep the reconnect action in the current pane when the session ends.
       // Restoring the sidebar here animates a list over the newly visible button.

@@ -1,5 +1,23 @@
 # Weitweg engineering review
 
+## Switch input from the left edge
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/DesktopSwipe.swift`, `Sources/Input/InputSurface.swift`, `Sources/Input/DesktopCanvas.swift` | 1, 8, 9 | Describe both edges with one table of actions. The upper left half switches between trackpad and direct touch. The lower left half switches keyboard and trackpad in laptop posture and is otherwise normal input. A trackpad beside the desktop keeps its left edge at the hinge free. |
+| `Sources/Input/DesktopRecognizers.swift`, `Sources/UI/RootView.swift` | 8, 9 | Make navigation gestures of surrounding views wait for the desktop swipe. Defer system gestures on both sides during a session. |
+| `Sources/Input/InputModeBanner.swift`, `Sources/UI/SessionDrawer.swift` | 3, 9 | Name the new touch mode for 1.2 seconds without taking touches, and announce it. List the swipes on the Gestures page. |
+| `Tests/SessionControlTests.swift` | 9, 11 | Check both edges, both halves with and without a keyboard, crossing and vertical strokes, and priority over a navigation edge swipe. |
+| `Info.plist` | 5, 12 | Build 43 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [support](support/index.html), `README.md` | 8, 12 | Describe the left edge. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 91 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. The signed Release archive contains build 43 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 42. **The swipes have not run on a physical device.**
+
 ## Show the keyboard from the lower right edge
 
 | Files | Rules | Review |

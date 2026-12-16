@@ -9,6 +9,9 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   var coveredByKeyboard = false
   /// The part of this surface that is on screen and above the keyboard.
   var visibleArea: (() -> CGRect)?
+  /// The lower pane switches between the keyboard and a trackpad.
+  var inLaptopPosture = false
+  var touchModeSwitched: ((DesktopTouchMode) -> Void)?
   enum Mode { case direct, desktopTrackpad, separateTrackpad }
 
   var mode: Mode = .direct {
@@ -163,9 +166,20 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     false
   }
 
+  private func edgeAction(at origin: CGPoint) -> DesktopSwipe.Destination? {
+    var actions = DesktopSwipe.EdgeActions()
+    if mode != .separateTrackpad { actions.upperLeft = .touchMode }
+    if inLaptopPosture {
+      // The separate trackpad is the lower half of the whole screen.
+      if mode == .separateTrackpad { actions.upperLeft = .keyboard }
+      actions.lowerLeft = .keyboard
+    }
+    return actions.action(at: origin, in: bounds, visible: visibleArea?() ?? bounds)
+  }
+
   override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
     if let pan = recognizer as? DesktopPanRecognizer,
-      DesktopSwipe.isEdge(pan.origin, in: bounds)
+      edgeAction(at: pan.origin) != nil
     {
       return true
     }
@@ -285,7 +299,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   @objc private func swipe(_ gesture: DesktopPanRecognizer) {
     if gesture.state == .began {
       swipeRoute.begin(
-        at: gesture.origin, in: bounds, visible: visibleArea?() ?? bounds, relative: relative,
+        at: gesture.origin, in: bounds, edge: edgeAction(at: gesture.origin), relative: relative,
         magnified: coveredByKeyboard || renderer?.viewport.isMagnified == true)
     }
     let finished = [.ended, .cancelled, .failed].contains(gesture.state)
@@ -305,6 +319,12 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       guard !edgeHandled else { return }
       edgeHandled = true
       toggleKeyboard()
+    case .touchMode:
+      guard !edgeHandled, let session else { return }
+      edgeHandled = true
+      let mode = session.desktopTouchMode == .trackpad ? DesktopTouchMode.direct : .trackpad
+      session.desktopTouchMode = mode
+      touchModeSwitched?(mode)
     case .pointer:
       guard let renderer else { return }
       if !movingPointer && (gesture.state == .began || gesture.state == .changed) {

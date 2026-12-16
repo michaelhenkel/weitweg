@@ -73,6 +73,7 @@ final class CanvasContainer: UIView {
   private let desktop = DesktopSurface()
   private let input = InputSurface()
   private let trackpad = InputSurface()
+  private let banner = InputModeBanner()
   private let keyboard = DesktopKeyboard()
   private lazy var arrows = KeyboardArrows { [weak self] symbol in
     self?.renderer?.expectTyping()
@@ -105,6 +106,7 @@ final class CanvasContainer: UIView {
     addSubview(desktop)
     addSubview(input)
     addSubview(trackpad)
+    addSubview(banner)
     addSubview(keyboard)
     keyboard.session = session
     keyboard.typed = { [weak self] in self?.renderer?.expectTyping() }
@@ -139,6 +141,14 @@ final class CanvasContainer: UIView {
       guard let self else { return .zero }
       return CGRect(
         x: 0, y: lift.offset, width: desktopPane.width, height: lift.visibleHeight)
+    }
+    input.touchModeSwitched = { [weak self] mode in
+      guard let self else { return }
+      banner.show(
+        mode,
+        in: CGRect(
+          x: desktopPane.minX, y: desktopPane.minY, width: desktopPane.width,
+          height: lift.visibleHeight))
     }
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
@@ -379,6 +389,7 @@ final class CanvasContainer: UIView {
     guard laptopMode != mode else { return }
     laptopMode = mode
     if let mode { session.laptopInput = mode }
+    for surface in [input, trackpad] { surface.inLaptopPosture = mode != nil }
     setNeedsLayout()
     scheduleFocusUpdate()
   }

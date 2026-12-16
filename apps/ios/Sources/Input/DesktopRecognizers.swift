@@ -6,6 +6,12 @@ final class DesktopPanRecognizer: UIPanGestureRecognizer {
     if let touch = touches.first { origin = touch.location(in: view) }
     super.touchesBegan(touches, with: event)
   }
+
+  /// Navigation can also slide back from the left edge. It must not leave the
+  /// desktop while a finger controls it.
+  override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+    other is UIPanGestureRecognizer && other.view !== view
+  }
 }
 
 final class DesktopHoldRecognizer: UILongPressGestureRecognizer {

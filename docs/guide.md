@@ -69,7 +69,7 @@ The viewer schedules each video picture using its sender timestamp. While sound 
 
 ## Desktop controls
 
-Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward from the upper half of the right edge to bring up the controls. Swipe inward from the lower half to show or hide the keyboard. While the keyboard is open, the halves refer to the part of the desktop above it. The menu slides in from the right. To dismiss it, tap outside, use **Close menu**, or swipe right from the drawer’s left edge. VoiceOver offers **Session controls** on the desktop and trackpad.
+Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward from the upper half of the right edge to bring up the controls. Swipe inward from the lower half to show or hide the keyboard. Swipe inward from the upper half of the left edge to switch between trackpad and direct touch. A label names the new mode for a moment. While the keyboard is open, the halves refer to the part of the desktop above it. The menu slides in from the right. To dismiss it, tap outside, use **Close menu**, or swipe right from the drawer’s left edge. VoiceOver offers **Session controls** on the desktop and trackpad.
 
 | On the desktop | Gesture |
 | --- | --- |
@@ -79,7 +79,7 @@ Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward 
 | Right-click | Hold still, then lift. |
 | Zoom and pan | Pinch to zoom. Drag one finger to pan a pinched desktop or to see behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
 
-In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the upper half of the desktop’s right edge to open the menu in the lower pane, or from the lower half to switch between keyboard and trackpad. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
+In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the upper half of the desktop’s right edge to open the menu in the lower pane, or from the lower half of either side to switch between keyboard and trackpad. On the lower trackpad, the whole left edge returns to the keyboard. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
 
 For a terminal menu in laptop posture, swipe in from the upper right edge, use the arrow keys below **Keyboard** and **Trackpad**, then tap **Return** to choose the highlighted item. The drawer stays open as you navigate. Close it to resume typing. On an undivided screen the four arrows appear above the onscreen keyboard. Tap for one step or hold to repeat.
 
