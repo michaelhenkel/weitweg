@@ -452,7 +452,8 @@ impl Receiver {
             if let Some(clock) = clock {
                 events.send(clock).await.map_err(|_| Error::Closed)?;
             }
-            if !*visibility.borrow() {
+            // A hidden viewer draws nothing but can keep playing the Mac's sound.
+            if self.kind == MediaKind::Video && !*visibility.borrow() {
                 continue;
             }
             if self.kind == MediaKind::Video && packets.iter().any(|p| p[1] & 0x80 != 0) {
@@ -582,6 +583,42 @@ mod tests {
             &report[..12],
             &[128, 201, 0, 1, 0, 0, 0, 42, 129, 202, 0, 4]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn hidden_viewer_keeps_receiving_sound_but_no_video()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for kind in [MediaKind::Audio, MediaKind::Video] {
+            let peer = UdpSocket::bind("127.0.0.1:0").await?;
+            let socket = UdpSocket::bind("127.0.0.1:0").await?;
+            socket.connect(peer.local_addr()?).await?;
+            peer.connect(socket.local_addr()?).await?;
+            let keys = StreamKeys {
+                ssrc: 42,
+                send: Zeroizing::new([9; 46]),
+                receive: Zeroizing::new([10; 46]),
+            };
+            let mut sender = context(&keys.receive)?;
+            let receiver = Receiver::new(MediaSocket::new(socket)?, keys, kind)?;
+            let (send, mut events) = mpsc::channel(8);
+            let (_visible, visibility) = watch::channel(false);
+            let task = tokio::spawn(receiver.run(send, None, Handoff::default(), visibility));
+            peer.send(&sender.encrypt_rtp(&[128, 96, 0, 1, 0, 0, 0, 9, 0, 0, 0, 8, 1])?)
+                .await?;
+            let received = time::timeout(Duration::from_millis(200), async {
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::MediaPackets { .. }) {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await
+            .unwrap_or(false);
+            assert_eq!(received, kind == MediaKind::Audio);
+            task.abort();
+        }
         Ok(())
     }
 

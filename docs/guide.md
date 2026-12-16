@@ -77,7 +77,7 @@ Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward 
 | Scroll the Mac | Swipe with two fingers at any zoom. A one-finger swipe also scrolls when the desktop is at its fitted size. |
 | Move a Mac window or drag an item | Touch and hold the title bar or item until the haptic, then drag and lift to drop. |
 | Right-click | Hold still, then lift. |
-| Zoom and pan | Pinch to zoom. Drag one finger to pan whenever the desktop extends past the screen or behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
+| Zoom and pan | Pinch to zoom. Drag one finger to pan a pinched desktop or to see behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
 
 In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the right edge of the desktop to open the menu in the lower pane. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
 
@@ -92,9 +92,9 @@ division or a visible sidebar changes the available rectangle. The keyboard cove
 Both axes use one scale. Even-pixel rounding introduces at most one pixel of
 error per axis. Metal fills any subpixel difference without stretching.
 
-On a High Performance connection the first display request uses the saved zoom and the current pane. A new virtual display starts at single density and changes to Retina with the first resize. The opening picture is checked against the requested layout. If the Mac declines Retina, the viewer requests the visible area at single density until the zoom changes or the session ends. Some Macs create a small virtual display at half the requested extent. The viewer establishes the advertised Mac mode, reapplies the saved size and remembers which mode needs that extra step.
+On a High Performance connection the first display request uses the saved zoom and the current pane. A new virtual display starts at single density and changes to Retina with the first resize. The opening picture is checked against the requested layout. If the Mac declines Retina, the viewer requests the same desktop at single density until the zoom changes or the session ends. Some Macs create a small virtual display at half the requested extent. The viewer establishes the advertised Mac mode, reapplies the saved size and remembers which mode needs that extra step.
 
-With **Match screen size** on, Weitweg shows the new layout as you rotate or fold. It arranges the last picture the way macOS will: windows keep their size and distance from the top left corner, status icons move to the right edge and the Dock to the bottom. Space the last picture did not cover continues the colors at its edge. The Mac’s own picture replaces it once it has resized, usually within two seconds. Until then you can use the windows on screen. The menu bar and Dock respond after the Mac’s picture arrives. If you pinched to zoom in, the view stays magnified. Touch follows the picture on screen.
+With **Match screen size** on, Weitweg shows the new layout as you rotate or fold. It arranges the last picture the way macOS will: windows keep their size and distance from the top left corner, status icons move to the right edge and the Dock to the bottom. Space the last picture did not cover continues the colors at its edge. The Mac’s own picture replaces it once it has resized, usually within two seconds. Until then you can use the windows on screen. The menu bar and Dock respond after the Mac’s picture arrives. If you pinched to zoom in, the whole desktop fits the pane again. Touch follows the picture on screen.
 
 Weitweg sends the Mac the destination size once the pane is known. Turning the device upside down without changing the available space leaves the Mac at its current resolution. To see the computer list during a session, open the drawer and choose **Computers**. On a flat Duo, opening the drawer while typing keeps the keyboard and desktop in place. On a laptop fold the drawer uses the lower pane.
 
@@ -107,8 +107,8 @@ uses the pane's native density within the 4096-pixel longest-edge limit. The zoo
 range extends below 100% to show more workspace. Releasing the slider requests
 a virtual desktop at the selected scale through 500%. For example, a Duo pane
 measuring 951 × 669 points at 3× display density requests a 952 × 670 point desktop at
-300%, 714 × 502 at 400%, and 570 × 402 at 500%. The Mac lays out the desktop
-at the new resolution. High Performance requests a 2× Retina backing when magnification benefits from more source pixels and the image fits in one HEVC picture. macOS declined Retina in every recorded request narrower than 800 points or shorter than 600. For a smaller visible area Weitweg requests a Retina desktop of at least 800 × 600 points in the shape of the pane and shows part of it at the selected zoom. Pinch in to see all of it. If the Mac substitutes a different layout, Weitweg requests the visible area at 1×. During magnification the Metal shader uses neighboring pixels to estimate the position of an antialiased edge within a source pixel. Flat regions and native-size images use the regular sampler. Reconstruction shares the desktop draw pass and preserves the input coordinates.
+300%. Outside High Performance mode the slider continues to 714 × 502 at 400% and 570 × 402 at 500%. The Mac lays out the desktop
+at the new resolution. High Performance requests a 2× Retina backing when magnification benefits from more source pixels and the image fits in one HEVC picture. macOS declined Retina in every recorded request narrower than 800 points or shorter than 600. The slider therefore ends where the desktop reaches either limit, for example at 175% in portrait on the Duo’s cover display. Pinch to enlarge further. If the Mac substitutes a different layout, Weitweg requests the same desktop at 1×. During magnification the Metal shader uses neighboring pixels to estimate the position of an antialiased edge within a source pixel. Flat regions and native-size images use the regular sampler. Reconstruction shares the desktop draw pass and preserves the input coordinates.
 During a drag, each slider change updates the Metal transform immediately.
 The framebuffer size stays fixed until release. At the edge of the available image, Metal holds the minimum scale that covers the pane. The additional workspace appears when the Mac supplies the larger framebuffer.
 Releasing the thumb commits the zoom and requests a resize if the target
@@ -137,10 +137,15 @@ or a three-second deadline, then closes the socket. The native media session clo
 Apple dynamic resolution uses one SDR virtual display. An existing extended
 desktop can also be resized over standard RFB when the server supports it.
 
-When you switch apps, Weitweg releases held keys and buttons and pauses sound
-and drawing. Returning to a live session requests a fresh picture from the
-same connection. If iOS reclaims a hidden window, sends a background memory
-warning or locks protected data, Weitweg closes the local connection.
+When you switch apps or lock the phone, Weitweg releases held keys and buttons
+and stops drawing. In High Performance mode with **Mac audio** on, the Mac's
+sound keeps playing alongside other apps. That keeps the app running and the
+desktop connected for up to 15 minutes. The Mac can keep sending video during
+that time, which uses mobile data when its screen changes. With sound muted or
+in Standard mode, iOS gives the app about 30 seconds and can then close its
+connection. Returning to a live session requests a fresh picture from the same
+connection. Without playing sound, Weitweg closes the local connection when iOS
+sends a background memory warning or locks protected data.
 
 After you see the desktop, Weitweg saves the computer’s ID and connection
 mode for that window. If iOS restores the window after ending the app, Weitweg

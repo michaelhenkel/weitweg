@@ -186,7 +186,11 @@ final class DesktopReflowTests: XCTestCase {
     try await canvas.wait { renderer.presentedViewport?.drawsFullSource == true }
 
     let first = canvas.surface.metalLayer
+    // A pinched desktop must not stay cropped after a turn.
+    renderer.viewport.magnify(by: 2, at: .zero)
+    XCTAssertTrue(renderer.viewport.isMagnified)
     try turn(to: tall)
+    XCTAssertFalse(renderer.viewport.isMagnified)
     let reflow = try XCTUnwrap(renderer.viewport.reflow)
     XCTAssertEqual(reflow.source, wide)
     XCTAssertEqual(reflow.target, tall)
@@ -200,6 +204,10 @@ final class DesktopReflowTests: XCTestCase {
       renderer.presentedViewport?.remoteSize == tall && !canvas.surface.isReflowing
     }
     XCTAssertTrue(canvas.surface.metalLayer === second, "The Mac's picture needs no new layer")
+    XCTAssertTrue(renderer.viewport.drawsFullSource)
+    renderer.viewport.magnify(by: 2, at: .zero)
+    try turn(to: tall)
+    XCTAssertTrue(renderer.viewport.isMagnified, "Only a new shape resets a pinch")
 
     try turn(to: wide)
     XCTAssertNotNil(renderer.viewport.reflow)

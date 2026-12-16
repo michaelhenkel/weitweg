@@ -1,3 +1,4 @@
+import AVFAudio
 import XCTest
 
 @testable import Weitweg
@@ -164,6 +165,24 @@ final class SessionRecoveryTests: XCTestCase {
     XCTAssertNil(session.bookmark)
     XCTAssertEqual(session.status, .disconnected)
     XCTAssertNil(windows["scene"])
+  }
+
+  func testHiddenSoundMixesWithOtherAppsAndTheSessionStaysActive() throws {
+    let output = MacAudioOutput()
+    let release = try output.acquire()
+    let session = AVAudioSession.sharedInstance()
+    XCTAssertEqual(session.category, .playback)
+    XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    output.setMixesWithOthers(true)
+    XCTAssertEqual(session.category, .playback)
+    XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+    // A player that starts while hidden must not interrupt another app either.
+    let replacement = try output.acquire()
+    release()
+    XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+    output.setMixesWithOthers(false)
+    XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+    replacement()
   }
 
   func testCancelledReplacementCannotOvertakeTransportTeardown() async throws {

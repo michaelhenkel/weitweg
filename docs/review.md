@@ -1,5 +1,56 @@
 # Weitweg engineering review
 
+## Fit the whole desktop after every change of shape
+
+At a high zoom, build 39 requested the smallest Retina desktop and showed part
+of it. On the physical Duo a turn to portrait left the desktop cropped until
+the user pinched. The Mac's log shows that it had changed to the right size each
+time, so only the view was wrong.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Models/Viewport.swift` | 1, 7, 8 | End the zoom range where the desktop reaches 800 × 600 points in High Performance mode. Remove the cropped layout and its separate pinch limit. |
+| `Sources/Session/SessionDisplay.swift` | 1, 8 | Reset a pinch when the pane changes shape and the Mac resizes. Keep it when the same pane is laid out again and on fixed desktops. The preview of the next layout now also covers pinched desktops. |
+| `Tests/ViewportTests.swift`, `Tests/SessionControlTests.swift`, `Tests/DesktopReflowTests.swift`, `LiveTests/MacSessionTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 7, 8, 11 | Check seven pane shapes over the whole zoom range and with a zoom saved on a larger pane, and a turn of a pinched desktop. |
+| `Info.plist` | 5, 12 | Build 41 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), `README.md` | 8, 12 | Describe the fitted desktop and where the slider ends. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 89 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. The signed Release archive contains build 41 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 40. **No live Mac session ran on this revision, and nothing ran on
+a physical device.**
+
+## Keep the desktop connected in the background
+
+Leaving the app muted the Mac at once, so iOS suspended the app. The Mac's log
+for build 39 shows the phone's socket closing 24 seconds later in one case and
+surviving 60 seconds in another. Returning after a close needs a new login, a
+new virtual display and a resize.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Info.plist`, `Sources/Session/SessionModel.swift`, `Sources/Session/SessionMedia.swift`, `Sources/Media/MacMediaPlayback.swift` | 1, 3, 10, 13 | Keep playing the Mac's sound while hidden and mix it with other apps. Never play silence to stay alive. Apply changes of the mixing option in order. Close a hidden session after 15 minutes and keep its bookmark. |
+| `Sources/Session/BackgroundTime.swift` | 3, 10 | Request the short background time iOS grants. End it on return, on expiration and when the session goes away. |
+| `Sources/UI/RootView.swift` | 10 | A background memory warning or a locked phone closes only a session that iOS is about to suspend. |
+| `crates/vnc-core/src/media/receiver.rs` | 1, 4, 10, 11 | Deliver sound to a hidden viewer and keep discarding video. |
+| `Tests/AppBundleTests.swift`, `Tests/SessionRecoveryTests.swift` | 10, 11 | Check the declared background mode and the audio session options while hidden, with a replacement player and after return. |
+| `Info.plist` | 5, 12 | Build 40 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md) | 10, 12 | Describe background sound, its limit and mobile data use. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 90 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. The signed Release archive contains build 40 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 39. **The background behavior has not run on a physical device. The
+simulator does not reproduce how iOS suspends an app and closes its sockets.**
+
+The same log settles the open question for build 39. The Mac accepted Retina in
+portrait at 800 × 1168 points and 1600 × 2336 pixels for the physical Duo.
+
 ## Keep magnified desktops in Retina and pan to the edited text
 
 On a physical Duo, build 38 showed a blurred desktop at every zoom in use. The

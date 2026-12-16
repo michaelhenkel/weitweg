@@ -45,6 +45,11 @@ final class SessionModel: DesktopDisplayHost {
   @ObservationIgnored private let media = SessionMedia()
   private var audioInterrupted = false
   var soundEnabled: Bool { !audioMuted && !audioInterrupted }
+  /// iOS suspends a hidden app and can then close its sockets. Playing the
+  /// Mac's sound keeps the app running and the desktop connected.
+  var playsInBackground: Bool { status == .connected && usesMacMedia && soundEnabled }
+  @ObservationIgnored private let backgroundTime = BackgroundTime()
+  @ObservationIgnored private var hiddenLimit: Task<Void, Never>?
   @ObservationIgnored private(set) var connectionGeneration: UInt64 = 0
   #if REMOTE_MEASUREMENT
     var measurementConnectionID: String { "\(generation.uuidString)/\(connectionGeneration)" }
@@ -62,8 +67,7 @@ final class SessionModel: DesktopDisplayHost {
     applyAudioPreference()
   }
   private func applyAudioPreference() {
-    let muted = !viewerVisible || audioMuted || audioInterrupted
-    media.setMuted(muted)
+    media.setMuted(!soundEnabled)
   }
   private(set) var remoteClipboard = ""
   private(set) var notice: String?
@@ -231,6 +235,7 @@ final class SessionModel: DesktopDisplayHost {
 
   isolated deinit {
     task?.cancel()
+    hiddenLimit?.cancel()
     connection?.disconnect()
     media.stop()
   }
@@ -360,11 +365,20 @@ final class SessionModel: DesktopDisplayHost {
     viewerVisible = visible
     connection?.setViewerVisible(visible: visible)
     renderer?.setViewerVisible(visible)
-    applyAudioPreference()
+    media.setViewerVisible(visible)
+    hiddenLimit?.cancel()
     if visible {
+      backgroundTime.end()
       display.resume()
       if status == .connected, profile?.usesMacMedia == false { send(.refresh) }
     } else {
+      if viewing {
+        backgroundTime.begin()
+        hiddenLimit = Task { [weak self] in
+          do { try await Task.sleep(for: BackgroundTime.limit) } catch { return }
+          self?.relinquishHiddenSession()
+        }
+      }
       if status == .disconnecting {
         display.closeViewer()
         return
@@ -399,7 +413,7 @@ final class SessionModel: DesktopDisplayHost {
       if let pane = display.pane { display.updateDisplay(pane) }
       try await self.media.start(
         width: width, height: height, tiles: tiles, playback: playback,
-        muted: !viewerVisible || !self.soundEnabled,
+        muted: !self.soundEnabled,
         installed: { self.renderer?.mediaClock = $0.clock },
         show: { [weak self] image in
           guard let self, self.generation == generation else { return }

@@ -51,7 +51,7 @@ The screen starts in trackpad mode. Slide a finger anywhere to move the pointer 
 | Right-click | Position the pointer, hold one finger still until you feel a tap, then lift. | Hold the item until you feel a tap, then lift. |
 | Drag a window | Position the pointer on its title bar, then hold and drag. | Hold the title bar and drag. |
 | Scroll | Slide two fingers. | Swipe with two fingers. |
-| See more of a desktop that extends past the screen or behind the keyboard | Move the pointer toward an edge, or drag with three fingers. | Drag with one finger. |
+| See more of a pinched desktop or behind the keyboard | Move the pointer toward an edge, or drag with three fingers. | Drag with one finger. |
 
 To reach the window buttons in a full-screen Mac app, slide the pointer to the top-left edge and pause. When the buttons appear, move onto the green button and click.
 
@@ -71,8 +71,8 @@ A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** i
 | **Mac · Standard** | Encrypted desktop updates over TCP. Choose **Use Standard mode** if High Performance cannot connect. | Silent |
 | **VNC with TLS or VeNCrypt** | Encrypted VNC. A server that supports single-screen resizing can follow the phone’s display area. | Silent |
 
-- **Match screen size** asks the remote computer to resize its desktop when you rotate or fold. Until the new picture arrives, Weitweg arranges the last one for the new shape: windows stay at their size and place, and the Dock and status icons move to the new edges. A pinched view stays magnified. Fixed-size servers fill the available area by cropping at the edges.
-- **Zoom** changes the size of desktop controls up to 500%, within the limits of the current pane. Drag the slider for a Metal preview. Release it to request the new resolution. Compatible Macs can provide a Retina image. macOS needs a desktop of at least 800 × 600 points for that, so at a high zoom the desktop can extend past the screen. Pinch to magnify the current picture locally or to see all of it. **Fit** restores 100%.
+- **Match screen size** asks the remote computer to resize its desktop when you rotate or fold. Until the new picture arrives, Weitweg arranges the last one for the new shape: windows stay at their size and place, and the Dock and status icons move to the new edges. The whole desktop fits the screen again after a turn. Fixed-size servers fill the available area by cropping at the edges.
+- **Zoom** changes the size of desktop controls up to 500%, within the limits of the current pane. The whole desktop always fits the screen. Drag the slider for a Metal preview. Release it to request the new resolution. Compatible Macs can provide a Retina image. macOS needs a desktop of at least 800 × 600 points for that, so the slider ends there in High Performance mode. Pinch to magnify further. **Fit** restores 100%.
 - **Display** shows the desktop size and, in High Performance mode, the video dimensions. **Show FPS** counts distinct pictures presented on a physical device. A still desktop can read zero. **Frame to screen** measures the time from a decoded picture reaching the renderer to its appearance.
 - **Clipboard** transfers plain text on servers that support standard VNC clipboard messages. Text transfers use Latin-1. The built-in macOS server did not send clipboard updates in the device test.
 

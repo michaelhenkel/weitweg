@@ -182,7 +182,7 @@ final class MacSessionTests: XCTestCase {
           XCTAssertEqual(model.display.logicalSize, previous)
           model.display.commitZoom(zoom)
           let target = pane.displayMode(at: zoom).logical
-          // Below the smallest Retina desktop only the visible part shrinks.
+          // The slider ends at the smallest Retina desktop of this pane.
           XCTAssertLessThanOrEqual(target.width, previous.width)
           XCTAssertLessThanOrEqual(target.height, previous.height)
           try await waitForDesktop(target)
@@ -191,9 +191,9 @@ final class MacSessionTests: XCTestCase {
         }
       }
       let viewport = try XCTUnwrap(model.renderer?.viewport)
-      XCTAssertEqual(model.display.effectiveZoom, 5)
-      XCTAssertGreaterThan(viewport.desktopRect.width, pane.size.width - 4)
-      XCTAssertGreaterThan(viewport.desktopRect.height, pane.size.height - 4)
+      XCTAssertEqual(model.display.effectiveZoom, pane.zoomRange.upperBound)
+      XCTAssertEqual(viewport.desktopRect.width, pane.size.width, accuracy: 4)
+      XCTAssertEqual(viewport.desktopRect.height, pane.size.height, accuracy: 4)
       if connection == 1 {
         container.frame.size.width = controller.view.bounds.width / 2
         container.setNeedsLayout()
@@ -202,8 +202,8 @@ final class MacSessionTests: XCTestCase {
         XCTAssertLessThan(narrow.size.width, pane.size.width)
         try await waitForDesktop(narrow.displayMode(at: 5).logical)
         let rect = try XCTUnwrap(model.renderer?.viewport.desktopRect)
-        XCTAssertGreaterThan(rect.width, narrow.size.width - 4)
-        XCTAssertGreaterThan(rect.height, narrow.size.height - 4)
+        XCTAssertEqual(rect.width, narrow.size.width, accuracy: 4)
+        XCTAssertEqual(rect.height, narrow.size.height, accuracy: 4)
         print("DUO_NARROW_ZOOM_500 confirmed=\(model.display.resolutionText)")
       }
       model.finishSession()
@@ -217,8 +217,7 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   func testFirstDrawableAtSavedZoomAcrossPaneOrientations() async throws {
-    // The whole desktop is visible at this zoom on both displays.
-    try await checkPaneTransitions(zoom: 1.5, changePaneShape: true)
+    try await checkPaneTransitions(zoom: 4, changePaneShape: true)
   }
 
   @MainActor

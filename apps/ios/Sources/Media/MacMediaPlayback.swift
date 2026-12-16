@@ -37,13 +37,31 @@ extension PacketBatch {
 final class MacAudioOutput: @unchecked Sendable {
   private let lock = NSLock()
   private var players = 0
+  private var mixesWithOthers = false
+
+  /// A session that does not mix ends as soon as another app plays sound.
+  func setMixesWithOthers(_ mixes: Bool) {
+    lock.withLock {
+      guard mixesWithOthers != mixes else { return }
+      mixesWithOthers = mixes
+      guard players > 0 else { return }
+      do { try setCategory() } catch {
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Audio")
+          .error("Audio session mixing failed")
+      }
+    }
+  }
+
+  private func setCategory() throws {
+    try AVAudioSession.sharedInstance().setCategory(
+      .playback, mode: .moviePlayback, options: mixesWithOthers ? [.mixWithOthers] : [])
+  }
 
   func acquire() throws -> @Sendable () -> Void {
     try lock.withLock {
       if players == 0 {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .moviePlayback)
-        try session.setActive(true)
+        try setCategory()
+        try AVAudioSession.sharedInstance().setActive(true)
       }
       players += 1
     }

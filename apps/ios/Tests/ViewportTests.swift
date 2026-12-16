@@ -46,59 +46,32 @@ final class ViewportTests: XCTestCase {
     XCTAssertEqual(lift.offset, 0)
   }
 
-  func testMagnifiedDesktopsNeverFallBelowTheSizeMacOSDrawsInRetina() throws {
+  func testEveryZoomShowsTheWholeDesktopAtASizeMacOSDrawsInRetina() throws {
     for size in [
       CGSize(width: 466, height: 678), CGSize(width: 678, height: 466),
       CGSize(width: 669, height: 951), CGSize(width: 951, height: 669),
+      CGSize(width: 669, height: 456), CGSize(width: 335, height: 669),
+      CGSize(width: 200, height: 300),
     ] {
       let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
-      for zoom in stride(from: CGFloat(1.2), through: 5, by: 0.1) {
-        let visible = pane.pixels(at: zoom)
+      let range = pane.zoomRange
+      // The last value is a zoom saved for a larger pane.
+      for zoom in Array(stride(from: range.lowerBound, to: range.upperBound, by: 0.05))
+        + [range.upperBound, 5]
+      {
         let mode = pane.displayMode(at: zoom)
-        // A single HEVC picture cannot carry Retina detail for a larger desktop.
-        guard visible.width * visible.height * 4 <= 8_912_896 else {
-          XCTAssertEqual(mode, DesktopMode(logical: visible))
-          continue
-        }
-        XCTAssertTrue(mode.retina, "\(size) at \(zoom)")
-        XCTAssertGreaterThanOrEqual(mode.logical.width, max(800, visible.width))
-        XCTAssertGreaterThanOrEqual(mode.logical.height, max(600, visible.height))
+        XCTAssertEqual(mode.logical, pane.pixels(at: zoom))
         XCTAssertEqual(
           mode.logical.width / mode.logical.height, size.width / size.height, accuracy: 0.01)
-        XCTAssertLessThanOrEqual(mode.pixels.width * mode.pixels.height, 8_912_896)
-        if visible.width >= 800, visible.height >= 600 { XCTAssertEqual(mode.logical, visible) }
+        if zoom > 1, range.upperBound > 1 {
+          XCTAssertGreaterThanOrEqual(mode.logical.width, 800, "\(size) at \(zoom)")
+          XCTAssertGreaterThanOrEqual(mode.logical.height, 600, "\(size) at \(zoom)")
+          // A single HEVC picture cannot carry Retina detail for a larger desktop.
+          let fits = mode.logical.width * mode.logical.height * 4 <= 8_912_896
+          XCTAssertEqual(mode.retina, fits, "\(size) at \(zoom)")
+        }
       }
     }
-  }
-
-  func testCroppedRetinaDesktopPansAndKeepsItsCornerThroughATurn() throws {
-    let tall = CGSize(width: 466, height: 678)
-    let wide = CGSize(width: 678, height: 466)
-    let pane = try XCTUnwrap(DesktopPane(size: tall, nativeScale: 3, singleHEVCPicture: true))
-    let turned = try XCTUnwrap(DesktopPane(size: wide, nativeScale: 3, singleHEVCPicture: true))
-    let scale = DesktopScale.matching(pixelsPerPoint: pane.presentationDensity(at: 3.6) * 2)
-    var viewport = Viewport()
-    viewport.resize(view: tall, remote: pane.displayMode(at: 3.6).pixels, displayScale: scale)
-    viewport.pan(by: CGPoint(x: 1000, y: 1000))
-    XCTAssertEqual(viewport.desktopRect.origin, .zero)
-    XCTAssertTrue(viewport.isMagnified)
-    // 388 Mac points across the pane, two pixels each.
-    XCTAssertEqual(viewport.viewSize.width / viewport.pointScale / 2, 388, accuracy: 1)
-    viewport.pan(by: CGPoint(x: -120, y: -80))
-    let corner = viewport.desktopRect.origin
-    XCTAssertEqual(corner.x, -120, accuracy: 0.001)
-    for step in [(wide, viewport.remoteSize), (wide, turned.displayMode(at: 3.6).pixels)] {
-      let points = viewport.pointScale
-      viewport.resize(view: step.0, remote: step.1, displayScale: scale)
-      XCTAssertEqual(viewport.pointScale, points)
-      XCTAssertEqual(viewport.desktopRect.minX, corner.x, accuracy: 0.001)
-      XCTAssertEqual(viewport.desktopRect.minY, corner.y, accuracy: 0.001)
-      XCTAssertTrue(viewport.desktopRect.contains(CGRect(origin: .zero, size: wide)))
-    }
-    // Pinching in shows the whole desktop without empty space.
-    viewport.magnify(by: 0.01, at: .zero)
-    XCTAssertEqual(viewport.desktopRect.width, wide.width, accuracy: 4)
-    XCTAssertFalse(viewport.isMagnified)
   }
 
   func testOnlyTheLatestTransitionCanPublishGeometry() {
@@ -398,7 +371,7 @@ final class ViewportTests: XCTestCase {
       CGSize(width: 951, height: 669), CGSize(width: 380, height: 790),
       CGSize(width: 415, height: 669), CGSize(width: 875, height: 290),
     ] {
-      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3))
       XCTAssertEqual(pane.zoomRange.upperBound, 5)
       var viewport = Viewport()
       var previous = pane.pixels(at: 3)

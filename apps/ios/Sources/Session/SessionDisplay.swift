@@ -143,9 +143,7 @@ final class SessionDisplay {
       let scale = backing?.pixels == picture ? backing?.backingScale ?? 1 : 1
       let matching = DesktopScale.matching(
         pixelsPerPoint: pane.presentationDensity(at: effectiveZoom) * scale)
-      // A Retina desktop can be larger than the part this zoom shows.
-      let cropped = target.logical != pane.pixels(at: displayZoom)
-      if trackingZoom == nil, !cropped, fittingPane || matched {
+      if trackingZoom == nil && (fittingPane || matched) {
         mode =
           matched
           ? .resizing
@@ -190,6 +188,8 @@ final class SessionDisplay {
     if self.pane != pane {
       fittingPane = true
       self.pane = pane
+      // The Mac arranges its windows for the new shape. Show all of them.
+      if resizeToWindow && canResize { renderer?.viewport.fit() }
     }
     updateRenderScale(pane)
     guard !previewOnly, trackingZoom == nil, activity == .connected, resizeToWindow, canResize

@@ -62,12 +62,13 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(display.initialMode, DesktopMode(logical: CGSize(width: 1398, height: 2034)))
     display.receivedGeometry(width: 1398, height: 2034, canResize: true, requested: nil)
     XCTAssertEqual(
-      host.commands, [.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1168))])
-    display.receivedGeometry(width: 1600, height: 2336, canResize: true, requested: nil)
-    display.sourcePictureChanged(CGSize(width: 1600, height: 2336))
+      host.commands, [.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1164))])
+    display.receivedGeometry(width: 1600, height: 2328, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 1600, height: 2328))
     XCTAssertNil(display.pendingMode)
-    XCTAssertEqual(display.logicalSize, CGSize(width: 800, height: 1168))
-    // This zoom shows less of the same desktop. The Mac has nothing to do.
+    XCTAssertEqual(display.logicalSize, CGSize(width: 800, height: 1164))
+    // The saved zoom was chosen on a larger pane. This one has no larger zoom.
+    XCTAssertEqual(display.effectiveZoom, 1398 / 800, accuracy: 0.001)
     display.commitZoom(4.2)
     XCTAssertEqual(host.commands.count, 1)
   }
@@ -341,15 +342,15 @@ final class SessionControlTests: XCTestCase {
     display.connected(to: UUID())
     let pane = try XCTUnwrap(
       DesktopPane(size: CGSize(width: 466, height: 678), nativeScale: 3, singleHEVCPicture: true))
-    let retina = Command.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1168))
-    let standard = Command.resize(width: 388, height: 566)
+    let retina = Command.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1164))
+    let standard = Command.resize(width: 800, height: 1164)
     display.receivedGeometry(width: 1920, height: 1080, canResize: true, requested: nil)
     display.layout(pane)
     display.receivedGeometry(width: 1344, height: 1956, canResize: true, requested: nil)
     XCTAssertFalse(display.acceptsPicture(CGSize(width: 1344, height: 1956)))
     XCTAssertEqual(host.commands, [retina, standard])
-    display.receivedGeometry(width: 388, height: 566, canResize: true, requested: nil)
-    display.sourcePictureChanged(CGSize(width: 388, height: 566))
+    display.receivedGeometry(width: 800, height: 1164, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 800, height: 1164))
     display.layout(pane)
     XCTAssertNil(display.pendingMode)
     XCTAssertEqual(host.commands, [retina, standard])

@@ -148,13 +148,16 @@ struct RootView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
     ) { _ in
-      if scenePhase == .background { session.relinquishHiddenSession() }
+      // iOS also warns apps that keep running in the background.
+      if scenePhase == .background, !session.playsInBackground {
+        session.relinquishHiddenSession()
+      }
     }
     .onReceive(
       NotificationCenter.default.publisher(
         for: UIApplication.protectedDataWillBecomeUnavailableNotification)
     ) { _ in
-      session.relinquishHiddenSession()
+      if !session.playsInBackground { session.relinquishHiddenSession() }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) {
       _ in

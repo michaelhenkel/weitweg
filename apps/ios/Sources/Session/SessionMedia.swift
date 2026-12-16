@@ -9,6 +9,7 @@ final class SessionMedia {
   private var images: Task<Void, Never>?
   private var priority: Task<Void, Never>?
   private var mute: Task<Void, Never>?
+  private var mixing: Task<Void, Never>?
   #if REMOTE_MEASUREMENT
     private var retiredFrames: UInt64 = 0
     var decodedFrames: UInt64 { retiredFrames + (player?.decodedFrameCount ?? 0) }
@@ -51,6 +52,15 @@ final class SessionMedia {
     mute?.cancel()
     guard let player else { return }
     mute = Task { await player.setMuted(muted) }
+  }
+
+  /// Opening another app that plays sound must not stop a hidden session.
+  func setViewerVisible(_ visible: Bool) {
+    // Leaving and returning quickly must end with the latest state.
+    mixing = Task.detached { [output, mixing] in
+      await mixing?.value
+      output.setMixesWithOthers(!visible)
+    }
   }
 
   func stop() {

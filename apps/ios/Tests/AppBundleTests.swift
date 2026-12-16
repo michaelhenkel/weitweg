@@ -14,6 +14,7 @@ final class AppBundleTests: XCTestCase {
     let app = Bundle.main
     XCTAssertEqual(app.bundleIdentifier, "io.github.michaelhenkel.weitweg")
     XCTAssertEqual(app.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "Weitweg")
+    XCTAssertEqual(app.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String], ["audio"])
 
     let icons = try XCTUnwrap(app.infoDictionary?["CFBundleIcons"] as? [String: Any])
     let primary = try XCTUnwrap(icons["CFBundlePrimaryIcon"] as? [String: Any])

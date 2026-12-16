@@ -27,8 +27,17 @@ struct DesktopPane: Equatable {
     return min(edges, sqrt(8_912_896 / ((size.width + 1) * (size.height + 1))))
   }
   private var baseDensity: CGFloat { min(maximumDensity, nativeScale) }
+  /// The whole desktop fits the pane at every zoom in this range. Where macOS
+  /// could no longer draw that desktop in Retina, only a pinch enlarges it.
   var zoomRange: ClosedRange<CGFloat> {
-    max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)...Self.supportedZoom.upperBound
+    var largest = Self.supportedZoom.upperBound
+    if singleHEVCPicture {
+      let retina = min(
+        size.width * baseDensity / Self.minimumRetina.width,
+        size.height * baseDensity / Self.minimumRetina.height)
+      largest = min(largest, max(1, retina))
+    }
+    return max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)...largest
   }
 
   func presentationDensity(at zoom: CGFloat) -> CGFloat {
@@ -41,21 +50,16 @@ struct DesktopPane: Equatable {
     return CGSize(width: even(size.width), height: even(size.height))
   }
 
-  /// Request extra source detail when the virtual desktop is magnified on the
-  /// panel. The desktop can then be larger than the part the pane shows.
   func displayMode(at zoom: CGFloat) -> DesktopMode {
-    let visible = pixels(at: zoom)
-    let standard = DesktopMode(logical: visible)
-    guard singleHEVCPicture, nativeScale > presentationDensity(at: zoom) else { return standard }
-    let growth = max(
-      1, Self.minimumRetina.width / visible.width, Self.minimumRetina.height / visible.height)
-    func even(_ points: CGFloat) -> CGFloat { (points * growth / 2 - 0.001).rounded(.up) * 2 }
-    let retina = DesktopMode(
-      logical: CGSize(width: even(visible.width), height: even(visible.height)), retina: true)
-    guard max(retina.pixels.width, retina.pixels.height) <= 4096,
-      retina.pixels.width * retina.pixels.height <= 8_912_896
-    else { return standard }
-    return retina
+    let logical = pixels(at: zoom)
+    let backing = DesktopMode(logical: logical, retina: true)
+    // Request extra source detail when the virtual desktop is magnified on the panel.
+    let retina =
+      singleHEVCPicture && nativeScale > presentationDensity(at: zoom)
+      && logical.width >= Self.minimumRetina.width && logical.height >= Self.minimumRetina.height
+      && max(backing.pixels.width, backing.pixels.height) <= 4096
+      && backing.pixels.width * backing.pixels.height <= 8_912_896
+    return DesktopMode(logical: logical, retina: retina)
   }
 
 }
@@ -77,7 +81,7 @@ struct DesktopMode: Codable, Equatable {
   }
 }
 
-/// Bounded history of backing densities negotiated for one Mac.
+/// A mode the Mac replaced when it created its virtual display.
 struct DesktopModeHistory: Codable, Equatable {
   var rejectedAtCreation: DesktopMode?
 }
@@ -107,26 +111,13 @@ struct Viewport: Equatable {
   }
 
   var isMagnified: Bool {
-    switch displayScale {
-    case .local(let factor): factor * zoom > 1
-    case .matching: pointScale > fillScale * 1.01
-    default: zoom > 1
-    }
-  }
-
-  private var fillScale: CGFloat {
-    max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
-  }
-
-  /// A desktop larger than the pane can shrink until all of it is visible.
-  private var minimumZoom: CGFloat {
-    guard case .matching(let density) = displayScale else { return 1 }
-    return min(1, fillScale * density)
+    if case .local(let factor) = displayScale { return factor * zoom > 1 }
+    return zoom > 1
   }
 
   /// UIKit points per remote pixel, identical in both directions.
   var pointScale: CGFloat {
-    let fill = fillScale
+    let fill = max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
     switch displayScale {
     case .retaining:
       return min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height) * zoom
@@ -212,7 +203,7 @@ struct Viewport: Equatable {
     guard factor.isFinite, factor > 0, reflow == nil else { return }
     let previousScale = pointScale
     let destination = destination ?? anchor
-    zoom = min(max(zoom * factor, minimumZoom), 8)
+    zoom = min(max(zoom * factor, 1), 8)
     // Keep the same desktop coordinate under the moving midpoint of the fingers.
     let dx =
       (anchor.x - viewSize.width / 2) / previousScale - (destination.x - viewSize.width / 2)
@@ -234,22 +225,9 @@ struct Viewport: Equatable {
 
   mutating func resize(view: CGSize, remote: CGSize, displayScale: DesktopScale? = nil) {
     guard view.width > 0, view.height > 0, remote.width > 0, remote.height > 0 else { return }
-    let previous = self
     if let displayScale { self.displayScale = displayScale }
     viewSize = view
     remoteSize = remote
-    if case .matching = self.displayScale {
-      zoom = max(zoom, minimumZoom)
-      // macOS keeps windows at their distance from the top left corner.
-      if self.displayScale == previous.displayScale, pointScale == previous.pointScale {
-        let corner = previous.desktopRect.origin
-        center = CGPoint(
-          x: (view.width / 2 - corner.x) / (remote.width * pointScale),
-          y: (view.height / 2 - corner.y) / (remote.height * pointScale))
-      }
-    } else {
-      zoom = max(zoom, 1)
-    }
     constrain()
   }
 

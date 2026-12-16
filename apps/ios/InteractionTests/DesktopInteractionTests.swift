@@ -1039,11 +1039,8 @@ final class DesktopInteractionTests: XCTestCase {
     }
     let fullSize = try confirmed(density: native)
     slider.adjust(toNormalizedSliderPosition: 1)
-    XCTAssertEqual(try sliderPercent(), 500)
-    // macOS draws Retina from 800 × 600 points. The pane shows a part of it.
-    let visible = native / 5
-    let enlarged = try confirmed(
-      density: max(visible, 800 / bounds.width, 600 / bounds.height))
+    let largest = try sliderPercent()
+    let enlarged = try confirmed(density: native * 100 / largest, tolerance: 0.5 / largest)
     XCTAssertNotEqual(fullSize, enlarged)
     slider.adjust(toNormalizedSliderPosition: 0.45)
     let percent = try sliderPercent()
@@ -1078,7 +1075,7 @@ final class DesktopInteractionTests: XCTestCase {
     let close = app.buttons["Close menu"]
     XCTAssertTrue(close.waitForExistence(timeout: 15))
     let slider = app.sliders["desktop-zoom"]
-    // The whole desktop stays visible in every pose at this zoom.
+    // Every pose offers this zoom.
     slider.adjust(toNormalizedSliderPosition: 0.2)
     let label = try XCTUnwrap(slider.value as? String)
     let percent = try XCTUnwrap(Double(label.filter { $0.isNumber }))
