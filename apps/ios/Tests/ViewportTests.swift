@@ -46,23 +46,59 @@ final class ViewportTests: XCTestCase {
     XCTAssertEqual(lift.offset, 0)
   }
 
-  func testPaneResizesUseNegotiatedBackingAndLargerLayoutsCanRequestRetina() {
-    var history = DesktopModeHistory()
-    let tall = CGSize(width: 502, height: 714)
-    let wide = CGSize(width: 714, height: 502)
-    let keyboard = CGSize(width: 502, height: 432)
-    history.record(DesktopMode(logical: tall))
-    for size in [wide, keyboard] {
-      let retina = DesktopMode(logical: size, retina: true)
-      XCTAssertFalse(history.preferred(retina, resizingPane: true).retina)
-      XCTAssertTrue(history.preferred(retina, resizingPane: false).retina)
+  func testMagnifiedDesktopsNeverFallBelowTheSizeMacOSDrawsInRetina() throws {
+    for size in [
+      CGSize(width: 466, height: 678), CGSize(width: 678, height: 466),
+      CGSize(width: 669, height: 951), CGSize(width: 951, height: 669),
+    ] {
+      let pane = try XCTUnwrap(DesktopPane(size: size, nativeScale: 3, singleHEVCPicture: true))
+      for zoom in stride(from: CGFloat(1.2), through: 5, by: 0.1) {
+        let visible = pane.pixels(at: zoom)
+        let mode = pane.displayMode(at: zoom)
+        // A single HEVC picture cannot carry Retina detail for a larger desktop.
+        guard visible.width * visible.height * 4 <= 8_912_896 else {
+          XCTAssertEqual(mode, DesktopMode(logical: visible))
+          continue
+        }
+        XCTAssertTrue(mode.retina, "\(size) at \(zoom)")
+        XCTAssertGreaterThanOrEqual(mode.logical.width, max(800, visible.width))
+        XCTAssertGreaterThanOrEqual(mode.logical.height, max(600, visible.height))
+        XCTAssertEqual(
+          mode.logical.width / mode.logical.height, size.width / size.height, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(mode.pixels.width * mode.pixels.height, 8_912_896)
+        if visible.width >= 800, visible.height >= 600 { XCTAssertEqual(mode.logical, visible) }
+      }
     }
-    let larger = DesktopMode(logical: CGSize(width: 952, height: 670), retina: true)
-    XCTAssertEqual(history.preferred(larger, resizingPane: true), larger)
-    history.record(DesktopMode(logical: wide, retina: true))
-    history.record(DesktopMode(logical: tall))
-    XCTAssertTrue(
-      history.preferred(DesktopMode(logical: wide, retina: true), resizingPane: true).retina)
+  }
+
+  func testCroppedRetinaDesktopPansAndKeepsItsCornerThroughATurn() throws {
+    let tall = CGSize(width: 466, height: 678)
+    let wide = CGSize(width: 678, height: 466)
+    let pane = try XCTUnwrap(DesktopPane(size: tall, nativeScale: 3, singleHEVCPicture: true))
+    let turned = try XCTUnwrap(DesktopPane(size: wide, nativeScale: 3, singleHEVCPicture: true))
+    let scale = DesktopScale.matching(pixelsPerPoint: pane.presentationDensity(at: 3.6) * 2)
+    var viewport = Viewport()
+    viewport.resize(view: tall, remote: pane.displayMode(at: 3.6).pixels, displayScale: scale)
+    viewport.pan(by: CGPoint(x: 1000, y: 1000))
+    XCTAssertEqual(viewport.desktopRect.origin, .zero)
+    XCTAssertTrue(viewport.isMagnified)
+    // 388 Mac points across the pane, two pixels each.
+    XCTAssertEqual(viewport.viewSize.width / viewport.pointScale / 2, 388, accuracy: 1)
+    viewport.pan(by: CGPoint(x: -120, y: -80))
+    let corner = viewport.desktopRect.origin
+    XCTAssertEqual(corner.x, -120, accuracy: 0.001)
+    for step in [(wide, viewport.remoteSize), (wide, turned.displayMode(at: 3.6).pixels)] {
+      let points = viewport.pointScale
+      viewport.resize(view: step.0, remote: step.1, displayScale: scale)
+      XCTAssertEqual(viewport.pointScale, points)
+      XCTAssertEqual(viewport.desktopRect.minX, corner.x, accuracy: 0.001)
+      XCTAssertEqual(viewport.desktopRect.minY, corner.y, accuracy: 0.001)
+      XCTAssertTrue(viewport.desktopRect.contains(CGRect(origin: .zero, size: wide)))
+    }
+    // Pinching in shows the whole desktop without empty space.
+    viewport.magnify(by: 0.01, at: .zero)
+    XCTAssertEqual(viewport.desktopRect.width, wide.width, accuracy: 4)
+    XCTAssertFalse(viewport.isMagnified)
   }
 
   func testOnlyTheLatestTransitionCanPublishGeometry() {

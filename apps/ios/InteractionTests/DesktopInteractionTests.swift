@@ -644,7 +644,7 @@ final class DesktopInteractionTests: XCTestCase {
     }
     let app = XCUIApplication()
     configureSimulatorProfile(in: app)
-    app.launchArguments += ["-remote.displayZoom", "4"]
+    app.launchArguments += ["-remote.displayZoom", "3"]
     app.launch()
     XCUIDevice.shared.orientation = .landscapeLeft
     try connectSavedMac(in: app, revealControls: false)
@@ -774,12 +774,12 @@ final class DesktopInteractionTests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     configureSimulatorProfile(in: app)
-    app.launchArguments += ["-remote.displayZoom", "4"]
+    app.launchArguments += ["-remote.displayZoom", "2"]
     app.launch()
     try connectSavedMac(in: app, revealControls: false)
     let surface = app.descendants(matching: .any)["remote-input-surface"]
     XCTAssertTrue(surface.waitForExistence(timeout: 30))
-    let scale = surface.screenshot().image.scale / 4
+    let scale = surface.screenshot().image.scale / 2
     let checkEdges = ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1"
     var previous: CGSize?
     var previousDiameter: CGFloat = 0
@@ -965,7 +965,7 @@ final class DesktopInteractionTests: XCTestCase {
     let original = fit.matchedResolution
     try checkCorners()
     try revealControls(in: app)
-    slider.adjust(toNormalizedSliderPosition: 0.8)
+    slider.adjust(toNormalizedSliderPosition: 0.45)
     let spoken = try XCTUnwrap(slider.value as? String)
     let percent = try XCTUnwrap(Double(spoken.filter(\.isNumber)))
     try waitForZoom(percent / 100)
@@ -1040,20 +1040,23 @@ final class DesktopInteractionTests: XCTestCase {
     let fullSize = try confirmed(density: native)
     slider.adjust(toNormalizedSliderPosition: 1)
     XCTAssertEqual(try sliderPercent(), 500)
-    let enlarged = try confirmed(density: native / 5)
+    // macOS draws Retina from 800 × 600 points. The pane shows a part of it.
+    let visible = native / 5
+    let enlarged = try confirmed(
+      density: max(visible, 800 / bounds.width, 600 / bounds.height))
     XCTAssertNotEqual(fullSize, enlarged)
-    close.tap()
-    let initial = try marker(in: app)
-    initial.coordinate.tap()
-    _ = try marker(in: app, clicked: !initial.clicked)
-    try assertDesktopEdges(on: screen, bounds: bounds)
-    try revealControls(in: app)
     slider.adjust(toNormalizedSliderPosition: 0.45)
     let percent = try sliderPercent()
     // The slider's accessibility value rounds to a whole percent.
     let intermediate = try confirmed(
       density: native * 100 / percent,
       tolerance: 0.5 / percent)
+    close.tap()
+    let initial = try marker(in: app)
+    initial.coordinate.tap()
+    _ = try marker(in: app, clicked: !initial.clicked)
+    try assertDesktopEdges(on: screen, bounds: bounds)
+    try revealControls(in: app)
     slider.adjust(toNormalizedSliderPosition: 0)
     let lowestPercent = try sliderPercent()
     let wider = try confirmed(density: native * 100 / lowestPercent, tolerance: 0.5 / lowestPercent)
@@ -1075,7 +1078,8 @@ final class DesktopInteractionTests: XCTestCase {
     let close = app.buttons["Close menu"]
     XCTAssertTrue(close.waitForExistence(timeout: 15))
     let slider = app.sliders["desktop-zoom"]
-    slider.adjust(toNormalizedSliderPosition: 0.45)
+    // The whole desktop stays visible in every pose at this zoom.
+    slider.adjust(toNormalizedSliderPosition: 0.2)
     let label = try XCTUnwrap(slider.value as? String)
     let percent = try XCTUnwrap(Double(label.filter { $0.isNumber }))
     let surface = app.descendants(matching: .any)["remote-input-surface"]

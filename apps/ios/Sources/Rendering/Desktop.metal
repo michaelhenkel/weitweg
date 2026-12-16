@@ -233,6 +233,26 @@ fragment float4 desktopReflow(Vertex input [[stage_in]],
     return reflowedColor(input.uv * reflow.target, previous, reflow, seams);
 }
 
+// Marks the cells in which text changed. Compression noise stays below the
+// threshold and a few stray texels do not count.
+kernel void findChanges(texture2d<float, access::read> previous [[texture(0)]],
+                        texture2d<float, access::read> next [[texture(1)]],
+                        device uchar *cells [[buffer(0)]],
+                        uint2 cell [[thread_position_in_grid]]) {
+    constexpr uint side = 64;
+    uint2 size = uint2(next.get_width(), next.get_height());
+    uint2 start = cell * size / side;
+    uint2 end = (cell + 1) * size / side;
+    uint changed = 0;
+    for (uint y = start.y; y < end.y; y++) {
+        for (uint x = start.x; x < end.x; x++) {
+            float3 step = next.read(uint2(x, y)).rgb - previous.read(uint2(x, y)).rgb;
+            changed += abs(dot(step, float3(0.2126, 0.7152, 0.0722))) > 0.15;
+        }
+    }
+    cells[cell.y * side + cell.x] = changed >= 4;
+}
+
 // Measurement of the Mac click fixture, in remote desktop coordinates.
 kernel void classifyClickTarget(texture2d<float, access::read> desktop [[texture(0)]],
                                 device uchar *grid [[buffer(0)]],

@@ -203,7 +203,8 @@
             if session.display.resizeToWindow, session.display.canResize,
               let pane = session.display.pane
             {
-              return session.display.logicalSize == pane.pixels(at: session.display.displayZoom)
+              return session.display.logicalSize
+                == pane.displayMode(at: session.display.displayZoom).logical
             }
             return true
           }

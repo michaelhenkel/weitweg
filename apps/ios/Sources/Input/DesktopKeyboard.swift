@@ -38,6 +38,7 @@ class RemoteKeyResponder: UIView {
 
 @MainActor
 final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
+  var typed: (() -> Void)?
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -52,10 +53,12 @@ final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
 
   func insertText(_ text: String) {
     guard session?.controlsVisible == false else { return }
+    typed?()
     session?.send(.insertText(text: text))
   }
   func deleteBackward() {
     guard session?.controlsVisible == false else { return }
+    typed?()
     session?.sendKeystroke(0xff08)
   }
 }

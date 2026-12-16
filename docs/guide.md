@@ -77,7 +77,7 @@ Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward 
 | Scroll the Mac | Swipe with two fingers at any zoom. A one-finger swipe also scrolls when the desktop is at its fitted size. |
 | Move a Mac window or drag an item | Touch and hold the title bar or item until the haptic, then drag and lift to drop. |
 | Right-click | Hold still, then lift. |
-| Zoom and pan | Pinch to zoom, then drag one finger to pan. Moving both fingers together during the pinch also moves the enlarged view. |
+| Zoom and pan | Pinch to zoom. Drag one finger to pan whenever the desktop extends past the screen or behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
 
 In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the right edge of the desktop to open the menu in the lower pane. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
 
@@ -92,15 +92,15 @@ division or a visible sidebar changes the available rectangle. The keyboard cove
 Both axes use one scale. Even-pixel rounding introduces at most one pixel of
 error per axis. Metal fills any subpixel difference without stretching.
 
-On a High Performance connection the first display request uses the saved zoom and the current pane. The app remembers confirmed backing densities for the last Mac. The opening picture is checked against the requested layout. If the Mac declines Retina, the viewer requests the same logical workspace at single density. Some Macs create a small virtual display at half the requested extent. The viewer establishes the advertised Mac mode, reapplies the saved size and remembers which mode needs that extra step.
+On a High Performance connection the first display request uses the saved zoom and the current pane. A new virtual display starts at single density and changes to Retina with the first resize. The opening picture is checked against the requested layout. If the Mac declines Retina, the viewer requests the visible area at single density until the zoom changes or the session ends. Some Macs create a small virtual display at half the requested extent. The viewer establishes the advertised Mac mode, reapplies the saved size and remembers which mode needs that extra step.
 
 With **Match screen size** on, Weitweg shows the new layout as you rotate or fold. It arranges the last picture the way macOS will: windows keep their size and distance from the top left corner, status icons move to the right edge and the Dock to the bottom. Space the last picture did not cover continues the colors at its edge. The Mac’s own picture replaces it once it has resized, usually within two seconds. Until then you can use the windows on screen. The menu bar and Dock respond after the Mac’s picture arrives. If you pinched to zoom in, the view stays magnified. Touch follows the picture on screen.
 
 Weitweg sends the Mac the destination size once the pane is known. Turning the device upside down without changing the available space leaves the Mac at its current resolution. To see the computer list during a session, open the drawer and choose **Computers**. On a flat Duo, opening the drawer while typing keeps the keyboard and desktop in place. On a laptop fold the drawer uses the lower pane.
 
-If you rotate again before the Mac responds, Weitweg arranges the last picture for the latest shape. If the Mac declines the change, the whole previous desktop stays visible in the pane. Open the session drawer and turn off **Match screen size** to use the original Mac desktop. The client remembers a backing density only after the Mac supplies the requested picture.
+If you rotate again before the Mac responds, Weitweg arranges the last picture for the latest shape. If the Mac declines the change, the whole previous desktop stays visible in the pane. Open the session drawer and turn off **Match screen size** to use the original Mac desktop.
 
-On an undivided screen the docked keyboard and arrow keys cover the bottom of the desktop. The Mac keeps its resolution, so its windows never move or resize. If the pointer would be hidden, the whole desktop slides up with the keyboard until the pointer is visible. In trackpad mode it follows the pointer as you move. In direct touch it stays still under your finger. Drag with three fingers to see any part behind the keyboard. **Hide keyboard** slides the desktop back. In laptop posture the keyboard has its own pane and covers nothing.
+On an undivided screen the docked keyboard and arrow keys cover the bottom of the desktop. The Mac keeps its resolution, so its windows never move or resize. If the pointer would be hidden, the whole desktop slides up with the keyboard until the pointer is visible. In trackpad mode the view follows the pointer in both directions as you move. For one second after each keystroke, Weitweg compares consecutive pictures on the GPU and moves to the line that changed. It ignores taller changes such as a scrolled window. In direct touch, drag with one finger to see any part behind the keyboard. Three fingers do the same in both modes. **Hide keyboard** slides the desktop back. In laptop posture the keyboard has its own pane and covers nothing.
 
 **Match screen size** starts enabled for a new computer. At 100%, the target
 uses the pane's native density within the 4096-pixel longest-edge limit. The zoom
@@ -108,7 +108,7 @@ range extends below 100% to show more workspace. Releasing the slider requests
 a virtual desktop at the selected scale through 500%. For example, a Duo pane
 measuring 951 × 669 points at 3× display density requests a 952 × 670 point desktop at
 300%, 714 × 502 at 400%, and 570 × 402 at 500%. The Mac lays out the desktop
-at the new resolution. High Performance requests a 2× Retina backing when magnification benefits from more source pixels and the image fits in one HEVC picture. If the Mac substitutes a different layout, Weitweg requests the selected point dimensions at 1×. During magnification the Metal shader uses neighboring pixels to estimate the position of an antialiased edge within a source pixel. Flat regions and native-size images use the regular sampler. Reconstruction shares the desktop draw pass and preserves the input coordinates.
+at the new resolution. High Performance requests a 2× Retina backing when magnification benefits from more source pixels and the image fits in one HEVC picture. macOS declined Retina in every recorded request narrower than 800 points or shorter than 600. For a smaller visible area Weitweg requests a Retina desktop of at least 800 × 600 points in the shape of the pane and shows part of it at the selected zoom. Pinch in to see all of it. If the Mac substitutes a different layout, Weitweg requests the visible area at 1×. During magnification the Metal shader uses neighboring pixels to estimate the position of an antialiased edge within a source pixel. Flat regions and native-size images use the regular sampler. Reconstruction shares the desktop draw pass and preserves the input coordinates.
 During a drag, each slider change updates the Metal transform immediately.
 The framebuffer size stays fixed until release. At the edge of the available image, Metal holds the minimum scale that covers the pane. The additional workspace appears when the Mac supplies the larger framebuffer.
 Releasing the thumb commits the zoom and requests a resize if the target
@@ -120,12 +120,12 @@ In **Display**, **Desktop size** gives the Mac's layout in points for a
 confirmed virtual mode. **Video pixels** gives the decoded image dimensions
 after removing encoder padding. In a 669 × 455.5-point laptop pane,
 200% produced a 1004 × 684-point Retina desktop with 2008 × 1368 video pixels.
-At 400% the same Mac supplied a 502 × 342-point desktop at single density.
+At 400% an earlier build received a 502 × 342-point desktop at single density.
 
 Pinching and panning adjust the local view. With display matching turned off
 or unavailable, the slider also zooms locally. A fixed desktop fills the pane
 by cropping the pixels that extend past its edges. Turning matching off or disconnecting normally
-requests the original mode. If the Mac declines a size, the desktop stays fitted. Changing the pane or zoom can request another size. The session remembers the density that worked for a given layout.
+requests the original mode. If the Mac declines a size, the desktop stays fitted. Changing the pane or zoom can request another size.
 
 **Display → Show FPS** displays the number of distinct desktop
 images presented in the last second. Local zoom redraws preserve picture identity. The count

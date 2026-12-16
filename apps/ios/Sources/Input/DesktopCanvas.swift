@@ -74,8 +74,9 @@ final class CanvasContainer: UIView {
   private let input = InputSurface()
   private let trackpad = InputSurface()
   private let keyboard = DesktopKeyboard()
-  private lazy var arrows = KeyboardArrows { [weak session] symbol in
-    session?.sendKeystroke(symbol)
+  private lazy var arrows = KeyboardArrows { [weak self] symbol in
+    self?.renderer?.expectTyping()
+    self?.session.sendKeystroke(symbol)
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
@@ -106,6 +107,7 @@ final class CanvasContainer: UIView {
     addSubview(trackpad)
     addSubview(keyboard)
     keyboard.session = session
+    keyboard.typed = { [weak self] in self?.renderer?.expectTyping() }
     addInteraction(
       UIHingeInteraction { [weak self] _, update in
         guard let self else { return }
@@ -135,7 +137,10 @@ final class CanvasContainer: UIView {
     trackpad.session = session
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
-      surface.panned = { [weak self] translation in self?.pan(by: translation) }
+      surface.panned = { [weak self] translation in
+        self?.pan(by: translation)
+        self?.moveDesktop()
+      }
     }
     do {
       let renderer = try session.attachCanvas(self, view: desktop)
@@ -150,6 +155,7 @@ final class CanvasContainer: UIView {
           }
         }
       #endif
+      renderer.textChanged = { [weak self] line in self?.revealText(line) }
       input.renderer = renderer
       trackpad.renderer = renderer
     } catch {
@@ -208,8 +214,13 @@ final class CanvasContainer: UIView {
     // Opening the keyboard never changes the pane, so the Mac keeps its display.
     update(size: regions.desktop.size)
     desktopPane = regions.desktop
-    lift.layout(
-      pane: desktopPane.size, visibleHeight: visible.height, pointer: pointerHeight ?? 0)
+    if lift.layout(
+      pane: desktopPane.size, visibleHeight: visible.height, pointer: pointerFrame?.midY ?? 0),
+      let pointerFrame
+    {
+      reveal(pointerFrame)
+    }
+    input.coveredByKeyboard = lift.hiddenHeight > 0
     placeDesktop(above: visible, showArrows: showArrows)
   }
 
@@ -221,26 +232,60 @@ final class CanvasContainer: UIView {
 
   private var desktopFrame: CGRect { desktopPane.offsetBy(dx: 0, dy: -lift.offset) }
 
-  private var pointerHeight: CGFloat? {
-    guard let viewport = renderer?.inputViewport else { return nil }
+  /// The Mac pointer in the pane's coordinates, before any slide.
+  private var pointerFrame: CGRect? {
+    guard let viewport = renderer?.viewport else { return nil }
+    let rect = viewport.desktopRect
     let pointer = session.pointer.position(in: viewport)
-    return viewport.desktopRect.minY + pointer.y * viewport.pointScale
+    return CGRect(
+      x: rect.minX + pointer.x * viewport.pointScale,
+      y: rect.minY + pointer.y * viewport.pointScale, width: 0, height: 0)
   }
 
-  /// Keep the pointer above the keyboard while a finger moves it.
+  /// Keep the pointer on screen and above the keyboard while a finger moves it.
   private func revealPointer() {
-    guard let pointerHeight else { return }
-    lift.reveal(pointerHeight)
+    guard let pointerFrame else { return }
+    reveal(pointerFrame)
     moveDesktop()
   }
 
-  /// Pan a magnified picture first, then the part behind the keyboard.
+  /// Bring the edited text above the keyboard. It can be far from the pointer.
+  private func revealText(_ line: CGRect) {
+    guard keyboard.isFirstResponder, let rect = renderer?.viewport.desktopRect else { return }
+    reveal(
+      CGRect(
+        x: rect.minX + line.minX * rect.width, y: rect.minY + line.minY * rect.height,
+        width: line.width * rect.width, height: line.height * rect.height))
+    moveDesktop()
+  }
+
+  /// Move by the shortest distance that shows this part of the pane.
+  private func reveal(_ frame: CGRect) {
+    func distance(_ low: CGFloat, _ high: CGFloat, _ length: CGFloat) -> CGFloat {
+      let margin = min(DesktopLift.margin, length / 4)
+      // Of a part that is too large, the end holds the text being typed.
+      if high > length - margin { return length - margin - high }
+      return low < margin ? min(margin - low, length - margin - high) : 0
+    }
+    pan(
+      by: CGPoint(
+        x: distance(frame.minX, frame.maxX, desktopPane.width),
+        y: distance(frame.minY - lift.offset, frame.maxY - lift.offset, lift.visibleHeight)))
+  }
+
+  /// Upward, pan a magnified picture first, then the part behind the keyboard.
+  /// The way back runs in reverse.
   private func pan(by translation: CGPoint) {
     guard let renderer else { return }
+    var rest = translation
+    if rest.y > 0 {
+      let offset = lift.offset
+      lift.pan(by: rest.y)
+      rest.y -= offset - lift.offset
+    }
     let start = renderer.viewport.desktopRect.minY
-    renderer.viewport.pan(by: translation)
-    lift.pan(by: translation.y - (renderer.viewport.desktopRect.minY - start))
-    moveDesktop()
+    renderer.viewport.pan(by: rest)
+    if rest.y < 0 { lift.pan(by: rest.y - (renderer.viewport.desktopRect.minY - start)) }
   }
 
   private func moveDesktop() {

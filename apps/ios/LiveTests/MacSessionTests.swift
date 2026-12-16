@@ -172,7 +172,7 @@ final class MacSessionTests: XCTestCase {
       container.setNeedsLayout()
       container.layoutIfNeeded()
       let pane = try XCTUnwrap(model.display.pane)
-      let expected = pane.pixels(at: model.display.displayZoom)
+      let expected = pane.displayMode(at: model.display.displayZoom).logical
       try await waitForDesktop(expected)
       if connection == 0 {
         var previous = expected
@@ -181,9 +181,10 @@ final class MacSessionTests: XCTestCase {
           model.display.previewZoom(zoom)
           XCTAssertEqual(model.display.logicalSize, previous)
           model.display.commitZoom(zoom)
-          let target = pane.pixels(at: zoom)
-          XCTAssertLessThan(target.width, previous.width)
-          XCTAssertLessThan(target.height, previous.height)
+          let target = pane.displayMode(at: zoom).logical
+          // Below the smallest Retina desktop only the visible part shrinks.
+          XCTAssertLessThanOrEqual(target.width, previous.width)
+          XCTAssertLessThanOrEqual(target.height, previous.height)
           try await waitForDesktop(target)
           print("DUO_COMMITTED_ZOOM \(zoom) confirmed=\(model.display.resolutionText)")
           previous = target
@@ -191,18 +192,18 @@ final class MacSessionTests: XCTestCase {
       }
       let viewport = try XCTUnwrap(model.renderer?.viewport)
       XCTAssertEqual(model.display.effectiveZoom, 5)
-      XCTAssertEqual(viewport.desktopRect.width, pane.size.width, accuracy: 4)
-      XCTAssertEqual(viewport.desktopRect.height, pane.size.height, accuracy: 4)
+      XCTAssertGreaterThan(viewport.desktopRect.width, pane.size.width - 4)
+      XCTAssertGreaterThan(viewport.desktopRect.height, pane.size.height - 4)
       if connection == 1 {
         container.frame.size.width = controller.view.bounds.width / 2
         container.setNeedsLayout()
         container.layoutIfNeeded()
         let narrow = try XCTUnwrap(model.display.pane)
         XCTAssertLessThan(narrow.size.width, pane.size.width)
-        try await waitForDesktop(narrow.pixels(at: 5))
+        try await waitForDesktop(narrow.displayMode(at: 5).logical)
         let rect = try XCTUnwrap(model.renderer?.viewport.desktopRect)
-        XCTAssertEqual(rect.width, narrow.size.width, accuracy: 4)
-        XCTAssertEqual(rect.height, narrow.size.height, accuracy: 4)
+        XCTAssertGreaterThan(rect.width, narrow.size.width - 4)
+        XCTAssertGreaterThan(rect.height, narrow.size.height - 4)
         print("DUO_NARROW_ZOOM_500 confirmed=\(model.display.resolutionText)")
       }
       model.finishSession()
@@ -216,7 +217,8 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   func testFirstDrawableAtSavedZoomAcrossPaneOrientations() async throws {
-    try await checkPaneTransitions(zoom: 4, changePaneShape: true)
+    // The whole desktop is visible at this zoom on both displays.
+    try await checkPaneTransitions(zoom: 1.5, changePaneShape: true)
   }
 
   @MainActor
@@ -281,7 +283,8 @@ final class MacSessionTests: XCTestCase {
       guard let pane = session.display.pane, let shown = renderer.presentedViewport else {
         return false
       }
-      return session.desktopReady && session.display.logicalSize == pane.pixels(at: zoom)
+      return session.desktopReady
+        && session.display.logicalSize == pane.displayMode(at: zoom).logical
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }

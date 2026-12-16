@@ -1,5 +1,33 @@
 # Weitweg engineering review
 
+## Keep magnified desktops in Retina and pan to the edited text
+
+On a physical Duo, build 38 showed a blurred desktop at every zoom in use. The
+Mac had declined Retina for layouts below about 800 × 600 points, and the client
+stored that answer and applied it to smaller panes. The keyboard could also hide
+the text field, because the desktop followed only the pointer.
+
+| Files under `apps/ios` | Rules | Review |
+| --- | --- | --- |
+| `Sources/Models/Viewport.swift`, `Sources/Session/SessionDisplay.swift`, `Sources/Session/SessionPreferences.swift` | 1, 3, 7, 8, 13 | Request at least 800 × 600 points for Retina in the shape of the pane and crop it locally. Keep the size of controls the zoom asks for. Keep the top left corner in place through a turn. Remove the stored densities. A declined layout stays at 1× until the zoom changes or the session ends. |
+| `Sources/Rendering/ChangeFinder.swift`, `Sources/Rendering/Desktop.metal`, `Sources/Rendering/DesktopRenderer.swift`, `Sources/Rendering/DesktopDraw.swift` | 1, 3, 4, 7, 10, 13 | Compare two pictures on the GPU for one second after a keystroke. Read the 4 KB result only after completion. Commit before the older texture is recycled on the same queue. Nothing is stored or logged. |
+| `Sources/Input/DesktopCanvas.swift`, `Sources/Input/DesktopLift.swift`, `Sources/Input/DesktopKeyboard.swift`, `Sources/Input/InputSurface.swift` | 1, 3, 8 | Follow the pointer on both axes and the edited line above the keyboard. Pan with one finger in direct touch while the keyboard covers the desktop. |
+| `Sources/UI/SessionDrawer.swift` | 9 | List the same panning gestures for zoom and typing. |
+| `Tests/ViewportTests.swift`, `Tests/SessionControlTests.swift`, `Tests/DesktopReflowTests.swift`, `Tests/VideoReplayTests.swift`, `LiveTests/MacSessionTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 7, 8, 11, 12 | Check requested modes for four Duo panes from 120% to 500%, panning and the corner through a turn, a declined Retina mode, and the change search on the GPU for a letter, a window and a brightness shift. |
+| `Info.plist` | 5, 12 | Build 39 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [playback tests](playback-tests.md), `README.md` | 8, 12 | Describe the cropped Retina desktop and panning. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 85 Rust
+tests with two ignored. The audit retained two existing advisories. All 89 unit
+tests passed in the Duo simulator. The app compiled for iPhone hardware, and the
+live and interaction test targets compiled. The signed Release archive contains
+build 39 and passed signature verification. Its file list, entitlements, privacy
+manifest and Rust notices match build 38. **No live Mac session ran on this
+revision, and nothing ran on a physical device.** The Mac's log shows Retina
+accepted at 944 × 664, 1356 × 954 and 1502 × 600 points. It contains no accepted
+Retina request for a portrait layout, so portrait sharpness is unconfirmed. If
+the Mac declines it, that layout falls back to 1× as in build 38.
+
 ## Slide the desktop for the keyboard
 
 Opening the keyboard used to ask the Mac for a shorter display, which took one

@@ -12,6 +12,7 @@ struct DesktopDraw {
     let desktop: any MTLRenderPipelineState
     let reflow: any MTLRenderPipelineState
     let seams: SeamFinder
+    let changes: ChangeFinder
 
     init(
       device: any MTLDevice, library: any MTLLibrary, pixelFormat: MTLPixelFormat = .bgra8Unorm
@@ -26,6 +27,7 @@ struct DesktopDraw {
       desktop = try pipeline("desktopFragment")
       reflow = try pipeline("desktopReflow")
       seams = try SeamFinder(device: device, library: library)
+      changes = try ChangeFinder(device: device, library: library)
     }
   }
 

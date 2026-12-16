@@ -359,7 +359,7 @@ struct SessionDrawer: View {
       gesture("Move a window", "Hold its title bar, then drag")
       gesture("Right-click", "Hold still, then lift")
       gesture("Zoom", "Pinch")
-      gesture("Pan while zoomed", "Drag with one finger")
+      gesture("See more of the desktop", "Drag with one finger")
       gesture("Open controls", "Swipe in from the right edge")
     }
     Section("Trackpad") {
@@ -367,9 +367,7 @@ struct SessionDrawer: View {
       gesture("Scroll", "Slide two fingers")
       gesture("Right-click", "Hold still, then lift")
       gesture("Drag", "Hold, then slide")
-    }
-    Section("While typing") {
-      gesture("See behind the keyboard", "Drag with three fingers")
+      gesture("See more of the desktop", "Move the pointer to an edge, or drag with three fingers")
     }
   }
 

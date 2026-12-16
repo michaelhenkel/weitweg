@@ -46,31 +46,30 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
-  func testColdConnectUsesOnlyThisComputersConfirmedDensity() throws {
+  func testNewDisplayStartsAtStandardDensityAndThenBecomesRetina() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let profile = UUID()
-    let pane = try XCTUnwrap(
-      DesktopPane(size: CGSize(width: 951, height: 669), nativeScale: 3, singleHEVCPicture: true))
-    let accepted = DesktopMode(logical: pane.pixels(at: 4))
     let preferences = SessionPreferences(defaults: defaults)
-    preferences.zoom = 4
-    preferences.remember(accepted, for: profile)
-    let display = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
+    preferences.zoom = 3.6
+    let display = SessionDisplay(preferences: preferences)
     let host = DisplayHost()
     display.host = host
-    display.connected(to: profile)
-    display.updateDisplay(pane)
-    XCTAssertEqual(display.initialMode, accepted)
-    preferences.rememberCreationMismatch(accepted, for: profile)
-    let reopened = SessionDisplay(preferences: SessionPreferences(defaults: defaults))
-    reopened.host = host
-    reopened.connected(to: profile)
-    reopened.updateDisplay(pane)
-    XCTAssertEqual(reopened.initialMode, DesktopMode(logical: pane.pixels(at: 1)))
     display.connected(to: UUID())
-    XCTAssertEqual(display.initialMode, DesktopMode(logical: accepted.logical, retina: true))
+    let pane = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 466, height: 678), nativeScale: 3, singleHEVCPicture: true))
+    display.updateDisplay(pane)
+    XCTAssertEqual(display.initialMode, DesktopMode(logical: CGSize(width: 1398, height: 2034)))
+    display.receivedGeometry(width: 1398, height: 2034, canResize: true, requested: nil)
+    XCTAssertEqual(
+      host.commands, [.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1168))])
+    display.receivedGeometry(width: 1600, height: 2336, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 1600, height: 2336))
+    XCTAssertNil(display.pendingMode)
+    XCTAssertEqual(display.logicalSize, CGSize(width: 800, height: 1168))
+    // This zoom shows less of the same desktop. The Mac has nothing to do.
+    display.commitZoom(4.2)
+    XCTAssertEqual(host.commands.count, 1)
   }
 
   @MainActor
@@ -330,36 +329,34 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
-  func testDeclinedDensityIsNotSavedAsAWorkingMode() throws {
+  func testDeclinedRetinaFallsBackOnlyForThisSession() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let preferences = SessionPreferences(defaults: defaults)
-    preferences.zoom = 3
+    preferences.zoom = 3.6
     let display = SessionDisplay(preferences: preferences)
     let host = DisplayHost()
     display.host = host
-    let profile = UUID()
-    display.connected(to: profile)
-    let full = try XCTUnwrap(
-      DesktopPane(size: CGSize(width: 908, height: 638), nativeScale: 3, singleHEVCPicture: true))
-    let compact = try XCTUnwrap(
-      DesktopPane(size: CGSize(width: 908, height: 362), nativeScale: 3, singleHEVCPicture: true))
+    display.connected(to: UUID())
+    let pane = try XCTUnwrap(
+      DesktopPane(size: CGSize(width: 466, height: 678), nativeScale: 3, singleHEVCPicture: true))
+    let retina = Command.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1168))
+    let standard = Command.resize(width: 388, height: 566)
     display.receivedGeometry(width: 1920, height: 1080, canResize: true, requested: nil)
-    display.layout(compact)
-    display.receivedGeometry(width: 1600, height: 1200, canResize: true, requested: nil)
-    display.sourcePictureChanged(CGSize(width: 1600, height: 1200))
-    XCTAssertEqual(host.commands.last, .resize(width: 908, height: 362))
-    display.layout(full)
-    display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
-    display.layout(full)
-    display.receivedGeometry(width: 1816, height: 1276, canResize: true, requested: nil)
-    display.sourcePictureChanged(CGSize(width: 1816, height: 1276))
-    let history = SessionPreferences(defaults: defaults).history(for: profile)
-    XCTAssertNotEqual(history, DesktopModeHistory())
-    let requested = compact.displayMode(at: preferences.zoom)
-    XCTAssertTrue(history.preferred(requested, resizingPane: false).retina)
+    display.layout(pane)
+    display.receivedGeometry(width: 1344, height: 1956, canResize: true, requested: nil)
+    XCTAssertFalse(display.acceptsPicture(CGSize(width: 1344, height: 1956)))
+    XCTAssertEqual(host.commands, [retina, standard])
+    display.receivedGeometry(width: 388, height: 566, canResize: true, requested: nil)
+    display.sourcePictureChanged(CGSize(width: 388, height: 566))
+    display.layout(pane)
     XCTAssertNil(display.pendingMode)
+    XCTAssertEqual(host.commands, [retina, standard])
+    display.reset()
+    display.receivedGeometry(width: 1920, height: 1080, canResize: true, requested: nil)
+    display.layout(pane)
+    XCTAssertEqual(host.commands, [retina, standard, retina])
   }
 
   func testOneFingerSwipeLatchesMenuOrDesktopDestination() {

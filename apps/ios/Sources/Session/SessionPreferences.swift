@@ -34,11 +34,6 @@ final class SessionPreferences {
     guard let record = displayRecord, record.profile == profile else { return DesktopModeHistory() }
     return record.history
   }
-  func remember(_ mode: DesktopMode, for profile: UUID) {
-    var history = history(for: profile)
-    history.record(mode)
-    save(history, for: profile)
-  }
   func rememberCreationMismatch(_ mode: DesktopMode, for profile: UUID) {
     var history = history(for: profile)
     history.rejectedAtCreation = mode
@@ -55,8 +50,7 @@ final class SessionPreferences {
   init(defaults: UserDefaults) {
     self.defaults = defaults
     if let data = defaults.data(forKey: Key.lastDisplay), data.count <= 16_384,
-      let record = try? PropertyListDecoder().decode(DisplayRecord.self, from: data),
-      record.history.isValid
+      let record = try? PropertyListDecoder().decode(DisplayRecord.self, from: data)
     {
       displayRecord = record
     }

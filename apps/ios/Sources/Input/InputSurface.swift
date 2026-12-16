@@ -6,6 +6,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   /// A relative gesture moved the Mac pointer.
   var pointerMoved: (() -> Void)?
   var panned: ((CGPoint) -> Void)?
+  var coveredByKeyboard = false
   enum Mode { case direct, desktopTrackpad, separateTrackpad }
 
   var mode: Mode = .direct {
@@ -269,7 +270,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     if gesture.state == .began {
       swipeRoute.begin(
         at: gesture.origin, in: bounds, relative: relative,
-        magnified: renderer?.viewport.isMagnified == true)
+        magnified: coveredByKeyboard || renderer?.viewport.isMagnified == true)
     }
     let finished = [.ended, .cancelled, .failed].contains(gesture.state)
     defer {

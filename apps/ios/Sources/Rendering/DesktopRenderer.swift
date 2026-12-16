@@ -30,6 +30,9 @@ final class DesktopRenderer: NSObject {
   /// Reports a stand-in for the next layout. Its pixels are not from the Mac.
   var reflowPresented: ((Viewport, TimeInterval) -> Void)?
   private(set) var presentedViewport: Viewport?
+  /// Reports where text changed while the user types, as a fraction of the desktop.
+  var textChanged: ((CGRect) -> Void)?
+  private var typingUntil: TimeInterval = 0
   private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Display")
   private var decodedSize: CGSize?
@@ -204,6 +207,7 @@ final class DesktopRenderer: NSObject {
     frameRate.reset()
     frameReceived = nil
     displayedPlayback = nil
+    typingUntil = 0
     drawing.startGeneration()
     #if REMOTE_MEASUREMENT
       latency.reset()
@@ -290,7 +294,25 @@ final class DesktopRenderer: NSObject {
       })
   }
 
+  /// The Mac echoes a keystroke within this time, also on a mobile network.
+  func expectTyping() { typingUntil = CACurrentMediaTime() + 1 }
+
+  private func findTextChange(from previous: any MTLTexture, to next: any MTLTexture) {
+    guard CACurrentMediaTime() < typingUntil, viewport.reflow == nil,
+      let command = queue.makeCommandBuffer(),
+      let cells = pipelines.changes.encode(from: previous, to: next, into: command)
+    else { return }
+    let result = StagingBuffer(metal: cells)
+    command.addCompletedHandler { [weak self] command in
+      guard command.status == .completed, let line = ChangeFinder.line(in: result.metal)
+      else { return }
+      Task { @MainActor in self?.textChanged?(line) }
+    }
+    command.commit()
+  }
+
   private func replaceTexture(with next: any MTLTexture) {
+    if let texture, texture !== next { findTextChange(from: texture, to: next) }
     // The converter must not recycle a texture that a later draw still samples.
     if let texture, texture !== next, texture !== standIn?.texture {
       video.recycle(texture, replacedBy: next)

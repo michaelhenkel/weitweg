@@ -4,23 +4,26 @@ import CoreGraphics
 /// The pane, the Mac's display and its picture keep their size.
 struct DesktopLift: Equatable {
   /// Room around the pointer for the line being typed and its neighbors.
-  private static let margin: CGFloat = 72
+  static let margin: CGFloat = 72
 
   private(set) var offset: CGFloat = 0
   private var pane = CGSize.zero
-  private var visibleHeight: CGFloat = 0
-  private var hiddenHeight: CGFloat { max(0, pane.height - visibleHeight) }
+  private(set) var visibleHeight: CGFloat = 0
+  var hiddenHeight: CGFloat { max(0, pane.height - visibleHeight) }
 
   /// Bring the pointer into view when the keyboard opens or the pane changes.
   /// A keyboard that only changes height respects a position chosen by hand.
-  mutating func layout(pane: CGSize, visibleHeight: CGFloat, pointer: CGFloat) {
-    guard pane != self.pane || visibleHeight != self.visibleHeight else { return }
+  /// Returns whether the desktop starts from a new position.
+  @discardableResult
+  mutating func layout(pane: CGSize, visibleHeight: CGFloat, pointer: CGFloat) -> Bool {
+    guard pane != self.pane || visibleHeight != self.visibleHeight else { return false }
     let opens = pane != self.pane || hiddenHeight == 0
     let follows = opens || (offset...offset + self.visibleHeight).contains(pointer)
     self.pane = pane
     self.visibleHeight = visibleHeight
     move(to: opens ? 0 : offset)
     if follows { reveal(pointer) }
+    return opens
   }
 
   /// Slide by the shortest distance that shows this height in the pane.

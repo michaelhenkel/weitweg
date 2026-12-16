@@ -103,6 +103,53 @@ final class DesktopReflowTests: XCTestCase {
     }
   }
 
+  func testMetalFindsTheTypedLineAndIgnoresScrollingAndNoise() async throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let finder = try ChangeFinder(
+      device: device, library: try XCTUnwrap(device.makeDefaultLibrary()))
+    let queue = try XCTUnwrap(device.makeCommandQueue())
+    let width = 1600
+    let height = 2328
+    func picture(_ level: UInt8, changing area: CGRect = .zero) throws -> any MTLTexture {
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+      let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+      var bytes = [UInt8](repeating: level, count: width * height * 4)
+      for y in Int(area.minY)..<Int(area.maxY) {
+        for x in Int(area.minX)..<Int(area.maxX) {
+          for channel in 0..<3 { bytes[(y * width + x) * 4 + channel] = 220 }
+        }
+      }
+      texture.replace(
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes,
+        bytesPerRow: width * 4)
+      return texture
+    }
+    let before = try picture(20)
+    let letter = CGRect(x: 90, y: 1990, width: 14, height: 26)
+    let window = CGRect(x: 0, y: 200, width: 1200, height: 1500)
+    for (next, expected) in [
+      (try picture(20, changing: letter), letter), (try picture(20, changing: window), nil),
+      (try picture(30), nil),
+    ] {
+      let command = try XCTUnwrap(queue.makeCommandBuffer())
+      let cells = try XCTUnwrap(finder.encode(from: before, to: next, into: command))
+      command.commit()
+      await command.completed()
+      let line = ChangeFinder.line(in: cells)
+      guard let expected else {
+        XCTAssertNil(line)
+        continue
+      }
+      let found = try XCTUnwrap(line)
+      let area = CGRect(
+        x: found.minX * CGFloat(width), y: found.minY * CGFloat(height),
+        width: found.width * CGFloat(width), height: found.height * CGFloat(height))
+      XCTAssertTrue(area.insetBy(dx: -1, dy: -1).contains(expected))
+      XCTAssertLessThan(area.height, 120)
+    }
+  }
+
   @MainActor
   func testSessionShowsTheNextLayoutUntilTheMacDeliversOrRejectsIt() async throws {
     let suite = UUID().uuidString

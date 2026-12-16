@@ -38,7 +38,8 @@ final class SessionDisplay {
   private var awaitingModeAnnouncement: Bool { resize.awaitsAnnouncement }
   @ObservationIgnored private var profileID: UUID?
   @ObservationIgnored private var modeHistory = DesktopModeHistory()
-  @ObservationIgnored private var standardDensityRetry: DesktopMode?
+  /// Layouts this session has to show at 1× because the Mac declined Retina.
+  @ObservationIgnored private var standardDensity: [DesktopMode] = []
   @ObservationIgnored private var originalSize: CGSize?
   @ObservationIgnored private var desiredMode: DesktopMode?
   @ObservationIgnored private var resizeDeadline: Task<Void, Never>?
@@ -113,6 +114,8 @@ final class SessionDisplay {
     fittingPane = false
     if zoom != displayZoom {
       preferences.zoom = zoom
+      // A new zoom can negotiate Retina again.
+      standardDensity = []
     }
     if let pane { updateDisplay(pane) }
   }
@@ -140,7 +143,9 @@ final class SessionDisplay {
       let scale = backing?.pixels == picture ? backing?.backingScale ?? 1 : 1
       let matching = DesktopScale.matching(
         pixelsPerPoint: pane.presentationDensity(at: effectiveZoom) * scale)
-      if trackingZoom == nil && (fittingPane || matched) {
+      // A Retina desktop can be larger than the part this zoom shows.
+      let cropped = target.logical != pane.pixels(at: displayZoom)
+      if trackingZoom == nil, !cropped, fittingPane || matched {
         mode =
           matched
           ? .resizing
@@ -201,15 +206,14 @@ final class SessionDisplay {
   var initialMode: DesktopMode? {
     guard resizeToWindow, !previewOnly, let pane else { return nil }
     let mode = displayMode(for: pane)
-    return mode == modeHistory.rejectedAtCreation ? DesktopMode(logical: pane.pixels(at: 1)) : mode
+    // macOS picks its own backing for a new display. Retina follows as a resize.
+    return mode.retina || mode == modeHistory.rejectedAtCreation
+      ? DesktopMode(logical: pane.pixels(at: 1)) : mode
   }
 
   private func displayMode(for pane: DesktopPane) -> DesktopMode {
-    let requested = pane.displayMode(at: displayZoom)
-    if let standardDensityRetry, requested.logical == standardDensityRetry.logical {
-      return standardDensityRetry
-    }
-    return modeHistory.preferred(requested, resizingPane: fittingPane || pane != self.pane)
+    let standard = DesktopMode(logical: pane.pixels(at: displayZoom))
+    return standardDensity.contains(standard) ? standard : pane.displayMode(at: displayZoom)
   }
 
   private func applyDesiredSize() {
@@ -312,22 +316,16 @@ final class SessionDisplay {
     resizeDeadline?.cancel()
     resize.accept(pendingMode)
     creatingMode = nil
-    if let pane, pane.displayMode(at: displayZoom).retina,
-      pendingMode.logical == pane.pixels(at: displayZoom)
-    {
-      modeHistory.record(pendingMode)
-      if let profileID { preferences.remember(pendingMode, for: profileID) }
-    }
     if let pane { updateRenderScale(pane) }
     applyDesiredSize()
   }
 
   /// Screen Sharing can substitute another mode when it cannot render the
-  /// requested point size at 2×. Keep the user's layout on that Mac at 1×.
+  /// requested point size at 2×. Keep the user's layout on that Mac at 1×
+  /// for this session.
   private func retryStandardDensity(_ mode: DesktopMode) {
-    let standard = DesktopMode(logical: mode.logical)
-    // A retry is a request. Only confirmResize records a working density.
-    standardDensityRetry = standard
+    let standard = DesktopMode(logical: pane?.pixels(at: displayZoom) ?? mode.logical)
+    standardDensity.append(standard)
     if desiredMode == mode { desiredMode = standard }
     if remoteSize == standard.pixels {
       // The Mac has already applied this mode. Sending it again tears down the
@@ -385,7 +383,7 @@ final class SessionDisplay {
     resizeDeadline = nil
     resize = DesktopResizeNegotiator()
     desiredMode = nil
-    standardDensityRetry = nil
+    standardDensity = []
     creatingMode = nil
     previewOnly = false
     withheldPicture = nil
