@@ -192,6 +192,7 @@ struct SessionDrawer: View {
         }.foregroundStyle(.primary)
       }
       if session.laptopInput != nil {
+        SpecialKeyRow(session: session, press: session.sendKeystroke)
         ArrowKeyRow(includesReturn: true, press: session.sendKeystroke)
       }
       Button(

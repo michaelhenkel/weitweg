@@ -1,5 +1,24 @@
 # Weitweg engineering review
 
+## Add Escape, Tab, Option and Command to the arrow keys
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/ModifierLatch.swift`, `Sources/Session/SessionModel.swift`, `Sources/Input/RemotePointerTarget.swift`, `Sources/Input/DesktopKeyboard.swift` | 1, 2, 8 | Hold tapped modifiers on the device and send them around the next key or click. Insert longer text without them, so dictation cannot run shortcuts. Clear them when the keyboard or the session closes. |
+| `Sources/Input/KeyboardArrows.swift`, `Sources/Input/DesktopCanvas.swift`, `Sources/UI/SessionDrawer.swift` | 8, 9 | Place the keys beside the arrows above the keyboard, and above them in the laptop drawer. Keep 44-point targets and scroll the row in a narrower window. Highlight a held modifier and expose it as selected. |
+| `Localizable.xcstrings` | 9 | List the new labels and the edge swipe text. |
+| `Tests/SessionControlTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 9, 11 | Check the order of presses and releases, cancellation, dictated text, the row width at 375 points and clearing with the keyboard. |
+| `Info.plist` | 5, 12 | Build 44 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), `README.md` | 8, 12 | Describe the keys. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 93 unit
+tests passed in the Duo simulator. The live and interaction test targets
+compiled. A rendered key row was inspected at 375 and 466 points. The signed
+Release archive contains build 44 and passed signature verification. Its file
+list, entitlements, privacy manifest and Rust notices match build 43. **The keys
+have not run against a Mac or on a physical device.**
+
 ## Switch input from the left edge
 
 | Files | Rules | Review |

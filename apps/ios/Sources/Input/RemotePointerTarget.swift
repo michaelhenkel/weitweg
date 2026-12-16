@@ -25,7 +25,7 @@ struct RemotePointerTarget {
 
   func click(_ point: CGPoint, button: PointerButton) {
     guard let target = serverPoint(point) else { return }
-    session.send(.click(x: target.x, y: target.y, button: button))
+    session.click(x: target.x, y: target.y, button: button)
   }
 
   func scroll(dx: Int16, dy: Int16, phase: ScrollPhase) {

@@ -51,13 +51,81 @@ struct ArrowKeyRow: View {
   }
 }
 
+/// Escape, Tab and modifiers that the iOS keyboard lacks. A tapped modifier
+/// stays highlighted until the next key or click uses it.
+struct SpecialKeyRow: View {
+  let session: SessionModel
+  let press: (UInt32) -> Void
+
+  var body: some View {
+    HStack(spacing: 2) {
+      key("Escape") {
+        press(0xff1b)
+      } caption: {
+        Text(verbatim: "esc")
+      }
+      key("Tab") {
+        press(0xff09)
+      } caption: {
+        Text(verbatim: "tab")
+      }
+      ForEach(DesktopModifier.allCases, id: \.self) { modifier in
+        let held = session.modifiers.modifiers.contains(modifier)
+        key(modifier == .option ? "Option" : "Command") {
+          session.modifiers.toggle(modifier)
+        } caption: {
+          Image(systemName: modifier.rawValue)
+        }
+        .foregroundStyle(held ? Color(uiColor: .systemBackground) : .primary)
+        .background(held ? Color.primary : .clear, in: .rect(cornerRadius: 8).inset(by: 4))
+        .accessibilityAddTraits(held ? .isSelected : [])
+      }
+    }
+    .buttonStyle(.borderless)
+    .foregroundStyle(.primary)
+    .environment(\.layoutDirection, .leftToRight)
+  }
+
+  private func key(
+    _ label: LocalizedStringResource, action: @escaping () -> Void,
+    @ViewBuilder caption: () -> some View
+  ) -> some View {
+    Button(action: action) {
+      caption()
+        .lineLimit(1).minimumScaleFactor(0.5)
+        .frame(minWidth: 44, maxWidth: 64, minHeight: 44, maxHeight: 44)
+        .contentShape(Rectangle())
+    }.accessibilityLabel(Text(label))
+  }
+}
+
+/// All keys in one line. A narrow window scrolls them instead of shrinking the targets.
+struct KeyboardKeyRow: View {
+  let session: SessionModel
+  let press: (UInt32) -> Void
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      keys
+      ScrollView(.horizontal) { keys }.scrollIndicators(.hidden)
+    }
+  }
+
+  private var keys: some View {
+    HStack(spacing: 2) {
+      SpecialKeyRow(session: session, press: press)
+      ArrowKeyRow(press: press)
+    }.environment(\.layoutDirection, .leftToRight)
+  }
+}
+
 @MainActor
 final class KeyboardArrows: UIInputView {
   static let height: CGFloat = 48
 
-  init(press: @escaping (UInt32) -> Void) {
+  init(session: SessionModel, press: @escaping (UInt32) -> Void) {
     super.init(frame: .zero, inputViewStyle: .keyboard)
-    let row = UIHostingConfiguration { ArrowKeyRow(press: press) }
+    let row = UIHostingConfiguration { KeyboardKeyRow(session: session, press: press) }
       .margins(.all, 0).makeContentView()
     row.translatesAutoresizingMaskIntoConstraints = false
     addSubview(row)

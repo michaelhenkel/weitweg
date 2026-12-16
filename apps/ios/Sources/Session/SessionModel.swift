@@ -79,6 +79,7 @@ final class SessionModel: DesktopDisplayHost {
   }
   var laptopInput: LaptopInputMode?
   var controlsVisible = false
+  var modifiers = ModifierLatch()
   @ObservationIgnored var pointer = DesktopPointer()
   var showFPS: Bool {
     get { preferences.showFPS }
@@ -168,6 +169,7 @@ final class SessionModel: DesktopDisplayHost {
 
   private func open(_ profile: ComputerProfile, restoring: Bool) {
     resetSession()
+    modifiers.clear()
     display.connected(to: profile.id)
     self.profile = profile
     bookmark = restoring ? SessionBookmark(profile) : nil
@@ -245,8 +247,13 @@ final class SessionModel: DesktopDisplayHost {
     write(command)
   }
   func sendKeystroke(_ keysym: UInt32) {
-    send(.key(keysym: keysym, pressed: true))
-    send(.key(keysym: keysym, pressed: false))
+    modifiers.apply(to: [
+      .key(keysym: keysym, pressed: true), .key(keysym: keysym, pressed: false),
+    ]).forEach(send)
+  }
+  func type(_ text: String) { modifiers.apply(toText: text).forEach(send) }
+  func click(x: UInt16, y: UInt16, button: PointerButton) {
+    modifiers.apply(to: [.click(x: x, y: y, button: button)]).forEach(send)
   }
 
   func toggleKeyboard() { canvas?.toggleKeyboard() }

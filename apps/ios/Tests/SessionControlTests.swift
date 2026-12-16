@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -428,6 +429,55 @@ final class SessionControlTests: XCTestCase {
     for recognizer in recognizers where recognizer !== swipe {
       XCTAssertFalse(swipe.shouldBeRequiredToFail(by: recognizer))
     }
+  }
+
+  func testTappedModifiersApplyToOneKeyOrClick() {
+    let option: UInt32 = 0xffe9
+    let command: UInt32 = 0xffe7
+    let escape: [Command] = [
+      .key(keysym: 0xff1b, pressed: true), .key(keysym: 0xff1b, pressed: false),
+    ]
+    var latch = ModifierLatch()
+    XCTAssertEqual(latch.apply(to: escape), escape)
+    latch.toggle(.option)
+    latch.toggle(.command)
+    XCTAssertEqual(
+      latch.apply(to: escape),
+      [.key(keysym: option, pressed: true), .key(keysym: command, pressed: true)] + escape
+        + [.key(keysym: command, pressed: false), .key(keysym: option, pressed: false)])
+    XCTAssertEqual(latch.apply(to: escape), escape)
+    // A second tap takes the modifier back.
+    latch.toggle(.command)
+    latch.toggle(.command)
+    XCTAssertEqual(latch.apply(toText: "c"), [.insertText(text: "c")])
+    latch.toggle(.command)
+    XCTAssertEqual(
+      latch.apply(toText: "c"),
+      [
+        .key(keysym: command, pressed: true), .insertText(text: "c"),
+        .key(keysym: command, pressed: false),
+      ])
+    // Dictated words must not become shortcuts, now or with the next letter.
+    latch.toggle(.command)
+    XCTAssertEqual(latch.apply(toText: "hello"), [.insertText(text: "hello")])
+    XCTAssertEqual(latch.apply(toText: "w"), [.insertText(text: "w")])
+  }
+
+  @MainActor
+  func testKeyboardKeysFitTheNarrowestPaneAndReleaseWithTheKeyboard() {
+    let session = SessionModel(store: ProfileStore())
+    let special = UIHostingController(rootView: SpecialKeyRow(session: session) { _ in })
+    let arrows = UIHostingController(rootView: ArrowKeyRow { _ in })
+    let narrow = CGSize(width: 1, height: 48)
+    let width =
+      special.sizeThatFits(in: narrow).width + 2 + arrows.sizeThatFits(in: narrow).width
+    XCTAssertLessThanOrEqual(width, 375)
+    XCTAssertGreaterThanOrEqual(width, 8 * 44)
+    session.modifiers.toggle(.command)
+    let keyboard = DesktopKeyboard()
+    keyboard.session = session
+    keyboard.releasePressedKeys()
+    XCTAssertTrue(session.modifiers.modifiers.isEmpty)
   }
 
   @MainActor

@@ -282,7 +282,10 @@ final class DesktopInteractionTests: XCTestCase {
     let arrows = app.buttons["Left arrow"]
     XCTAssertFalse(arrows.exists)
     try revealControls(in: app)
-    for label in ["Left arrow", "Up arrow", "Down arrow", "Right arrow", "Return"] {
+    for label in [
+      "Escape", "Tab", "Option", "Command", "Left arrow", "Up arrow", "Down arrow", "Right arrow",
+      "Return",
+    ] {
       let key = app.buttons[label]
       XCTAssertTrue(key.isHittable)
       XCTAssertGreaterThanOrEqual(key.frame.minY, top.maxY)

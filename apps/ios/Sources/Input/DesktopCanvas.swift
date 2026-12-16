@@ -75,7 +75,7 @@ final class CanvasContainer: UIView {
   private let trackpad = InputSurface()
   private let banner = InputModeBanner()
   private let keyboard = DesktopKeyboard()
-  private lazy var arrows = KeyboardArrows { [weak self] symbol in
+  private lazy var arrows = KeyboardArrows(session: session) { [weak self] symbol in
     self?.renderer?.expectTyping()
     self?.session.sendKeystroke(symbol)
   }

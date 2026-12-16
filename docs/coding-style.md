@@ -58,7 +58,7 @@ not replace the review.
    screen dimensions, or `UIScreen.main`. Use native sheets and toolbars.
    Size remote modes from the active desktop pane using one scale for both axes.
    In laptop posture, keep desktop geometry independent of the keyboard and trackpad.
-   Open connections edge to edge. Keep the session menu hidden during input. Open it from the upper half of the visible right edge, use the lower half for the keyboard. The upper left edge switches the touch mode and names the new one. The lower left edge acts only in laptop posture. Place the menu in the lower pane in laptop posture. Keep keyboard accessories clear of the upper desktop. Verify all four window edges against real desktop pixels.
+   Open connections edge to edge. Keep the session menu hidden during input. Open it from the upper half of the visible right edge, use the lower half for the keyboard. The upper left edge switches the touch mode and names the new one. The lower left edge acts only in laptop posture. Place the menu in the lower pane in laptop posture. Keep keyboard accessories clear of the upper desktop. Keep a tapped modifier on the device until the next key or click, and never combine it with more than one character of text. Verify all four window edges against real desktop pixels.
    Test scrolls on a native scroll view and drags against a movable Mac window.
    Preserve the starting pointer position and send the matching release.
    Use the displayed transform for input throughout a resize.

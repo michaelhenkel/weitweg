@@ -59,7 +59,7 @@ Swipe in from the upper half of the right edge for zoom, display settings and sh
 
 ## Keyboard and laptop posture
 
-Swipe in from the lower half of the right edge or choose **Keyboard** in the drawer to type. The keyboard slides over the desktop and the remote computer keeps its display size. The desktop moves to keep the pointer in view, and as you type it moves to the text that changes. Drag with three fingers, or with one finger in direct touch, to reach the rest. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
+Swipe in from the lower half of the right edge or choose **Keyboard** in the drawer to type. The keyboard slides over the desktop and the remote computer keeps its display size. The desktop moves to keep the pointer in view, and as you type it moves to the text that changes. Drag with three fingers, or with one finger in direct touch, to reach the rest. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard, next to **esc**, **tab**, **⌥** and **⌘**. Tap ⌥ or ⌘ and then a key, or click, to combine them. In laptop posture these keys are in the menu. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
 
 A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. A connected mouse supports right-click, drag and scroll.
 
@@ -82,7 +82,7 @@ High Performance also needs UDP connectivity. Standard screen sharing uses TCP p
 
 Passwords, imported certificates and trusted Mac fingerprints are stored in Keychain. A changed fingerprint stops the connection. Press and hold a saved computer and choose **Remove** to delete its entry and credentials.
 
-When you switch apps, Weitweg pauses audio and drawing. Returning to the app requests a fresh picture on the existing connection. If iOS has terminated the app, open the saved computer to reconnect. [Privacy policy](https://michaelhenkel.github.io/weitweg/) · [Help and contact](https://michaelhenkel.github.io/weitweg/support/)
+When you switch apps, Weitweg stops drawing. Mac audio keeps playing and keeps the connection open for up to 15 minutes. With audio muted or in Standard mode, iOS allows about 30 seconds. Returning to the app requests a fresh picture on the existing connection. If iOS has terminated the app, open the saved computer to reconnect. [Privacy policy](https://michaelhenkel.github.io/weitweg/) · [Help and contact](https://michaelhenkel.github.io/weitweg/support/)
 
 ## Build from source
 

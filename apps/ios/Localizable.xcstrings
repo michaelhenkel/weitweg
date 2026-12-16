@@ -453,6 +453,36 @@
     },
     "Zoom" : {
 
+    },
+    "Show or hide keyboard" : {
+
+    },
+    "Right edge" : {
+
+    },
+    "Left edge" : {
+
+    },
+    "Switch trackpad and direct touch" : {
+
+    },
+    "Switch keyboard and trackpad" : {
+
+    },
+    "Swipe in from the upper half" : {
+
+    },
+    "Swipe in from the lower half" : {
+
+    },
+    "Half folded, swipe in from the lower half" : {
+
+    },
+    "Option" : {
+
+    },
+    "Command" : {
+
     }
   },
   "version" : "1.0"

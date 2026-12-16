@@ -28,6 +28,7 @@ class RemoteKeyResponder: UIView {
   }
   func releasePressedKeys() {
     session?.send(.releaseInput)
+    session?.modifiers.clear()
     pressedKeys.removeAll()
   }
   override func resignFirstResponder() -> Bool {
@@ -54,7 +55,7 @@ final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
   func insertText(_ text: String) {
     guard session?.controlsVisible == false else { return }
     typed?()
-    session?.send(.insertText(text: text))
+    session?.type(text)
   }
   func deleteBackward() {
     guard session?.controlsVisible == false else { return }

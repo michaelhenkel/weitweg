@@ -83,6 +83,8 @@ In laptop posture the Mac stays in the upper pane and the system keyboard opens 
 
 For a terminal menu in laptop posture, swipe in from the upper right edge, use the arrow keys below **Keyboard** and **Trackpad**, then tap **Return** to choose the highlighted item. The drawer stays open as you navigate. Close it to resume typing. On an undivided screen the four arrows appear above the onscreen keyboard. Tap for one step or hold to repeat.
 
+Escape, Tab, Option and Command sit next to the arrows in both places. Tap Option or Command to highlight it. It applies to the next key or click and then switches off. Tap it again to cancel. Tap both to combine them. A held arrow uses the modifier for its first step only. Dictated words and suggestions are typed without the modifier. Hiding the keyboard also clears it.
+
 On a Mac that advertises absolute control, the viewer requests it for each trackpad stroke and returns control when the finger lifts. The desktop defaults to trackpad input in all postures. Slide one finger to move the pointer, lift to reposition your finger, and tap anywhere to click at the pointer. The drawer’s **Use direct touch** and **Use screen as trackpad** actions change how the desktop handles touch. The separate trackpad pane always uses relative input. To right-click at the pointer, hold one finger still until the haptic, then lift. Hold and drag to move an item. Swipe with two fingers to scroll. A connected mouse can drag with its primary button and scroll with its wheel. **Fit** resets zoom and pan. The **Gestures** menu lists the touch controls.
 
 Swipe in from the upper right edge and drag **Zoom**. Moving right
