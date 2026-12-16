@@ -13,7 +13,9 @@ struct CanvasConfiguration: Equatable {
   let resizeToWindow: Bool
   let canResize: Bool
   let displayZoom: CGFloat
+}
 
+extension CanvasConfiguration {
   @MainActor init(session: SessionModel) {
     rendering = session.viewerVisible && session.status == .connected
     connected = rendering && session.desktopReady
@@ -83,6 +85,11 @@ final class CanvasContainer: UIView {
   private var renderer: DesktopRenderer?
   private var fitGeneration = 0
   private var focusUpdate: Task<Void, Never>?
+  private struct KeyboardAnimation {
+    let endTime: TimeInterval
+    let options: UIView.AnimationOptions
+  }
+  private var keyboardAnimation: KeyboardAnimation?
 
   init(session: SessionModel, configuration: CanvasConfiguration) {
     self.session = session
@@ -113,6 +120,9 @@ final class CanvasContainer: UIView {
     NotificationCenter.default.addObserver(
       self, selector: #selector(keyboardWillShow(_:)),
       name: UIResponder.keyboardWillShowNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardWillMove(_:)),
+      name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(hardwareKeyboardConnected),
       name: .GCKeyboardDidConnect, object: nil)
@@ -169,7 +179,10 @@ final class CanvasContainer: UIView {
     super.didMoveToWindow()
     // Folding can move this canvas between windows mid-transition. Keep the
     // coordinator and the last confirmed keyboard until the new layout arrives.
-    if window == nil { transition.detach() }
+    if window == nil {
+      transition.detach()
+      keyboardAnimation = nil
+    }
     renderer?.setActive(window != nil && configuration.rendering)
     scheduleFocusUpdate()
   }
@@ -206,16 +219,34 @@ final class CanvasContainer: UIView {
     } else {
       arrows.removeFromSuperview()
     }
-    desktop.frame = upper
-    input.frame = upper
     trackpad.isHidden =
       !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
     if trackpad.isHidden { trackpad.endPointerMotion() }
     if let region = regions.trackpad { trackpad.frame = region }
     let ready = transition.canCommit(
       keyboardExpected: keyboardExpected, keyboardConstrained: keyboardConstrained,
-      guide: guide, bounds: bounds)
+      guide: guide, bounds: bounds, window: window.map { convert($0.bounds, from: $0) })
     update(size: upper.size, keyboardConstrained: keyboardConstrained, previewOnly: !ready)
+    placeDesktop(in: upper)
+  }
+
+  private func placeDesktop(in frame: CGRect) {
+    let layout = {
+      self.desktop.frame = frame
+      self.input.frame = frame
+      // Commit both bounds in the same UIKit transaction, including a reversal.
+      self.desktop.layoutIfNeeded()
+    }
+    guard frame != desktop.frame, frame.width == desktop.frame.width,
+      UIView.inheritedAnimationDuration == 0, !UIAccessibility.isReduceMotionEnabled,
+      let animation = keyboardAnimation, animation.endTime > CACurrentMediaTime()
+    else {
+      layout()
+      return
+    }
+    UIView.animate(
+      withDuration: max(0, animation.endTime - CACurrentMediaTime()), delay: 0,
+      options: animation.options, animations: layout)
   }
 
   private func desktopFrame(_ pane: CGRect, keyboard: CGRect?) -> CGRect {
@@ -228,6 +259,7 @@ final class CanvasContainer: UIView {
   }
 
   func beginTransition(to size: CGSize) -> UUID {
+    keyboardAnimation = nil
     session.display.beginLayoutChange()
     return transition.begin(to: size)
   }
@@ -255,6 +287,19 @@ final class CanvasContainer: UIView {
     guard keyboardFrame(notification) != nil else { return }
     transition.keyboardOpening()
     setNeedsLayout()
+  }
+
+  @objc private func keyboardWillMove(_ notification: Notification) {
+    guard let screen = notification.object as? UIScreen, screen === window?.windowScene?.screen,
+      let info = notification.userInfo,
+      let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
+      let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt
+    else { return }
+    // The guide remains the source of geometry. Use only the system's timing
+    // when its layout pass arrives outside the keyboard animation transaction.
+    keyboardAnimation = KeyboardAnimation(
+      endTime: CACurrentMediaTime() + duration,
+      options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)])
   }
 
   @objc private func keyboardDidMove(_ notification: Notification) {

@@ -285,7 +285,7 @@ final class MacSessionTests: XCTestCase {
       let substituted =
         allowHostSubstitution
         && session.notice == String(localized: "This computer kept its current display size.")
-      return session.desktopReady && (requested || substituted)
+      return session.desktopReady && (requested || substituted) && shown.presentationScale == 1
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
@@ -316,17 +316,28 @@ final class MacSessionTests: XCTestCase {
       }
       let matches = presentations.dropFirst(index).filter { expected($0.layout.viewSize) }
       let first = try XCTUnwrap(matches.first)
-      let final = try XCTUnwrap(
+      let incoming = try XCTUnwrap(
         matches.first { $0.layout.remoteSize == session.display.remoteSize })
+      let final = try XCTUnwrap(matches.last)
       for sample in matches {
         let viewport = sample.layout
         let rect = viewport.desktopRect
         let picture = viewport.remoteSize
-        XCTAssertEqual(rect.minX, 0, accuracy: 1)
-        XCTAssertEqual(rect.minY, 0, accuracy: 1)
         XCTAssertEqual(rect.width / picture.width, rect.height / picture.height, accuracy: 0.0001)
-        XCTAssertGreaterThanOrEqual(rect.width + 0.001, viewport.viewSize.width)
-        XCTAssertGreaterThanOrEqual(rect.height + 0.001, viewport.viewSize.height)
+        if viewport.displayScale == .retaining {
+          XCTAssertEqual(rect.midX, viewport.viewSize.width / 2, accuracy: 0.001)
+          XCTAssertEqual(rect.midY, viewport.viewSize.height / 2, accuracy: 0.001)
+          XCTAssertGreaterThanOrEqual(rect.minX, -0.001)
+          XCTAssertGreaterThanOrEqual(rect.minY, -0.001)
+          let coverage = max(
+            rect.width / viewport.viewSize.width, rect.height / viewport.viewSize.height)
+          XCTAssertEqual(coverage, viewport.presentationScale, accuracy: 0.0001)
+        } else {
+          XCTAssertEqual(rect.minX, 0, accuracy: 1)
+          XCTAssertEqual(rect.minY, 0, accuracy: 1)
+          XCTAssertGreaterThanOrEqual(rect.width + 0.001, viewport.viewSize.width)
+          XCTAssertGreaterThanOrEqual(rect.height + 0.001, viewport.viewSize.height)
+        }
       }
       if session.display.logicalSize == session.display.pane?.pixels(at: zoom) {
         XCTAssertEqual(final.layout.desktopRect.width, final.layout.viewSize.width, accuracy: 4)
@@ -337,7 +348,7 @@ final class MacSessionTests: XCTestCase {
       }
       XCTAssertEqual(session.connectionGeneration, generation)
       print(
-        "DUO_REFLOW \(label) firstMs=\((first.time-start)*1000) targetPictureMs=\((final.time-start)*1000) firstPixels=\(first.layout.remoteSize) targetPixels=\(final.layout.remoteSize) pane=\(final.layout.viewSize)"
+        "DUO_REFLOW \(label) firstMs=\((first.time-start)*1000) targetPictureMs=\((incoming.time-start)*1000) settledMs=\((final.time-start)*1000) firstPixels=\(first.layout.remoteSize) targetPixels=\(final.layout.remoteSize) pane=\(final.layout.viewSize)"
       )
     }
     if session.laptopInput == nil {
@@ -387,6 +398,40 @@ final class MacSessionTests: XCTestCase {
     if changePaneShape {
       let long = min(firstPane.width, firstPane.height).rounded(.down)
       let short = (long * 0.75).rounded(.down)
+      // Reverse on the first moving presentation, before the Mac answers the
+      // first request. No picture at the abandoned size may reach the display.
+      let baseline = try XCTUnwrap(renderer.presentedViewport)
+      let start = presentations.count
+      let original = container.frame
+      let opposite = CGSize(width: firstPane.height, height: firstPane.width)
+      let interrupted = expectation(description: "Reversed an active resize")
+      let collect = renderer.layoutPresented
+      func resizeContainer(_ frame: CGRect) {
+        UIView.animate(withDuration: 0.35, delay: 0, options: [.beginFromCurrentState]) {
+          container.frame = frame
+          container.setNeedsLayout()
+          container.layoutIfNeeded()
+        }
+      }
+      renderer.layoutPresented = { layout, time in
+        collect?(layout, time)
+        guard layout.viewSize != baseline.viewSize else { return }
+        renderer.layoutPresented = collect
+        XCTAssertNotNil(session.display.pendingMode)
+        resizeContainer(original)
+        interrupted.fulfill()
+      }
+      resizeContainer(CGRect(origin: original.origin, size: opposite))
+      await fulfillment(of: [interrupted], timeout: 6)
+      renderer.layoutPresented = collect
+      try await wait {
+        settled() && session.display.pendingMode == nil && renderer.viewport.viewSize == firstPane
+      }
+      XCTAssertEqual(session.connectionGeneration, generation)
+      let reversal = presentations.dropFirst(start)
+      XCTAssertTrue(reversal.allSatisfy { $0.layout.remoteSize == baseline.remoteSize })
+      XCTAssertEqual(reversal.last?.layout.viewSize, firstPane)
+      print("DUO_REVERSAL layouts=\(reversal.count) desktop=\(baseline.remoteSize)")
       for size in [CGSize(width: short, height: long), CGSize(width: long, height: short)] {
         try await checkTransition(
           "pane", expected: { $0 == size },

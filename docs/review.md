@@ -1,5 +1,22 @@
 # Weitweg engineering review
 
+## Metal presentation during rotation and keyboard changes
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `Input/DesktopCanvas.swift`, `Models/Viewport.swift`, `Tests/ViewportTests.swift` | 1, 6–10, 13 | Input and display bounds share the UIKit transaction. A previously confirmed keyboard can span a narrower pane only if the window and guide still match. Rotation, window detachment and a new keyboard invalidate that evidence. Presentation scale is independent of zoom and mode selection. |
+| `Rendering/DesktopSurface.swift`, `Rendering/DesktopTransition.swift`, `Rendering/DesktopRenderer.swift` | 1, 3–5, 7, 8, 10, 14 | Metal draws from the last desktop on the display clock. A centered allocation covers both ends of the movement. A reversal reuses its scale. A handoff retains one prior texture. Hiding, clearing or replacing the canvas ends the transition. Only admitted pictures advance the video clock. |
+| `Rendering/DesktopDraw.swift`, `Rendering/Desktop.metal` | 3, 4, 7, 13 | The transition pipeline samples each picture with its own rectangle. The ordinary pipeline stays single-source. A presentation callback updates the input transform. |
+| `Tests/DesktopTransitionTests.swift`, `Tests/RenderingTests.swift` | 4, 7, 8, 11 | Checked 72 directed pane changes with reversals, interrupted blends, coordinate mapping, actual Metal pixel widths and a live display link with no incoming frames. |
+| `LiveTests/CanvasMotionTests.swift`, `LiveTests/MacSessionTests.swift`, `InteractionTests/DesktopInteractionTests.swift`, `docs/display-transitions.md` | 5, 7, 8, 11, 12 | Separate single-picture motion from live High Performance tests. Record the first matching pane, target picture and final fit independently. The UI test checks the exact original bounds after dismissal and return rotation. Recordings remain outside the repository. |
+
+Validation on December 15, 2026
+
+- Rust formatting, Clippy with warnings denied, Swift formatting and strict lint passed. Rust passed 85 tests with two ignored. The audit retained the two allowed unmaintained dependency notices for `basic-toml` and `pin-utils`. The signed Release build verified. Xcode reported its App Intents metadata skip for a target without App Intents.
+- Physical Duo passed 94 unit tests. The interrupted pane test recorded 81 geometry changes, a median gap of 8.334 ms and a maximum of 8.337 ms. The full keyboard pattern test had a maximum gap of 33.34 ms. These are measured presentation callbacks for different tests. Neither guarantees a sustained frame rate.
+- One live run timed out waiting for the software keyboard. The end-to-end UI test then passed, followed by all three live tests on the same source. A live reversal kept the original desktop across 49 geometry samples. At the saved zoom the new Mac picture took 2.23 s on keyboard opening and 1.68 s on dismissal. The 396-frame portrait recording shows local motion through both waits. The user-assisted rotation run preceded the final animation changes. No retained recording of that physical turn was available.
+- Duo simulator passed 93 unit tests. The 622-frame landscape recording confirmed removal of a brief second fit and a separate enlargement during dismissal. Both rotation tests passed against a live Mac. The first went from landscape to portrait and back. The second turned through all four orientations, with the first three changes 1.03 s and 1.30 s apart. Each test opened and dismissed the keyboard and restored 951 × 669 points.
+
 ## Window restoration and High Performance ownership
 
 | Files | Rules | Review |

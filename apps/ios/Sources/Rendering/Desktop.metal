@@ -4,20 +4,21 @@ using namespace metal;
 struct Vertex {
     float4 position [[position]];
     float2 uv;
+    float2 point;
 };
 
 vertex Vertex desktopVertex(uint id [[vertex_id]], constant float4 &rect [[buffer(0)]]) {
     constexpr float2 corners[] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     float2 point = corners[id];
-    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw};
+    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw, point};
 }
 
-fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desktop [[texture(0)]]) {
+inline float4 desktopColor(float2 source, texture2d<float> desktop, float backdrop) {
     constexpr sampler sampling(filter::linear, address::clamp_to_edge);
     // Reconstruct magnified texels with a one-output-pixel transition at each
     // boundary. At native size or below this is ordinary linear sampling.
     float2 size = float2(desktop.get_width(), desktop.get_height());
-    float2 texel = input.uv * size;
+    float2 texel = source * size;
     // Compute the footprint and sample before lanes diverge at the panel edges.
     float2 footprint = clamp(fwidth(texel), float2(1e-4), float2(1));
     float2 blend = clamp((fract(texel - 0.5) - 0.5) / footprint + 0.5, 0.0, 1.0);
@@ -25,15 +26,18 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     float3 color = desktop.sample(sampling, uv).rgb;
     // The old desktop can have a different aspect ratio during a mode change.
     // Extend its edge colors outside the live rectangle without stretching text.
-    if (any(input.uv < 0.0) || any(input.uv > 1.0)) {
-        float2 edge = saturate(input.uv);
-        float distance = length(input.uv - edge);
-        float2 axis = float2(edge.x == input.uv.x, edge.y == input.uv.y);
+    if (any(source < 0.0) || any(source > 1.0)) {
+        float2 edge = saturate(source);
+        float distance = length(source - edge);
+        float radius = mix(0.025, 0.14, backdrop) * (1.0 + min(distance, 1.0));
         float3 tint = 0;
-        for (int i = -4; i <= 4; i++) {
-            tint += desktop.sample(sampling, edge + axis * float(i) * 0.015, level(0)).rgb;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float2 p = edge + float2(x, y) * radius;
+                tint += desktop.sample(sampling, p, level(0)).rgb;
+            }
         }
-        return float4(tint * (0.28 / 9.0) / (1.0 + distance), 1);
+        return float4(tint * (mix(0.56, 0.28, backdrop) / 9.0) / (1.0 + distance), 1);
     }
     // A partial texel on an antialiased stroke represents edge coverage. At high
     // magnification, reconstruct the edge across the texel using its neighbors.
@@ -69,6 +73,21 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
         : mix(middle, light, (subpixel - coverage) / max(1.0 - coverage, 1e-4));
     float weight = smoothstep(0.25, 0.65, magnification) * smoothstep(0.08, 0.35, strength);
     return float4(mix(color, edge, weight), 1);
+}
+
+fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desktop [[texture(0)]]) {
+    return desktopColor(input.uv, desktop, 1.0);
+}
+
+fragment float4 desktopTransitionFragment(Vertex input [[stage_in]],
+                                          texture2d<float> desktop [[texture(0)]],
+                                          texture2d<float> outgoing [[texture(1)]],
+                                          constant float4 &rect [[buffer(0)]],
+                                          constant float2 &weights [[buffer(1)]]) {
+    float4 current = desktopColor(input.uv, desktop, weights.x);
+    if (weights.y == 0) return current;
+    float2 prior = (input.point - rect.xy) / rect.zw;
+    return mix(current, desktopColor(prior, outgoing, weights.x), weights.y);
 }
 
 // Measurement of the Mac click fixture, in remote desktop coordinates.

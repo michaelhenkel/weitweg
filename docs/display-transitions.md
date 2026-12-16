@@ -1,5 +1,73 @@
 # Display transitions on iPhone Duo
 
+## Local motion while the Mac changes mode
+
+The Mac can take seconds to deliver the new desktop. During a turn or a
+software keyboard change, UIKit owns the pane and its rotation. Metal fits the
+last desktop to the visible pane at each display refresh. A centered drawable
+covers the union of the starting and destination bounds. Its edges move with
+the pane without rescaling a previously rendered picture. The input surface
+follows the same animation and uses the last confirmed drawing transform.
+
+On an unpinched desktop, the retained image eases back to 86% of fit over
+340 ms and returns toward fit over 3.6 seconds. This gives the whole desktop
+room to move while the keyboard or window is changing shape. Movement stops
+if no picture arrives. As soon as a matching picture arrives, Metal blends
+the two independently fitted images over 125 ms and finishes the movement
+from its current scale over 220 ms. Windows that moved on the Mac can briefly
+overlap in the blend. A reversal can interrupt either phase. Reduce Motion
+disables the extra scale change and blend. A pinch takes direct control.
+
+These durations govern local presentation only. They never trigger a request
+or approve a new resolution. The stream still targets a single confirmed
+destination. The FPS counter counts distinct Mac pictures. Animation redraws
+do not advance the media clock.
+
+### How to verify a transition
+
+- Run `DesktopTransitionTests` and `RenderingTests` for the geometry, input
+  and GPU pixel checks. The animated pane test reverses before the first
+  destination and receives no replacement desktop.
+- In WeitwegLive, `CanvasMotionTests` exercises the system keyboard with a
+  single test pattern. `MacSessionTests` reports the first matching pane,
+  first target picture and settled viewport separately on a saved Mac.
+- In WeitwegInteraction, run `testKeyboardReturnsToTheOriginalDesktop`.
+  For physical rotation, enable `REMOTE_TEST_ROTATION` and run
+  `testRotationAndKeyboardReturnToTheOriginalDesktop`. Turn at each
+  `DUO_TURN` prompt. Keep the XCTest screen recording and check the encoded
+  frames around both ends of the keyboard animation. A presentation callback
+  alone cannot detect a second layer transform. Keep recordings private.
+
+### Screen recordings of live High Performance sessions
+
+The following intervals are from uncut recordings of the app on a LAN. The
+Mac ran Screen Sharing. Each file was decoded in presentation order. The
+intervals in the last column are the median and 95th percentile gaps between
+recorded frames within the stated window. They measure the recorder's
+sampling interval. They cannot establish whether every panel refresh was
+smooth or how frequently the Mac encoded distinct pictures.
+
+| Recording | Encoded size | Frames in file | Window (s) | Median / p95 (ms) |
+| --- | --- | ---: | --- | --- |
+| Physical Duo, portrait keyboard opening | 2880 × 4096 | 396 | 13.45–15.75 | 33.33 / 33.33 |
+| Same recording, keyboard closing | | | 20.08–21.84 | 33.33 / 33.33 |
+| Simulator, landscape keyboard opening | 2006 × 2852 | 622 | 5.20–8.40 | 15.00 / 20.00 |
+| Same recording, keyboard closing | | | 9.20–10.60 | 15.00 / 20.00 |
+| Simulator, landscape to portrait | 2006 × 2852 | 3707 | 21.50–23.40 | 11.67 / 21.67 |
+| Same recording, return to landscape | | | 46.00–48.00 | 11.67 / 23.33 |
+| Simulator, three successive quarter turns | 2006 × 2852 | 3033 | 11.30–17.60 | 13.33 / 23.33 |
+
+On a 720-pixel-wide analysis copy of the phone recording, a stationary
+control grew from 238 to 258 pixels between 13.75 and 15.48 seconds before
+the Mac supplied the new layout. On dismissal it grew from 318 to 333 pixels
+between 20.23 and 21.56 seconds. The first simulator recording of a turn and
+its reverse reached the two new layouts near 23.2 and 47.8 seconds. The
+three-turn recording has a 618 ms gap after returning to the original
+desktop between turns two and three. There are no encoded samples inside
+that interval. No intermediate frames were inserted for analysis.
+
+## Earlier resize measurements
+
 December 15, 2026 · iOS 27.2 simulator · macOS Screen Sharing, High Performance · 100% zoom
 
 ## Final simulator run

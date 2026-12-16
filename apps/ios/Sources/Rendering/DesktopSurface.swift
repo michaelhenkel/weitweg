@@ -8,9 +8,11 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
   }
 
   private var drawableView = DrawableView()
+  private(set) var movingBacking: CGSize?
   var metalLayer: CAMetalLayer { drawableView.metalLayer }
 
   func installDrawableLayer(device: any MTLDevice, retaining previous: DesktopSurface? = nil) {
+    movingBacking = nil
     updateLink?.invalidate()
     updateLink = nil
     displayScene = nil
@@ -78,10 +80,33 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
 
   var retaining = false {
     didSet {
-      if retaining != oldValue {
+      if retaining != oldValue && movingBacking == nil {
         drawableView.contentMode = retaining ? .scaleAspectFit : .scaleAspectFill
       }
     }
+  }
+
+  /// The layer clips a centered drawable. UIKit may move the clip between
+  /// display-link ticks, but it cannot enlarge the last frame behind Metal.
+  var movingExtent: CGSize? {
+    guard let movingBacking else { return nil }
+    let scale = metalLayer.contentsScale
+    return CGSize(width: movingBacking.width / scale, height: movingBacking.height / scale)
+  }
+
+  func presentationSize() -> CGSize {
+    let layer = drawableView.layer
+    let animating = layer.animationKeys()?.isEmpty == false
+    if !animating, movingBacking != nil {
+      movingBacking = nil
+      setNeedsLayout()
+    }
+    let live = animating ? layer.presentation()?.bounds.size ?? bounds.size : bounds.size
+    let moving = live.width > 0 && live.height > 0 && live != drawableView.bounds.size
+    if moving && movingBacking == nil && drawableView.contentMode != .scaleAspectFill {
+      drawableView.contentMode = .scaleAspectFill
+    }
+    return moving ? live : bounds.size
   }
 
   var fullSourceSize: CGSize? {
@@ -111,6 +136,25 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     } else {
       drawableView.frame = bounds
     }
+    // Allocate for the union once. A reversal can immediately reuse this pool.
+    // Keep center gravity through the final pool change. The outgoing drawable
+    // still contains the fitted desktop until the next presentation.
+    if UIView.inheritedAnimationDuration > 0, retaining || fullSourceSize != nil,
+      updateLink != nil, metalLayer.drawableSize.width > 0, metalLayer.drawableSize.height > 0
+    {
+      let current = metalLayer.drawableSize
+      let scale = traitCollection.displayScale
+      let extent = CGSize(
+        width: max(current.width, ceil(bounds.width * scale)),
+        height: max(current.height, ceil(bounds.height * scale)))
+      movingBacking = extent
+      drawableView.contentMode = .center
+      metalLayer.contentsScale = scale
+      if current != extent { metalLayer.drawableSize = extent }
+      return
+    }
+    if movingBacking != nil, drawableView.layer.animationKeys()?.isEmpty == false { return }
+    movingBacking = nil
     let size = pixelSize
     if size.width > 0, size.height > 0, metalLayer.drawableSize != size {
       metalLayer.contentsScale = traitCollection.displayScale

@@ -33,7 +33,10 @@ final class RenderingTests: XCTestCase {
       XCTAssertEqual(rect.width / rect.height, pixels.width / pixels.height, accuracy: 0.0001)
       XCTAssertTrue(CGRect(origin: .zero, size: layout.viewSize).contains(rect))
       if layout.viewSize == portrait { first.fulfill() }
-      if layout.viewSize == landscape { rotated.fulfill() }
+      if layout.viewSize == landscape {
+        rotated.fulfill()
+        renderer.layoutPresented = nil
+      }
     }
     XCTAssertEqual(layer.contentsGravity, .resizeAspectFill)
     renderer.viewport.resize(view: portrait, remote: pixels, displayScale: .resizing)
@@ -191,8 +194,53 @@ final class RenderingTests: XCTestCase {
   #endif
 
   /// GPU time covers the desktop draw. CPU setup and pixel readback are outside that interval.
+  func testMetalCompositesOnlyTheFittedOutgoingDesktop() async throws {
+    let samples = [UInt8](repeating: 40, count: 16)
+    for opacity: Float in [1, 0.5, 0] {
+      let pixels = try await magnify(
+        samples, width: 4, height: 4, scale: 3, outgoingOpacity: opacity
+      ).pixels
+      for y in 0..<12 {
+        for x in 0..<12 {
+          let value = pixels[y * 12 + x]
+          if (3..<9).contains(x) {
+            XCTAssertEqual(value, UInt8(40 + 160 * opacity), accuracy: 1)
+          } else if opacity == 0 {
+            XCTAssertEqual(value, 40)
+          } else {
+            XCTAssertLessThan(value, 60)
+          }
+        }
+      }
+    }
+  }
+
+  func testMetalMovesTheSamePictureBetweenPaneChangeAndRemoteReply() async throws {
+    var original = Viewport()
+    let size = CGSize(width: 16, height: 24)
+    original.resize(view: size, remote: size, displayScale: .resizing)
+    let pane = CGSize(width: 24, height: 24)
+    let waiting = original.fitted(in: pane)
+    var transition = DesktopTransition()
+    transition.move(from: original, to: waiting, at: 0)
+    var widths: [Int] = []
+    for time in [0, 0.34, 1.5, 2.5, 4] {
+      let frame = transition.frame(for: waiting, visible: pane, at: time)
+      let image = try await magnify(
+        Array(repeating: 240, count: 24 * 24), width: 24, height: 24, scale: 10,
+        rect: frame.rect, outgoingOpacity: 0)
+      let row = image.pixels[(120 * 240)..<(121 * 240)]
+      widths.append(row.count { $0 > 170 })
+    }
+    XCTAssertEqual(widths.first, 160)
+    XCTAssertEqual(widths.last, 160)
+    XCTAssertLessThan(widths[1], widths[0])
+    XCTAssertTrue(zip(widths.dropFirst(), widths.dropFirst(2)).allSatisfy(<))
+  }
+
   private func magnify(
-    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1)
+    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
+    outgoingOpacity: Float? = nil
   ) async throws
     -> (pixels: [UInt8], gpuMilliseconds: Double)
   {
@@ -200,7 +248,8 @@ final class RenderingTests: XCTestCase {
     let library = try XCTUnwrap(device.makeDefaultLibrary())
     let descriptor = MTLRenderPipelineDescriptor()
     descriptor.vertexFunction = library.makeFunction(name: "desktopVertex")
-    descriptor.fragmentFunction = library.makeFunction(name: "desktopFragment")
+    descriptor.fragmentFunction = library.makeFunction(
+      name: outgoingOpacity == nil ? "desktopFragment" : "desktopTransitionFragment")
     descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
     let pipeline = try await device.makeRenderPipelineState(descriptor: descriptor)
     func texture(_ scale: Int, usage: MTLTextureUsage) throws -> any MTLTexture {
@@ -225,11 +274,19 @@ final class RenderingTests: XCTestCase {
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let buffer = try XCTUnwrap(queue.makeCommandBuffer())
     let encoder = try XCTUnwrap(buffer.makeRenderCommandEncoder(descriptor: pass))
-    encoder.setRenderPipelineState(pipeline)
-    var rect = rect
-    encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)
-    encoder.setFragmentTexture(source, index: 0)
-    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    let outgoing = try outgoingOpacity.map { opacity in
+      let previous = try texture(1, usage: .shaderRead)
+      let pixels = [UInt8](repeating: 200, count: width * height * 4)
+      previous.replace(
+        region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+        withBytes: pixels, bytesPerRow: width * 4)
+      return DesktopTransition.Blend(
+        texture: previous, rect: SIMD4(0.25, 0, 0.5, 1), opacity: opacity)
+    }
+    let frame = DesktopTransition.Frame(
+      layout: Viewport(), rect: rect, backdrop: 1, outgoing: outgoing)
+    DesktopDraw(queue: queue, pipeline: pipeline, texture: source, frame: frame).encode(
+      into: encoder)
     encoder.endEncoding()
     buffer.commit()
     await buffer.completed()

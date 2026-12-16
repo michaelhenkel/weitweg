@@ -5,7 +5,22 @@ struct DesktopDraw {
   let queue: any MTLCommandQueue
   let pipeline: any MTLRenderPipelineState
   let texture: any MTLTexture
-  let geometry: SIMD4<Float>
+  let frame: DesktopTransition.Frame
+
+  func encode(into encoder: any MTLRenderCommandEncoder) {
+    var rect = frame.rect
+    encoder.setRenderPipelineState(pipeline)
+    encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)
+    encoder.setFragmentTexture(texture, index: 0)
+    if frame.needsTransitionPipeline {
+      var previous = frame.outgoing?.rect ?? rect
+      var weights = SIMD2(frame.backdrop, frame.outgoing?.opacity ?? 0)
+      encoder.setFragmentTexture(frame.outgoing?.texture ?? texture, index: 1)
+      encoder.setFragmentBytes(&previous, length: MemoryLayout.size(ofValue: previous), index: 0)
+      encoder.setFragmentBytes(&weights, length: MemoryLayout.size(ofValue: weights), index: 1)
+    }
+    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+  }
 
   func submit(
     drawable: any CAMetalDrawable, acquired: TimeInterval,
@@ -24,11 +39,7 @@ struct DesktopDraw {
       completed(false)
       return
     }
-    var rect = geometry
-    encoder.setRenderPipelineState(pipeline)
-    encoder.setVertexBytes(&rect, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
-    encoder.setFragmentTexture(texture, index: 0)
-    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    encode(into: encoder)
     encoder.endEncoding()
     #if !targetEnvironment(simulator)
       let encoded = CACurrentMediaTime()

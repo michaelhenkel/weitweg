@@ -69,6 +69,32 @@ final class ViewportTests: XCTestCase {
     XCTAssertTrue(transition.hasDestination)
   }
 
+  func testTypingPaneUsesOnlyTheConfirmedKeyboardInTheCurrentWindow() {
+    var transition = CanvasTransition()
+    let window = CGRect(x: 0, y: 0, width: 669, height: 951)
+    let keyboard = CGRect(x: 0, y: 624, width: 669, height: 327)
+    transition.keyboardArrived(keyboard, guide: keyboard, bounds: window, didShow: true)
+    func accepts(_ bounds: CGRect, _ guide: CGRect, in current: CGRect) -> Bool {
+      transition.canCommit(
+        keyboardExpected: true, keyboardConstrained: true, guide: guide, bounds: bounds,
+        window: current)
+    }
+    let pane = CGRect(x: 0, y: 0, width: 435, height: 951)
+    let clipped = keyboard.intersection(pane)
+    XCTAssertFalse(accepts(pane, clipped, in: window))
+    XCTAssertTrue(accepts(window, keyboard, in: window))
+    XCTAssertTrue(accepts(pane, keyboard, in: window))
+    XCTAssertTrue(accepts(pane, clipped, in: window))
+    XCTAssertTrue(accepts(pane, clipped, in: window.offsetBy(dx: -234, dy: 0)))
+    XCTAssertFalse(accepts(pane, clipped, in: window.insetBy(dx: 1, dy: 0)))
+    let changed = CGRect(x: 0, y: 625, width: 435, height: 326)
+    XCTAssertFalse(accepts(pane, changed, in: window))
+    let rotation = transition.begin(to: window.size)
+    transition.layout(rotation, bounds: window.size)
+    transition.finish(rotation)
+    XCTAssertFalse(accepts(pane, clipped, in: window))
+  }
+
   func testRotatingKeyboardRejectsTheOldHeightAtTheNewWidth() {
     var transition = CanvasTransition()
     let wide = CGRect(x: 0, y: 0, width: 678, height: 466)

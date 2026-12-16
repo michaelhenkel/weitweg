@@ -740,6 +740,70 @@ final class DesktopInteractionTests: XCTestCase {
     tapDisconnect(in: app)
   }
 
+  func testKeyboardReturnsToTheOriginalDesktop() throws {
+    try checkKeyboard(rotate: false)
+  }
+
+  func testRotationAndKeyboardReturnToTheOriginalDesktop() throws {
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",
+      "Turn the Duo or use Simulator’s rotation controls at the two DUO_TURN prompts.")
+    try checkKeyboard(rotate: true)
+  }
+
+  private func checkKeyboard(rotate: Bool) throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    configureSimulatorProfile(in: app)
+    app.launch()
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    if app.descendants(matching: .any)["saved-computer"].firstMatch.waitForExistence(timeout: 3) {
+      try connectSavedMac(in: app, revealControls: false)
+    }
+    XCTAssertTrue(surface.waitForExistence(timeout: 25))
+    defer {
+      if surface.isHittable, (try? revealControls(in: app)) != nil { tapDisconnect(in: app) }
+    }
+    func check(_ label: String, landscape: Bool? = nil, typing: Bool = false) throws -> CGSize {
+      let matching = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in
+          MainActor.assumeIsolated {
+            let pane = surface.frame.size
+            guard surface.isHittable, pane.height > 0,
+              typing || landscape == nil || (pane.width > pane.height) == landscape,
+              app.keyboards.firstMatch.exists == typing,
+              let size = (surface.value as? String)?.components(separatedBy: " × ").compactMap(
+                Int.init),
+              size.count == 2
+            else { return false }
+            let aspect = pane.width / pane.height
+            return abs(CGFloat(size[0]) - CGFloat(size[1]) * aspect) <= 1 + aspect
+          }
+        }, object: nil)
+      let result = XCTWaiter.wait(for: [matching], timeout: 45)
+      let pane = surface.frame.size
+      print("DUO_UI_TRANSITION \(label) pane=\(pane) matched=\(result == .completed)")
+      guard result == .completed else { throw MarkerError.missingSurface }
+      return pane
+    }
+    let original = try check("start")
+    let wide = original.width > original.height
+    if rotate { print("DUO_TURN rotate") }
+    let rotated = rotate ? try check("rotate", landscape: !wide) : original
+    let landscape = rotated.width > rotated.height
+    try revealControls(in: app)
+    app.buttons["Keyboard"].tap()
+    let typing = try check("show", landscape: landscape, typing: true)
+    XCTAssertLessThan(typing.height, rotated.height)
+    try revealControls(in: app)
+    app.buttons["Hide keyboard"].tap()
+    XCTAssertEqual(try check("hide", landscape: landscape), rotated)
+    if rotate {
+      print("DUO_TURN return")
+      XCTAssertEqual(try check("return", landscape: wide), original)
+    }
+  }
+
   func testMatchedDesktopAfterInterfaceRotation() throws {
     try XCTSkipUnless(
       ProcessInfo.processInfo.environment["REMOTE_TEST_ROTATION"] == "1",

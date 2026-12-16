@@ -125,6 +125,7 @@ struct Viewport: Equatable {
   var remoteSize = CGSize(width: 1, height: 1)
   var viewSize = CGSize(width: 1, height: 1)
   private(set) var zoom: CGFloat = 1
+  private(set) var presentationScale: CGFloat = 1
   private(set) var center = CGPoint(x: 0.5, y: 0.5)
 
   private(set) var displayScale = DesktopScale.local(1)
@@ -144,11 +145,20 @@ struct Viewport: Equatable {
     let fill = max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
     switch displayScale {
     case .retaining:
-      return min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height) * zoom
+      let fit = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
+      return fit * zoom * presentationScale
     case .resizing: return fill * zoom
     case .local(let factor): return fill * factor * zoom
     case .matching(let density): return max(fill, 1 / density) * zoom
     }
+  }
+
+  /// The system compositor can change the visible pane without changing the Mac's mode.
+  func fitted(in pane: CGSize, scale: CGFloat = 1) -> Viewport {
+    var copy = self
+    copy.presentationScale = scale
+    copy.resize(view: pane, remote: remoteSize, displayScale: .retaining)
+    return copy
   }
 
   /// Keep every corner accessible until the Mac supplies the new layout.
@@ -279,11 +289,13 @@ struct CanvasTransition {
   private var dockedFrame: CGRect?
   private var alternateFrame: CGRect?
   private var keyboardDestination: CGRect?
+  private var keyboardInWindow: (size: CGSize, frame: CGRect)?
   // During a window handoff UIKit can start a second presentation before
   // completing the first. A nil count means the keyboard is attached.
   private var pendingShows: Int?
 
   mutating func begin(to size: CGSize) -> UUID {
+    keyboardInWindow = nil
     let id = UUID()
     active = id
     destinationBounds = size
@@ -336,6 +348,7 @@ struct CanvasTransition {
   }
 
   mutating func detach() {
+    keyboardInWindow = nil
     retiringScreen = false
     coverActive = nil
     alternateFrame = nil
@@ -344,6 +357,7 @@ struct CanvasTransition {
   }
 
   mutating func resetKeyboard() {
+    keyboardInWindow = nil
     dockedFrame = nil
     alternateFrame = nil
     keyboardDestination = nil
@@ -353,6 +367,7 @@ struct CanvasTransition {
   // A predicted end frame can change while the keyboard is opening.
   // The matching didShow event owns the first typing layout.
   mutating func keyboardOpening() {
+    keyboardInWindow = nil
     if let pendingShows {
       self.pendingShows = pendingShows + 1
     } else if active == nil, dockedFrame == nil {
@@ -376,6 +391,7 @@ struct CanvasTransition {
       self.pendingShows = nil
     }
     guard !retiringScreen else { return }
+    keyboardInWindow = nil
     keyboardDestination = end
     confirmKeyboard(end, guide: guide, bounds: bounds)
   }
@@ -392,7 +408,8 @@ struct CanvasTransition {
   }
 
   mutating func canCommit(
-    keyboardExpected: Bool, keyboardConstrained: Bool, guide: CGRect, bounds: CGRect
+    keyboardExpected: Bool, keyboardConstrained: Bool, guide: CGRect, bounds: CGRect,
+    window: CGRect? = nil
   ) -> Bool {
     guard hasDestination else { return false }
     if !keyboardExpected {
@@ -405,9 +422,24 @@ struct CanvasTransition {
     // UIKit withdraws the software keyboard during a half-turn. Its safe-area
     // guide must never replace the typing pane on the Mac.
     if keyboardConstrained {
-      // The container can still resize after the guide was validated.
-      return dockedFrame == guide && guide.minX == bounds.minX
-        && guide.maxX == bounds.maxX && guide.maxY == bounds.maxY
+      // UIKit can keep the window-wide guide when only the pane narrows.
+      // Accept that exact keyboard or its intersection with the current pane.
+      if let window, let keyboardInWindow, keyboardInWindow.size == window.size {
+        let local = keyboardInWindow.frame.offsetBy(dx: window.minX, dy: window.minY)
+        let clipped = local.intersection(bounds)
+        if clipped.width == bounds.width, clipped.maxY == bounds.maxY,
+          clipped.height == local.height, guide == local || guide == clipped
+        {
+          return true
+        }
+      }
+      guard dockedFrame == guide, guide.minX == bounds.minX, guide.maxX == bounds.maxX,
+        guide.maxY == bounds.maxY
+      else { return false }
+      if let window, window.minX == bounds.minX, window.maxX == bounds.maxX {
+        keyboardInWindow = (window.size, guide.offsetBy(dx: -window.minX, dy: -window.minY))
+      }
+      return true
     }
     return dockedFrame == nil
   }
