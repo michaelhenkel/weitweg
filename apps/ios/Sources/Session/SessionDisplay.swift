@@ -145,7 +145,11 @@ final class SessionDisplay {
       let matching = DesktopScale.matching(
         pixelsPerPoint: pane.presentationDensity(at: effectiveZoom) * scale)
       if trackingZoom == nil && (fittingPane || matched) {
-        mode = matched ? .resizing : Viewport.reflowScale(view: pane.size, source: picture)
+        mode =
+          matched
+          ? .resizing
+          : reflow(to: target, in: pane.size)
+            ?? Viewport.reflowScale(view: pane.size, source: picture)
       } else {
         mode = matching
       }
@@ -153,6 +157,19 @@ final class SessionDisplay {
       mode = .local(max(1, effectiveZoom))
     }
     renderer.viewport.resize(view: pane.size, remote: picture, displayScale: mode)
+  }
+
+  /// Show the next layout while the Mac prepares it. Both desktops are known
+  /// as soon as the pane is, long before the first matching picture.
+  private func reflow(to target: DesktopMode, in pane: CGSize) -> DesktopScale? {
+    guard canResize, activity == .connected, resize.rejected != target,
+      let renderer, renderer.canReflow
+    else { return nil }
+    let picture = renderer.viewport.remoteSize
+    guard picture != target.pixels else { return nil }
+    let source = confirmedMode.flatMap { $0.pixels == picture ? $0 : nil }
+    return DesktopReflow(from: source ?? DesktopMode(logical: picture), to: target, in: pane)
+      .map(DesktopScale.reflowing)
   }
 
   func setMatchResolution(_ enabled: Bool) {

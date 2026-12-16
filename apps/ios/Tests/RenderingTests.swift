@@ -193,67 +193,16 @@ final class RenderingTests: XCTestCase {
     }
   #endif
 
-  func testMetalFitsOnePictureToTheRotatingDisplay() async throws {
-    let pane = CGSize(width: 24, height: 24)
-    var layout = Viewport()
-    layout.resize(view: pane, remote: CGSize(width: 16, height: 24), displayScale: .retaining)
-    for angle in [0, CGFloat.pi / 4, CGFloat.pi / 2] {
-      let projection = DesktopProjection(clip: pane, angle: angle, offset: .zero)
-      let frame = DesktopTransition.frame(for: layout, visible: pane, projection: projection)
-      let image = try await magnify(
-        Array(repeating: 240, count: 24 * 24), width: 24, height: 24, scale: 10,
-        rect: frame.rect)
-      let width = image.pixels[(120 * 240)..<(121 * 240)].count { $0 > 170 }
-      let height = (0..<240).count { image.pixels[$0 * 240 + 120] > 170 }
-      let scale = angle == .pi / 4 ? sqrt(2.0) * 240 / 40 : 10
-      XCTAssertEqual(Double(width), 16 * scale, accuracy: 1)
-      XCTAssertEqual(Double(height), 24 * scale, accuracy: 1)
-    }
-  }
-
-  func testDissolveKeepsTheOldDesktopCenteredAndTheNewCornersVisible() async throws {
-    let width = 48
-    let height = 32
-    let count = width * height
-    var target = [UInt8](repeating: 0, count: count)
-    let corners = [0, width - 1, count - width, count - 1]
-    for (index, pixel) in corners.enumerated() { target[pixel] = UInt8(80 + index * 48) }
-    let fit = SIMD4<Float>(0.25, 0, 0.5, 1)
-    for opacity: Float in [0.875, 0.5, 0.125, 0] {
-      let image = try await magnify(
-        target, width: width, height: height, scale: 1,
-        previous: (Array(repeating: 240, count: count), fit, opacity))
-      let row = image.pixels[(count / 2)..<(count / 2 + width)]
-      for (x, value) in row.enumerated() {
-        if (12..<36).contains(x) {
-          XCTAssertEqual(Float(value), 240 * opacity, accuracy: 1)
-        } else {
-          XCTAssertLessThanOrEqual(Float(value), 70 * opacity + 1)
-        }
-      }
-      for pixel in corners {
-        let backdrop: Float = 240 * 0.28 / (1 + 0.5 - 1 / Float(width))
-        let expected = Float(target[pixel]) * (1 - opacity) + backdrop * opacity
-        XCTAssertEqual(Float(image.pixels[pixel]), expected, accuracy: 1)
-      }
-    }
-  }
-
   /// GPU time covers the desktop draw. CPU setup and pixel readback are outside that interval.
   private func magnify(
-    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1),
-    previous: (pixels: [UInt8], fit: SIMD4<Float>, opacity: Float)? = nil
+    _ samples: [UInt8], width: Int, height: Int, scale: Int, rect: SIMD4<Float> = SIMD4(0, 0, 1, 1)
   ) async throws
     -> (pixels: [UInt8], gpuMilliseconds: Double)
   {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
     let library = try XCTUnwrap(device.makeDefaultLibrary())
-    let descriptor = MTLRenderPipelineDescriptor()
-    descriptor.vertexFunction = library.makeFunction(name: "desktopVertex")
-    descriptor.fragmentFunction = library.makeFunction(
-      name: previous == nil ? "desktopFragment" : "desktopDissolve")
-    descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
-    let pipeline = try await device.makeRenderPipelineState(descriptor: descriptor)
+    let pipelines = try DesktopDraw.Pipelines(
+      device: device, library: library, pixelFormat: .rgba8Unorm)
     func texture(_ scale: Int, usage: MTLTextureUsage) throws -> any MTLTexture {
       let d = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .rgba8Unorm, width: width * scale, height: height * scale, mipmapped: false)
@@ -261,33 +210,17 @@ final class RenderingTests: XCTestCase {
       d.storageMode = .shared
       return try XCTUnwrap(device.makeTexture(descriptor: d))
     }
-    func upload(_ pixels: [UInt8]) throws -> any MTLTexture {
-      let source = try texture(1, usage: .shaderRead)
-      let rgba: [UInt8] = pixels.flatMap { [$0, $0, $0, 255] }
-      try rgba.withUnsafeBytes { data in
-        let bytes = try XCTUnwrap(data.baseAddress)
-        source.replace(
-          region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
-          withBytes: bytes, bytesPerRow: width * 4)
-      }
-      return source
-    }
-    let source = try upload(samples)
-    let outgoing = try previous.map {
-      DesktopDraw.Outgoing(texture: try upload($0.pixels), fit: $0.fit, opacity: $0.opacity)
-    }
+    let source = try texture(1, usage: .shaderRead)
+    let rgba: [UInt8] = samples.flatMap { [$0, $0, $0, 255] }
+    source.replace(
+      region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: rgba,
+      bytesPerRow: width * 4)
     let result = try texture(scale, usage: .renderTarget)
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = result
-    pass.colorAttachments[0].storeAction = .store
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let buffer = try XCTUnwrap(queue.makeCommandBuffer())
-    let encoder = try XCTUnwrap(buffer.makeRenderCommandEncoder(descriptor: pass))
-    let frame = DesktopTransition.Frame(layout: Viewport(), rect: rect)
-    DesktopDraw(queue: queue, pipeline: pipeline, texture: source, frame: frame, outgoing: outgoing)
-      .encode(
-        into: encoder)
-    encoder.endEncoding()
+    XCTAssertTrue(
+      DesktopDraw(queue: queue, pipelines: pipelines, content: .desktop(source, rect: rect))
+        .encode(into: buffer, target: result))
     buffer.commit()
     await buffer.completed()
     XCTAssertEqual(buffer.status, .completed)

@@ -75,15 +75,173 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     return desktopColor(input.uv, desktop);
 }
 
-// The new mode already covers the drawable. Only the outgoing image needs
-// a fit transform. Neither coordinate system changes during the dissolve.
+// The Mac answers a resize after more than a second. Until then the last
+// desktop stands in for the new layout. macOS keeps windows at their size and
+// distance from the top left corner, status items at the right edge, and the
+// Dock centered at the bottom. All lengths are Mac points.
+struct Reflow {
+    float2 source;
+    float2 target;
+};
+
+// Boundaries of the parts that move independently, measured from the picture.
+struct Seams {
+    float menu;    // Height of the menu bar.
+    float status;  // Left edge of the status items, or the source width.
+    float dock;    // Height of the strip at the bottom edge, or zero.
+    float4 backdrop;  // Color of the right edge, beside the windows.
+};
+
+constant uint menuRows = 40;
+constant uint dockRows = 112;
+constant uint maximumColumns = 4096;
+
+static float lightness(texture2d<float> desktop, float2 point, float2 size) {
+    constexpr sampler sampling(filter::linear, address::clamp_to_edge);
+    return dot(desktop.sample(sampling, point / size, level(0)).rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+// The detail along each candidate cut: rows below the top edge, rows above the
+// bottom edge, then columns of the menu bar. Only the right half of the menu
+// bar moves, and one clipped icon there would show.
+kernel void profileDesktop(texture2d<float> desktop [[texture(0)]],
+                           device float *detail [[buffer(0)]],
+                           constant Reflow &reflow [[buffer(1)]],
+                           uint line [[thread_position_in_grid]]) {
+    float2 size = reflow.source;
+    float sum = 0;
+    if (line < menuRows + dockRows) {
+        bool menu = line < menuRows;
+        float y = menu ? line + 0.5 : size.y - (line - menuRows) - 0.5;
+        float peak = 0;
+        constexpr int samples = 400;
+        // Compare consecutive samples. No edge can fall between them.
+        float start = menu ? 0.5 : 0.0;
+        float previous = lightness(desktop, float2(start * size.x + 0.5, y), size);
+        for (int i = 1; i <= samples; i++) {
+            float x = mix(start, 1.0, float(i) / samples) * size.x - 0.5;
+            float next = lightness(desktop, float2(x, y), size);
+            float step = abs(next - previous);
+            sum += step;
+            peak = max(peak, step);
+            previous = next;
+        }
+        detail[line] = menu ? peak : sum / samples;
+        return;
+    }
+    float x = line - menuRows - dockRows + 0.5;
+    if (x >= size.x) return;
+    for (float y = 4.5; y < 21; y++) {
+        sum = max(sum, abs(lightness(desktop, float2(x + 1, y), size) - lightness(desktop, float2(x, y), size)));
+    }
+    detail[line] = sum;
+}
+
+// Cut where the picture is flat, so that moving or repeating the line beside
+// the cut leaves no mark. Leave a part in place if every cut would show.
+kernel void findSeams(texture2d<float> desktop [[texture(0)]],
+                      device const float *detail [[buffer(0)]],
+                      device Seams &seams [[buffer(1)]],
+                      constant Reflow &reflow [[buffer(2)]]) {
+    constexpr float flat = 0.012;
+    constexpr float edge = 0.04;
+    constexpr sampler sampling(filter::linear, address::clamp_to_edge);
+    constexpr int samples = 32;
+    float3 backdrop = 0;
+    for (int i = 0; i < samples; i++) {
+        float2 point = float2(1 - 3 / reflow.source.x, mix(0.4, 0.9, (i + 0.5) / samples));
+        backdrop += desktop.sample(sampling, point, level(0)).rgb / samples;
+    }
+    seams = {0, reflow.source.x, 0, float4(backdrop, 1)};
+    if (reflow.source.y < 2 * (menuRows + dockRows)) return;
+
+    uint row = 22;
+    for (uint y = row; y < menuRows; y++) if (detail[y] < detail[row]) row = y;
+    device const float *columns = detail + menuRows + dockRows;
+    uint width = min(uint(reflow.source.x), maximumColumns);
+    // The widest gap separates the menus from the status items. In a crowded
+    // menu bar several gaps match. The status items take about a third of it.
+    uint widest = 0, split = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        uint start = 0;
+        for (uint x = 0; x < width; x++) {
+            if (columns[x] < edge) continue;
+            uint gap = x - start;
+            if (start > 0 && pass == 0) widest = max(widest, gap);
+            if (start > 0 && pass == 1 && gap >= 20 && gap * 6 >= widest * 5) {
+                float middle = start + gap / 2;
+                float typical = width * 0.65;
+                if (split == 0 || abs(middle - typical) < abs(split - typical)) split = uint(middle);
+            }
+            start = x + 1;
+        }
+    }
+    if (detail[row] < edge && split > 0) {
+        seams.menu = row + 0.5;
+        seams.status = split;
+    }
+
+    device const float *rows = detail + menuRows;
+    uint best = 30;
+    for (uint y = best; y < dockRows; y++) if (rows[y] < rows[best]) best = y;
+    if (rows[best] >= flat) return;
+    for (uint y = 30; y < best; y++) {
+        if (rows[y] <= rows[best] + 0.001) { best = y; break; }
+    }
+    seams.dock = best + 0.5;
+}
+
+// The last desktop arranged for the new resolution, at the same scale.
+static float4 reflowedColor(float2 point, texture2d<float> desktop,
+                            constant Reflow &reflow, constant Seams &seams) {
+    float growth = reflow.target.x - reflow.source.x;
+    float fit = min(1.0, reflow.target.x / reflow.source.x);
+    // A window can end just short of the display. Continue from inside it.
+    float2 inside = reflow.source - float2(reflow.target.x > reflow.source.x ? 6 : 1, 1);
+    float2 from = point;
+    if (point.y < seams.menu) {
+        from.x = point.x >= seams.status + growth ? point.x - growth : min(point.x, seams.status);
+    } else if (point.y >= reflow.target.y - seams.dock * fit) {
+        // macOS shrinks a wide Dock to a narrower display.
+        from = float2(0.5, 1) * reflow.source + (point - float2(0.5, 1) * reflow.target) / fit;
+    } else {
+        inside.y -= seams.dock;
+    }
+    float2 edge = clamp(from, float2(1), inside);
+    float4 sharp = desktopColor(edge / reflow.source, desktop);
+    float2 beyond = max(abs(from - edge) - 1, 0.0);
+    if (all(beyond <= 0)) return sharp;
+
+    // Continue the colors at the edge, softer with distance.
+    constexpr sampler sampling(filter::linear, address::clamp_to_edge);
+    float2 spread = min(beyond.yx * 0.05, 4.0);
+    float3 sum = 0;
+    float total = 0;
+    for (int i = -8; i <= 8; i++) {
+        float weight = exp(-float(i * i) / 24.0);
+        float2 tap = clamp(edge + spread * float(i) * 0.5, float2(1), inside);
+        sum += desktop.sample(sampling, tap / reflow.source, level(0)).rgb * weight;
+        total += weight;
+    }
+    return float4(sum / total, 1);
+}
+
+fragment float4 desktopReflow(Vertex input [[stage_in]],
+                              texture2d<float> previous [[texture(1)]],
+                              constant Reflow &reflow [[buffer(0)]],
+                              constant Seams &seams [[buffer(1)]]) {
+    return reflowedColor(input.uv * reflow.target, previous, reflow, seams);
+}
+
+// Both pictures describe the same layout. Only opacity changes.
 fragment float4 desktopDissolve(Vertex input [[stage_in]],
                                 texture2d<float> desktop [[texture(0)]],
                                 texture2d<float> previous [[texture(1)]],
-                                constant float4 &fit [[buffer(0)]],
-                                constant float &opacity [[buffer(1)]]) {
-    float2 prior = (input.uv - fit.xy) / fit.zw;
-    return mix(desktopColor(input.uv, desktop), desktopColor(prior, previous), opacity);
+                                constant Reflow &reflow [[buffer(0)]],
+                                constant Seams &seams [[buffer(1)]],
+                                constant float &opacity [[buffer(2)]]) {
+    return mix(desktopColor(input.uv, desktop),
+               reflowedColor(input.uv * reflow.target, previous, reflow, seams), opacity);
 }
 
 // Measurement of the Mac click fixture, in remote desktop coordinates.

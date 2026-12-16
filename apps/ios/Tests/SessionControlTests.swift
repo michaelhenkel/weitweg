@@ -501,11 +501,11 @@ final class SessionControlTests: XCTestCase {
 }
 
 @MainActor
-private final class DisplayHost: DesktopDisplayHost {
+final class DisplayHost: DesktopDisplayHost {
   var displayActivity = DisplayActivity.connected
   let viewerVisible = true
   let usesMacMedia = false
-  var renderer: DesktopRenderer? { nil }
+  weak var renderer: DesktopRenderer?
   var commands: [Command] = []
   func write(_ command: Command) -> Bool {
     commands.append(command)

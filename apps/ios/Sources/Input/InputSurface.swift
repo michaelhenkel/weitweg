@@ -151,7 +151,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     }
     if recognizer !== toggleControlsTap, renderer?.presentedViewport == nil { return false }
     if recognizer !== toggleControlsTap, !relative, let renderer,
-      !renderer.inputViewport.desktopRect.contains(recognizer.location(in: self))
+      !renderer.inputViewport.acceptsTouch(at: recognizer.location(in: self))
     {
       return false
     }

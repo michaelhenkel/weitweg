@@ -116,6 +116,9 @@ struct DesktopModeHistory: Codable, Equatable {
 enum DesktopScale: Equatable {
   case resizing
   case retaining
+  /// The last picture, pinned to the top left corner at the size its windows
+  /// will have in the layout the Mac is preparing.
+  case reflowing(DesktopReflow)
   case local(CGFloat)
   case matching(pixelsPerPoint: CGFloat)
 }
@@ -125,7 +128,6 @@ struct Viewport: Equatable {
   var remoteSize = CGSize(width: 1, height: 1)
   var viewSize = CGSize(width: 1, height: 1)
   private(set) var zoom: CGFloat = 1
-  private(set) var presentationScale: CGFloat = 1
   private(set) var center = CGPoint(x: 0.5, y: 0.5)
 
   private(set) var displayScale = DesktopScale.local(1)
@@ -145,20 +147,36 @@ struct Viewport: Equatable {
     let fill = max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
     switch displayScale {
     case .retaining:
-      let fit = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
-      return fit * zoom * presentationScale
+      return min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height) * zoom
+    case .reflowing(let reflow):
+      return reflow.pointScale * reflow.source.width / remoteSize.width
     case .resizing: return fill * zoom
     case .local(let factor): return fill * factor * zoom
     case .matching(let density): return max(fill, 1 / density) * zoom
     }
   }
 
-  /// The system compositor can change the visible pane without changing the Mac's mode.
-  func fitted(in pane: CGSize, scale: CGFloat = 1) -> Viewport {
-    var copy = self
-    copy.presentationScale = scale
-    copy.resize(view: pane, remote: remoteSize, displayScale: .retaining)
-    return copy
+  var reflow: DesktopReflow? {
+    if case .reflowing(let reflow) = displayScale { return reflow }
+    return nil
+  }
+
+  /// Mac points across the layer that shows this picture.
+  func span(of desktop: CGSize) -> CGFloat {
+    if let reflow { return reflow.target.width }
+    if drawsFullSource { return desktop.width }
+    return viewSize.width / pointScale * desktop.width / remoteSize.width
+  }
+
+  /// Where a touch still reaches the control under the finger. During a reflow
+  /// the status items and the Dock are drawn ahead of the Mac's own layout.
+  func acceptsTouch(at point: CGPoint) -> Bool {
+    guard let reflow else { return desktopRect.contains(point) }
+    let menuBar = reflow.source.width == reflow.target.width ? 0 : 40 * reflow.pointScale
+    let dock = 112 * reflow.pointScale
+    let windows = CGRect(
+      x: 0, y: menuBar, width: viewSize.width, height: max(0, viewSize.height - menuBar - dock))
+    return windows.intersection(desktopRect).contains(point)
   }
 
   /// Keep every corner accessible until the Mac supplies the new layout.
@@ -173,7 +191,6 @@ struct Viewport: Equatable {
     guard size != viewSize, size.width > 0, size.height > 0 else { return self }
     var copy = self
     if drawsFullSource || displayScale == .retaining {
-      copy.presentationScale = 1
       copy.resize(
         view: size, remote: remoteSize,
         displayScale: Self.reflowScale(view: size, source: remoteSize))
@@ -210,7 +227,7 @@ struct Viewport: Equatable {
   mutating func magnify(
     by factor: CGFloat, at anchor: CGPoint, movingTo destination: CGPoint? = nil
   ) {
-    guard factor.isFinite, factor > 0 else { return }
+    guard factor.isFinite, factor > 0, reflow == nil else { return }
     let previousScale = pointScale
     let destination = destination ?? anchor
     zoom = min(max(zoom * factor, 1), 8)
@@ -227,6 +244,7 @@ struct Viewport: Equatable {
   }
 
   mutating func pan(by translation: CGPoint) {
+    guard reflow == nil else { return }
     center.x -= translation.x / (remoteSize.width * pointScale)
     center.y -= translation.y / (remoteSize.height * pointScale)
     constrain()
@@ -245,6 +263,12 @@ struct Viewport: Equatable {
     let visibleY = min(1, viewSize.height / (remoteSize.height * pointScale)) / 2
     if displayScale == .retaining && zoom == 1 {
       center = CGPoint(x: 0.5, y: 0.5)
+      return
+    }
+    if reflow != nil {
+      center = CGPoint(
+        x: viewSize.width / (2 * remoteSize.width * pointScale),
+        y: viewSize.height / (2 * remoteSize.height * pointScale))
       return
     }
     if drawsFullSource {
@@ -282,7 +306,7 @@ struct DesktopPointer {
 /// Keep layout and network commits separate until UIKit supplies a coherent pane.
 /// Only the most recent coordinator can release a superseded transition.
 struct CanvasTransition {
-  private(set) var active: UUID?
+  private var active: UUID?
   private var destinationBounds: CGSize?
   private var coverActive: Bool?
   private var retiringScreen = false

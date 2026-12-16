@@ -2,28 +2,6 @@ import GameController
 import MetalKit
 import SwiftUI
 
-extension UIInterfaceOrientation {
-  private var quarterTurns: Int? {
-    switch self {
-    case .portrait: 0
-    case .landscapeRight: 1
-    case .portraitUpsideDown: 2
-    case .landscapeLeft: 3
-    default: nil
-    }
-  }
-
-  func rotation(to destination: UIInterfaceOrientation) -> CGAffineTransform {
-    guard let from = quarterTurns, let to = destination.quarterTurns else { return .identity }
-    switch (to - from + 4) % 4 {
-    case 1: return CGAffineTransform(rotationAngle: .pi / 2)
-    case 2: return CGAffineTransform(rotationAngle: .pi)
-    case 3: return CGAffineTransform(rotationAngle: -.pi / 2)
-    default: return .identity
-    }
-  }
-}
-
 struct CanvasConfiguration: Equatable {
   let rendering: Bool
   let connected: Bool
@@ -78,7 +56,7 @@ final class CanvasController: UIViewController {
   override func viewWillTransition(
     to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator
   ) {
-    let transition = canvas.beginTransition(to: size, transform: coordinator.targetTransform)
+    let transition = canvas.beginTransition(to: size)
     super.viewWillTransition(to: size, with: coordinator)
     let registered = coordinator.animate(
       alongsideTransition: { [weak canvas] _ in
@@ -102,7 +80,6 @@ final class CanvasContainer: UIView {
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
-  private var lastLayout: (size: CGSize, orientation: UIInterfaceOrientation)?
   private let session: SessionModel
   private var configuration: CanvasConfiguration
   private var renderer: DesktopRenderer?
@@ -203,8 +180,6 @@ final class CanvasContainer: UIView {
     // Folding can move this canvas between windows mid-transition. Keep the
     // coordinator and the last confirmed keyboard until the new layout arrives.
     if window == nil {
-      lastLayout = nil
-      desktop.rotation = nil
       transition.detach()
       keyboardAnimation = nil
     }
@@ -215,18 +190,8 @@ final class CanvasContainer: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     let division = reservedRegions(kind: .division).first?.frame
-    guard let scene = window?.windowScene, transition.hasDestination,
-      CanvasLayout.accepts(division, in: bounds)
+    guard window != nil, transition.hasDestination, CanvasLayout.accepts(division, in: bounds)
     else { return }
-    // A hosted controller can receive an identity transform even when its
-    // scene turns. Compare only layouts admitted by the same window.
-    let orientation = scene.effectiveGeometry.interfaceOrientation
-    if let id = transition.active, desktop.rotation == nil, let lastLayout {
-      desktop.rotation = DesktopRotation(
-        id: id, from: lastLayout.size, to: bounds.size,
-        transform: lastLayout.orientation.rotation(to: orientation))
-    }
-    if orientation != .unknown, !bounds.isEmpty { lastLayout = (bounds.size, orientation) }
     let regions = CanvasLayout.regions(in: bounds, division: division)
     let lower = regions.trackpad.flatMap { $0.minY >= regions.desktop.maxY ? $0 : nil }
     if lower != nil, configuration.connected {
@@ -254,7 +219,6 @@ final class CanvasContainer: UIView {
     let ready = transition.canCommit(
       keyboardExpected: keyboardExpected, keyboardConstrained: keyboardConstrained,
       guide: guide, bounds: bounds, window: window.map { convert($0.bounds, from: $0) })
-    if desktop.rotation != nil { desktop.targetPane = upper }
     update(size: upper.size, keyboardConstrained: keyboardConstrained, previewOnly: !ready)
     placeDesktop(in: upper, showArrows: showArrows)
   }
@@ -280,7 +244,6 @@ final class CanvasContainer: UIView {
       self.desktop.frame = frame
       self.input.frame = frame
       // Commit both bounds in the same UIKit transaction, including a reversal.
-      if self.desktop.rotation != nil { self.desktop.setNeedsLayout() }
       self.desktop.layoutIfNeeded()
     }
     guard frame != desktop.frame, frame.width == desktop.frame.width,
@@ -304,14 +267,10 @@ final class CanvasContainer: UIView {
     return CGRect(origin: pane.origin, size: CGSize(width: pane.width, height: height))
   }
 
-  func beginTransition(to size: CGSize, transform: CGAffineTransform) -> UUID {
+  func beginTransition(to size: CGSize) -> UUID {
     keyboardAnimation = nil
     session.display.beginLayoutChange()
-    let id = transition.begin(to: size)
-    desktop.targetPane = nil
-    desktop.rotation = DesktopRotation(id: id, from: bounds.size, to: size, transform: transform)
-    desktop.setNeedsLayout()
-    return id
+    return transition.begin(to: size)
   }
 
   func layoutDestination(_ id: UUID) {
@@ -321,7 +280,6 @@ final class CanvasContainer: UIView {
   }
 
   func finishTransition(_ id: UUID) {
-    if desktop.rotation?.id == id { desktop.rotation = nil }
     transition.finish(id)
     setNeedsLayout()
   }

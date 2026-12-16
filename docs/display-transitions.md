@@ -1,60 +1,91 @@
 # Display transitions on iPhone Duo
 
-## Local motion while the Mac changes mode
+## The next layout while the Mac changes mode
 
-UIKit supplies the destination bounds. A SwiftUI host can pass an identity
-transform to a rotating child controller. In that case Weitweg uses the turn
-between the last accepted and destination interface orientations in the same
-window. A keyboard change with no turn keeps its own spring. Weitweg reads
-the current pane from the presentation layer and takes the destination pane
-from the keyboard guide and the hinge layout. The desktop and input surface
-move in one transaction. A new rotation replaces the previous one. Completion
-of an older transition cannot clear the new one.
+macOS needs between one and two seconds to deliver pixels in a new mode. The
+client cannot shorten that. It does know both desktops as soon as UIKit
+supplies the destination pane: the picture on screen and the mode it is about
+to request.
 
-The Mac picture has one scale for both axes. First fit its four corners in the
-pane. For each angle also project the rectangle into the physical display,
-accounting for a pane above the keyboard or beside the hinge. For width W,
-height H and angle θ, the horizontal span is |W cos θ| + |H sin θ|. The
-vertical span is |H cos θ| + |W sin θ|. The tighter fit wins. Core Animation
-samples the resulting Metal layer bounds using the window animation's timing
-curve. Sampling the model in half-degree steps approximates the continuous
-path between samples. The app does not receive per-refresh measurements of
-the physical display angle.
+Both layouts use the same number of UIKit points per Mac point in most turns.
+macOS keeps windows at their size and distance from the top left corner. The
+last picture therefore already shows most of the next layout in the right
+place. Weitweg uses this in four steps.
 
-For keyboard changes, the Metal layer copies the pane's bounds animation,
-including the system spring. The renderer accounts for any padding in the
-drawable before applying aspect fit. It keeps the previous drawable's extent
-when the pane returns to the original desktop before a reply. Pointer input
-reads the moving layout. The arrow keys enter from the desktop's lower edge.
+1. The layer with the last picture stays on screen, pinned to the top left
+   corner at its size. The UIKit animation of the window or keyboard moves
+   the edges of the pane around it.
+2. A second Metal layer behind it has the proportions of the requested mode.
+   Metal draws the expected layout there from the last picture. Windows stay
+   in place. The status items keep their distance from the right edge and the
+   Dock its center at the bottom. A Dock wider than the new display shrinks
+   with it. Uncovered space continues the colors at the edge of the picture.
+3. When the second layer reaches the display, the first fades over 250 ms
+   where the two overlap. The rest stays until the pane has moved past it.
+4. The Mac's picture arrives on the same layer. Metal dissolves from the
+   expected layout to the real one over 200 ms. No geometry changes.
 
-Only the confirmed destination can trigger a remote resize. The system turn
-or keyboard spring controls geometry. When it ends, the last accepted desktop
-stays centered at the largest scale that fits all four corners. If its aspect
-differs from the pane, Metal shades the uncovered area. Elapsed time waiting
-for Screen Sharing never changes the desktop's position or magnification.
+A compute pass finds the parts that move. It measures the detail in each row
+near the top and bottom edges and in each column of the menu bar, then cuts
+where the picture is flat. If no row is flat, that part stays where it was.
+The pass runs once for each change of layout. It also supplies a color for
+corners of the pane that neither layer covers.
 
-The first matching picture uses the full destination rectangle immediately.
-For a late reply, Metal fades out the centered previous texture over 100 ms.
-The two rectangles stay fixed. The renderer excludes the previous texture
-from recycling until the fade ends. New input, a new pane, local zoom,
-Reduce Motion or detachment cancels the fade. Direct touches use the newly
-presented layout. Redrawing for opacity does not advance the media clock.
-The Mac controls when a new picture arrives and where its windows move.
+A pane above the keyboard can be too short for 600 Mac points at the saved
+zoom. Mac points then change size. Both layers share one parent view, and its
+scale joins the keyboard animation. If the pane changes again before a reply,
+the latest layout gets its own layer. At most two earlier layers remain.
 
-### Corner drift regression
+Touch uses the transform of the last picture. It is ignored over the menu bar
+when the width changes, over the Dock, and beyond the edge of the last picture.
+Those places show controls that the Mac has not moved yet. A pinched desktop
+keeps its own position. A server that cannot resize, or a Mac that declines,
+leaves the whole last desktop fitted in the pane.
 
-In a recording of the previous build, the portrait desktop moved left after
-the rotation had finished. The first landscape picture at 0.783 s appeared
-in the upper left with its right edge clipped. Its menu bar reached the full
-width about 240 ms later. The old test rewarded movement during the wait,
-so it counted the drift as a success.
+The expected layout is an estimate. A window that macOS has to shrink, text
+that wraps differently and content the last picture did not include appear
+with the Mac's own picture.
 
-The new checks assert centering, fit and a full first destination rectangle.
-The GPU tests check four distinct corner values while opacity changes.
-An offline check on the Mac used two recorded desktop frames in both orders.
-Across 13 samples per direction the largest difference from the fixed
-rectangle blend was one 8-bit channel level. This checks shader output only.
-It does not measure network latency or the phone's compositor.
+### Checks of the current build
+
+The unfolded layouts were checked with geometry tests and with an offline
+Metal render of two recorded desktops. The app ran on the cover display of the
+Duo simulator with a scripted Mac. That test double replies 1.5 s after a
+request and draws a menu bar, a window and a Dock for the requested size.
+Times start when the test triggers the change and come from Metal completion.
+
+| Change | Expected layout (ms) | Scripted Mac's picture (ms) |
+| --- | ---: | ---: |
+| Portrait to landscape | 398 | 1,883 |
+| Landscape to portrait | 148 | 1,644 |
+| Keyboard opens | 686 | 2,628 |
+| Keyboard closes | 66 | 1,603 |
+
+The first keyboard of a process includes the time UIKit takes to load it. The
+recordings show one scale and one position for the window from the start of
+each change through the scripted reply. They do not measure a physical turn,
+a live Mac or the refresh rate of the panel.
+
+### How to verify a transition
+
+- Run `DesktopReflowTests` and `RenderingTests` for the geometry, input, GPU
+  pixel and interruption checks.
+- In WeitwegLive, `CanvasMotionTests` turns the interface, opens and closes
+  the system keyboard, and reverses before a reply. It needs no Mac. Record
+  the simulator display and check the encoded frames. A presentation callback
+  cannot detect a layer that moves or an uncovered corner.
+- `MacSessionTests` reports the first matching pane, first target picture and
+  settled viewport on a saved Mac. It resizes that Mac's display.
+- In WeitwegInteraction, run `testKeyboardReturnsToTheOriginalDesktop`.
+  For physical rotation, enable `REMOTE_TEST_ROTATION` and run
+  `testRotationAndKeyboardReturnToTheOriginalDesktop` or
+  `testMagnifiedRotationAndKeyboardReturnToTheOriginalDesktop` at 400%. Turn at each
+  `DUO_TURN` prompt. Keep recordings private.
+
+## Earlier designs
+
+The following sections record builds that fitted the last desktop inside the
+pane until the Mac replied.
 
 ### Live rotation trace
 
@@ -83,23 +114,6 @@ the opening of the new desktop. Neither count is a video frame rate.
 These measurements cover one round trip before the drift correction. They
 exclude the interval before the first matching pane. The counts include
 unwanted movement and are unsuitable as a quality metric.
-
-### How to verify a transition
-
-- Run `DesktopTransitionTests` and `RenderingTests` for the geometry, input
-  and GPU pixel checks. The animated pane test reverses before the first
-  destination and receives no replacement desktop.
-- In WeitwegLive, `CanvasMotionTests` exercises the system keyboard with a
-  single test pattern. Set `REMOTE_TEST_ROTATION=1` for its quarter-turn
-  case. Turn the simulator at `DUO_TURN ready`. `MacSessionTests` reports the first matching pane,
-  first target picture and settled viewport separately on a saved Mac.
-- In WeitwegInteraction, run `testKeyboardReturnsToTheOriginalDesktop`.
-  For physical rotation, enable `REMOTE_TEST_ROTATION` and run
-  `testRotationAndKeyboardReturnToTheOriginalDesktop` or
-  `testMagnifiedRotationAndKeyboardReturnToTheOriginalDesktop` at 400%. Turn at each
-  `DUO_TURN` prompt. Keep the XCTest screen recording and check the encoded
-  frames around both ends of the keyboard animation. A presentation callback
-  alone cannot detect a second layer transform. Keep recordings private.
 
 ### Compositor check with a stationary test image
 

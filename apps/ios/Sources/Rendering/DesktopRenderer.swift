@@ -6,10 +6,11 @@ import OSLog
 final class DesktopRenderer: NSObject {
   let device: any MTLDevice
   private let queue: any MTLCommandQueue
-  private let pipeline: any MTLRenderPipelineState
-  private let dissolvePipeline: any MTLRenderPipelineState
-  private var outgoing: (texture: any MTLTexture, dissolve: DesktopTransition.Dissolve)?
-  private var followingBounds = false
+  private let pipelines: DesktopDraw.Pipelines
+  /// The last desktop stands in for the next one, then dissolves into it.
+  private var standIn: ReflowPicture?
+  private var dissolve: ReflowDissolve?
+  private var presentedReflow: Viewport?
   private let converter: VideoTextureConverter
   private var uploader: FramebufferUploader
   private var texture: (any MTLTexture)?
@@ -27,17 +28,21 @@ final class DesktopRenderer: NSObject {
   var permitsVideo: ((CGSize) -> Bool)?
   var awaitingNewModePicture: Bool { video.awaitingNewMode }
   var layoutPresented: ((Viewport, TimeInterval) -> Void)?
+  /// Reports a stand-in for the next layout. Its pixels are not from the Mac.
+  var reflowPresented: ((Viewport, TimeInterval) -> Void)?
   private(set) var presentedViewport: Viewport?
   private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Display")
   private var decodedSize: CGSize?
   private var lastPresentationTime: TimeInterval = 0
-  private var presentedDuringMotion = false
   var inputViewport: Viewport {
-    if let live = view?.motionLayout(for: viewport) { return live }
-    if presentedDuringMotion, let presentedViewport { return presentedViewport }
+    if viewport.reflow != nil { return viewport }
+    if let presentedReflow { return presentedReflow }
     return (presentedViewport ?? viewport).projected(to: viewport.viewSize)
   }
+  /// A pinched desktop keeps its own position. Without a picture there is
+  /// nothing to arrange.
+  var canReflow: Bool { texture != nil && presentedViewport != nil && viewport.zoom == 1 }
   weak var mediaClock: MacMediaClock?
   private var displayedPlayback: Playback?
   private var lastConfirmedPicture: UInt64 = 0
@@ -64,12 +69,9 @@ final class DesktopRenderer: NSObject {
   var viewport = Viewport() {
     didSet {
       guard viewport != oldValue else { return }
-      if viewport.viewSize != oldValue.viewSize || viewport.zoom != 1 {
-        outgoing = nil
-      }
-      view?.remoteSize = viewport.remoteSize
+      updateReflow(from: oldValue)
       view?.retaining = viewport.displayScale == .retaining
-      view?.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
+      view?.fullSourceSize = layerSource
       revision &+= 1
       redraw()
     }
@@ -80,18 +82,12 @@ final class DesktopRenderer: NSObject {
       let library = device.makeDefaultLibrary(),
       let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
     else { throw RenderError.unavailable }
-    let descriptor = MTLRenderPipelineDescriptor()
-    descriptor.vertexFunction = library.makeFunction(name: "desktopVertex")
-    descriptor.fragmentFunction = library.makeFunction(name: "desktopFragment")
-    descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
     self.device = device
     self.converter = try VideoTextureConverter(
       queue: queue, colorSpace: colorSpace, library: library)
     self.queue = queue
     self.uploader = FramebufferUploader(queue: queue)
-    self.pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-    descriptor.fragmentFunction = library.makeFunction(name: "desktopDissolve")
-    self.dissolvePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    self.pipelines = try DesktopDraw.Pipelines(device: device, library: library)
     super.init()
     attach(to: view)
   }
@@ -99,7 +95,6 @@ final class DesktopRenderer: NSObject {
   /// UIKit can replace the presentation view during a fold. Keep the queue,
   /// texture and viewport together while moving to the new drawable layer.
   func attach(to view: DesktopSurface) {
-    endTransition()
     self.view?.setDisplayActive(false)
     self.view?.displayUpdate = nil
     drawing.startGeneration()
@@ -107,13 +102,62 @@ final class DesktopRenderer: NSObject {
     let previous = self.view
     self.view = view
     view.displayUpdate = { [weak self] update in self?.display(update) }
-    view.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
+    view.fullSourceSize = layerSource
     view.installDrawableLayer(device: device, retaining: previous)
-    view.remoteSize = viewport.remoteSize
     view.retaining = viewport.displayScale == .retaining
     view.isOpaque = true
     view.accessibilityLabel = String(localized: "Remote desktop")
     redraw()
+  }
+
+  /// The desktop whose proportions the drawable takes, when it holds all of one.
+  private var layerSource: CGSize? {
+    if let reflow = viewport.reflow { return reflow.target }
+    return viewport.drawsFullSource ? viewport.remoteSize : nil
+  }
+
+  private func updateReflow(from old: Viewport) {
+    let previous = old.reflow
+    guard viewport.reflow != previous else {
+      if viewport.viewSize != old.viewSize || viewport.zoom != 1 { dissolve = nil }
+      return
+    }
+    dissolve = previous.flatMap { reflow in
+      // The Mac's picture fills the layer that held its stand-in.
+      guard viewport.reflow == nil, reflow.isDelivered(by: viewport.remoteSize) else { return nil }
+      return standIn.map { ReflowDissolve(from: $0) }
+    }
+    if let reflow = viewport.reflow {
+      standIn = texture.flatMap { ReflowPicture(texture: $0, reflow: reflow) }
+      findSeams()
+    } else {
+      standIn = nil
+      if dissolve != nil { return }
+    }
+    // An interrupted reflow can also return to the desktop it started from.
+    guard let source = viewport.reflow?.source ?? previous?.source else { return }
+    view?.beginReflow(spanning: viewport.span(of: source), over: old.span(of: source))
+    drawing.startGeneration()
+  }
+
+  /// The search precedes the first draw of the stand-in on the same queue.
+  private func findSeams() {
+    guard let standIn, let command = queue.makeCommandBuffer() else { return }
+    pipelines.seams.encode(standIn, into: command)
+    let reflow = standIn.reflow
+    command.addCompletedHandler { [weak self] result in
+      guard result.status == .completed else { return }
+      Task { @MainActor in
+        guard let self, let current = self.standIn, current.reflow == reflow else { return }
+        self.view?.extendBackdrop(current.foundSeams.backdrop)
+      }
+    }
+    command.commit()
+  }
+
+  private func finishReflow() {
+    dissolve = nil
+    view?.finishReflow()
   }
 
   /// A Retina switch can change the Mac layout without changing the pixel extent.
@@ -130,14 +174,14 @@ final class DesktopRenderer: NSObject {
 
   func setActive(_ active: Bool) {
     canvasActive = active
-    if !active { endTransition() }
+    if !active { finishReflow() }
     updateDisplayLink()
   }
 
   func setViewerVisible(_ visible: Bool) {
     guard viewerVisible != visible else { return }
     viewerVisible = visible
-    if !visible { endTransition() }
+    if !visible { finishReflow() }
     #if REMOTE_MEASUREMENT
       if visible {
         resumeCount += 1
@@ -150,23 +194,26 @@ final class DesktopRenderer: NSObject {
   }
 
   func prioritizeRemoteInput() {
-    if outgoing != nil {
-      outgoing = nil
-      redraw()
-    }
     interactiveUntil = CACurrentMediaTime() + 0.25
     video.prioritizeInput(until: interactiveUntil)
     updateDisplayLink()
   }
 
   func clear() {
-    endTransition()
     // A different authenticated session must never inherit the previous desktop.
     if hasContent || presentedViewport != nil { view?.installDrawableLayer(device: device) }
     decodedSize = nil
     presentedViewport = nil
+    presentedReflow = nil
     lastPresentationTime = 0
+    texture = nil
+    if viewport.reflow != nil {
+      viewport.resize(
+        view: viewport.viewSize, remote: viewport.remoteSize, displayScale: .retaining)
+    }
     viewport.fit()
+    standIn = nil
+    dissolve = nil
     frameRate.reset()
     frameReceived = nil
     displayedPlayback = nil
@@ -176,15 +223,7 @@ final class DesktopRenderer: NSObject {
     #endif
     uploader = FramebufferUploader(queue: queue)
     video = VideoPictureQueue()
-    texture = nil
     redraw()
-  }
-
-  private func endTransition() {
-    outgoing = nil
-    view?.rotation = nil
-    followingBounds = false
-    presentedDuringMotion = false
   }
 
   /// VideoToolbox may output YUV or BGRA. Core Image samples its IOSurface
@@ -249,13 +288,11 @@ final class DesktopRenderer: NSObject {
       isCurrent: { self.viewerVisible && self.uploader === uploader && acceptsPicture() },
       committed: { target in
         let remoteSize = CGSize(width: Int(frame.width), height: Int(frame.height))
-        replaceTexture(with: target, size: remoteSize)
+        replaceTexture(with: target)
         pictureID &+= 1
         displayedPlayback = nil
         frameReceived = received
-        if viewport.remoteSize != remoteSize {
-          viewport.resize(view: viewport.viewSize, remote: remoteSize)
-        }
+        if viewport.remoteSize != remoteSize { adopt(remoteSize) }
         revision &+= 1
         #if REMOTE_MEASUREMENT
           displayedGrid = nil
@@ -266,21 +303,19 @@ final class DesktopRenderer: NSObject {
       })
   }
 
-  private func replaceTexture(with next: any MTLTexture, size: CGSize) {
-    defer { texture = next }
-    guard let current = texture, current !== next else { return }
-    if size != viewport.remoteSize {
-      outgoing = nil
-      if let prior = presentedViewport, prior.remoteSize == viewport.remoteSize,
-        prior.viewSize == viewport.viewSize, !UIAccessibility.isReduceMotionEnabled,
-        let dissolve = DesktopTransition.Dissolve(from: prior, to: size, at: CACurrentMediaTime())
-      {
-        // The converter must not recycle a texture still sampled by the next draw.
-        outgoing = (current, dissolve)
-        return
-      }
+  private func replaceTexture(with next: any MTLTexture) {
+    // The converter must not recycle a texture that a later draw still samples.
+    if let texture, texture !== next, texture !== standIn?.texture {
+      video.recycle(texture, replacedBy: next)
     }
-    video.recycle(current, replacedBy: next)
+    texture = next
+  }
+
+  /// The first picture of a layout takes over the geometry of its stand-in.
+  private func adopt(_ size: CGSize) {
+    let delivered = viewport.reflow?.isDelivered(by: size) == true
+    viewport.resize(
+      view: viewport.viewSize, remote: size, displayScale: delivered ? .resizing : nil)
   }
 
   private func redraw() {
@@ -290,8 +325,7 @@ final class DesktopRenderer: NSObject {
 
   private func updateDisplayLink() {
     let pending =
-      outgoing != nil || !video.isEmpty || drawing.hasWork || followingBounds
-      || view?.rotation != nil
+      dissolve != nil || !video.isEmpty || drawing.hasWork
       || video.isActive(at: CACurrentMediaTime())
     view?.setDisplayActive(canDraw && hasContent && pending)
   }
@@ -302,7 +336,6 @@ final class DesktopRenderer: NSObject {
     // A display-link update can still supply a drawable from before rotation.
     // Leave the previous presentation in place until the drawable and layout agree.
     let drawable = update.drawable
-    let visible = view.presentationSize()
     let pixels = view.pixelSize
     guard viewport.viewSize == view.bounds.size, drawable.texture.width == Int(pixels.width),
       drawable.texture.height == Int(pixels.height)
@@ -315,9 +348,9 @@ final class DesktopRenderer: NSObject {
         updateDisplayLink()
         return
       }
-      replaceTexture(with: next.texture, size: next.desktopSize)
+      replaceTexture(with: next.texture)
       if viewport.remoteSize != next.desktopSize || startsMode {
-        viewport.resize(view: viewport.viewSize, remote: next.desktopSize)
+        adopt(next.desktopSize)
         videoSizeChanged?(next.desktopSize)
       }
       pictureID &+= 1
@@ -331,55 +364,41 @@ final class DesktopRenderer: NSObject {
         movieTick?(next.sequence, next.received, target, video.period ?? 0, video.count)
       #endif
     }
-    let wasAnimating = followingBounds
-    followingBounds =
-      (visible != viewport.viewSize || view.rotation != nil || view.isMoving) && viewport.zoom == 1
-      && (viewport.displayScale == .retaining || viewport.drawsFullSource)
-    if wasAnimating || followingBounds || view.isMoving || outgoing != nil {
+    if dissolve != nil {
       revision &+= 1
-      drawing.request(queuedAt: now)
+      drawing.request(queuedAt: drawing.hasWork ? drawing.queuedAt : now)
     }
-    guard let texture, drawing.isDue(at: now) else {
+    // Accepting the picture can start another reflow on a new layer.
+    guard let texture, drawing.isDue(at: now), drawable.layer === view.metalLayer else {
       if !video.isActive(at: now) { updateDisplayLink() }
       return
     }
-    let frame: DesktopTransition.Frame
-    if let layout = view.motionLayout(for: viewport) {
-      let backing = view.retainedBacking.map { viewport.fitted(in: $0) } ?? viewport
-      let image = DesktopTransition.frame(for: backing, visible: backing.viewSize)
-      frame = DesktopTransition.Frame(layout: layout, rect: image.rect)
-    } else {
-      frame = DesktopTransition.frame(
-        for: viewport, visible: followingBounds ? visible : viewport.viewSize,
-        projection: followingBounds ? view.projection : nil)
-    }
-    draw(drawable, texture: texture, frame: frame, target: target, acquired: now)
+    draw(drawable, content: content(texture, at: target), target: target, acquired: now)
   }
 
-  private func outgoingPicture(at time: TimeInterval, layout: Viewport) -> DesktopDraw.Outgoing? {
-    guard let previous = outgoing else { return nil }
-    let opacity = previous.dissolve.opacity(at: time)
-    guard opacity > 0, !followingBounds, layout.drawsFullSource,
-      !UIAccessibility.isReduceMotionEnabled
-    else {
-      outgoing = nil
-      return nil
+  private func content(_ texture: any MTLTexture, at time: TimeInterval) -> DesktopDraw.Content {
+    if viewport.reflow != nil, let standIn { return .reflow(standIn) }
+    if let opacity = dissolve?.opacity(at: time), opacity > 0, let picture = dissolve?.picture {
+      return .dissolve(texture, from: picture, opacity: opacity)
     }
-    return DesktopDraw.Outgoing(
-      texture: previous.texture, fit: previous.dissolve.fit, opacity: opacity)
+    dissolve = nil
+    // The full-source layer absorbs the rounding difference of an even-pixel mode.
+    if viewport.drawsFullSource { return .desktop(texture, rect: SIMD4(0, 0, 1, 1)) }
+    let rect = viewport.desktopRect
+    let size = viewport.viewSize
+    return .desktop(
+      texture,
+      rect: SIMD4(
+        Float(rect.minX / size.width), Float(rect.minY / size.height),
+        Float(rect.width / size.width), Float(rect.height / size.height)))
   }
 
   private func draw(
-    _ drawable: any CAMetalDrawable, texture: any MTLTexture,
-    frame: DesktopTransition.Frame, target: TimeInterval, acquired: TimeInterval
+    _ drawable: any CAMetalDrawable, content: DesktopDraw.Content,
+    target: TimeInterval, acquired: TimeInterval
   ) {
-    let fading = outgoingPicture(at: target, layout: frame.layout)
-    let draw = DesktopDraw(
-      queue: queue, pipeline: fading == nil ? pipeline : dissolvePipeline,
-      texture: texture, frame: frame, outgoing: fading)
-    let layout = frame.layout
-    let moving = followingBounds
-    let presented = presentationHandler(layout: layout, moving: moving, queued: drawing.queuedAt)
+    let draw = DesktopDraw(queue: queue, pipelines: pipelines, content: content)
+    let presented = presentationHandler(queued: drawing.queuedAt)
     #if targetEnvironment(simulator)
       // The simulator reports no presentation time. Completion confirms the draw.
       drawing.submit(revision: revision, expected: nil)
@@ -394,6 +413,7 @@ final class DesktopRenderer: NSObject {
     #if targetEnvironment(simulator)
       let completedPlayback = displayedPlayback
       let completedPicture = pictureID
+      let layout = viewport
       let generation = drawing.generation
     #endif
     let completed: @Sendable (Bool) -> Void = { [weak self] success in
@@ -408,7 +428,7 @@ final class DesktopRenderer: NSObject {
         #endif
         #if targetEnvironment(simulator)
           if success, self.drawing.generation == generation {
-            self.confirmPresentation(layout, moving: moving, at: CACurrentMediaTime())
+            self.confirmPresentation(layout, at: CACurrentMediaTime())
           }
           if success, completedPicture > self.lastConfirmedPicture {
             self.lastConfirmedPicture = completedPicture
@@ -424,10 +444,16 @@ final class DesktopRenderer: NSObject {
       presented: presented, completed: completed)
   }
 
-  private func confirmPresentation(_ layout: Viewport, moving: Bool, at time: TimeInterval) {
+  private func confirmPresentation(_ layout: Viewport, at time: TimeInterval) {
     guard time > lastPresentationTime else { return }
     lastPresentationTime = time
-    presentedDuringMotion = moving
+    view?.drawablePresented()
+    guard layout.reflow == nil else {
+      presentedReflow = layout
+      reflowPresented?(layout, time)
+      return
+    }
+    presentedReflow = nil
     guard presentedViewport != layout else { return }
     if presentedViewport?.remoteSize != layout.remoteSize {
       let size = layout.remoteSize
@@ -441,7 +467,7 @@ final class DesktopRenderer: NSObject {
     layoutPresented?(layout, time)
   }
 
-  private func presentationHandler(layout: Viewport, moving: Bool, queued: TimeInterval) -> (
+  private func presentationHandler(queued: TimeInterval) -> (
     @Sendable (TimeInterval, TimeInterval, TimeInterval) -> Void
   )? {
     #if targetEnvironment(simulator)
@@ -458,11 +484,12 @@ final class DesktopRenderer: NSObject {
       let playback = self.displayedPlayback
       let received = frameReceived
       let generation = drawing.generation
+      let layout = viewport
       let mediaClock = self.mediaClock
       return { [weak self] time, acquired, encoded in
         Task { @MainActor in
           guard let self, self.drawing.generation == generation else { return }
-          self.confirmPresentation(layout, moving: moving, at: time)
+          self.confirmPresentation(layout, at: time)
           if time > 0, self.drawing.confirm(revision: revision) {
             self.updateDisplayLink()
           }

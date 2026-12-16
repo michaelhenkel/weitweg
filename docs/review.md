@@ -1,5 +1,32 @@
 # Weitweg engineering review
 
+## Show the next layout until the Mac supplies it
+
+Earlier builds shrank the last desktop to fit the new pane for up to two
+seconds. A recording showed it at about half size with wide bands at the sides.
+This revision replaces that behavior. The entries below describe the builds
+that had it.
+
+| Files under `apps/ios` | Rules | Review |
+| --- | --- | --- |
+| `Sources/Rendering/DesktopReflow.swift`, `Sources/Rendering/Desktop.metal`, `Sources/Rendering/DesktopDraw.swift` | 1, 3, 4, 7, 13 | Describe both layouts in Mac points. Arrange the last picture for the requested mode on the GPU. Bound the profile buffer and the searched columns. Leave a part in place when no flat cut exists. Run the search once per layout and read its color only after completion. |
+| `Sources/Rendering/DesktopSurface.swift`, `Sources/Rendering/DesktopRenderer.swift` | 3, 4, 7, 8, 10, 14 | Keep the last layer on screen until the next one has presented. Hold at most two earlier layers. Keep their textures out of the recycle pool. Report an estimated layout separately from a picture. Count media and frame rate only for pictures from the Mac. Remove every earlier layer when the session hides or ends. |
+| `Sources/Models/Viewport.swift`, `Sources/Session/SessionDisplay.swift`, `Sources/Input/InputSurface.swift`, `Sources/Input/DesktopCanvas.swift` | 1, 6, 8, 13 | Choose the new layout only for an unpinched desktop on a connected Mac that can resize and has not declined the mode. Use one transform for drawing and touch. Ignore touches on parts drawn ahead of the Mac. Remove the sampled rotation, which UIKit already performs. |
+| `Tests/DesktopReflowTests.swift`, `Tests/RenderingTests.swift`, `Tests/SessionControlTests.swift`, `LiveTests/ScriptedMac.swift`, `LiveTests/CanvasMotionTests.swift`, `LiveTests/MacSessionTests.swift` | 7, 8, 11, 12 | Check position and scale for 90 pane pairs, GPU pixels for four changes of shape, an in-place dissolve, delivery over both the Standard VNC and video paths, refusal, five interruptions and session reset. Replace tests that required the fitted desktop. Run the canvas against a scripted Mac in test targets only. |
+| `Info.plist` | 5, 12 | Build 37 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [display transitions](display-transitions.md), `README.md` | 8, 9, 12 | Replace the fitting rule and describe what responds during the wait. |
+
+The Duo simulator passed 96 tests and three recorded canvas tests on the cover
+display. Frames from those recordings were inspected for rotation, keyboard
+opening, keyboard closing and reversal. An offline Metal check on the Mac used
+the recorded portrait and landscape desktops. The workspace check passed
+formatting, strict Swift lint, Clippy and 85 Rust tests with two ignored. The
+audit retained two existing advisories. The signed Release archive contains
+build 37 and passed signature verification. Its file list, entitlements,
+privacy manifest and Rust notices match build 36. The live Mac suite was built
+and not run. This revision has not run on a physical Duo, on the unfolded
+simulator display or against a live Mac.
+
 ## Keep the desktop centered after a turn
 
 | Files under `apps/ios` | Rules | Review |

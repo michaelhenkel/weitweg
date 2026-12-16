@@ -285,7 +285,7 @@ final class MacSessionTests: XCTestCase {
       let substituted =
         allowHostSubstitution
         && session.notice == String(localized: "This computer kept its current display size.")
-      return session.desktopReady && (requested || substituted) && shown.presentationScale == 1
+      return session.desktopReady && (requested || substituted)
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
@@ -323,7 +323,7 @@ final class MacSessionTests: XCTestCase {
       // a corner. At fixed bounds the retained geometry must be stationary.
       let retained = matches.filter {
         $0.layout.remoteSize != final.layout.remoteSize
-          && $0.layout.viewSize == final.layout.viewSize && $0.layout.presentationScale == 1
+          && $0.layout.viewSize == final.layout.viewSize
       }
       for sample in retained {
         let rect = sample.layout.desktopRect
@@ -345,7 +345,7 @@ final class MacSessionTests: XCTestCase {
           XCTAssertGreaterThanOrEqual(rect.minY, -0.001)
           let coverage = max(
             rect.width / viewport.viewSize.width, rect.height / viewport.viewSize.height)
-          XCTAssertEqual(coverage, viewport.presentationScale, accuracy: 0.0001)
+          XCTAssertEqual(coverage, 1, accuracy: 0.0001)
         } else {
           XCTAssertEqual(rect.minX, 0, accuracy: 1)
           XCTAssertEqual(rect.minY, 0, accuracy: 1)
@@ -412,14 +412,13 @@ final class MacSessionTests: XCTestCase {
     if changePaneShape {
       let long = min(firstPane.width, firstPane.height).rounded(.down)
       let short = (long * 0.75).rounded(.down)
-      // Reverse on the first moving presentation, before the Mac answers the
-      // first request. No picture at the abandoned size may reach the display.
+      // Reverse on the first stand-in for the new layout, before the Mac answers
+      // the first request. No picture at the abandoned size may reach the display.
       let baseline = try XCTUnwrap(renderer.presentedViewport)
       let start = presentations.count
       let original = container.frame
       let opposite = CGSize(width: firstPane.height, height: firstPane.width)
       let interrupted = expectation(description: "Reversed an active resize")
-      let collect = renderer.layoutPresented
       func resizeContainer(_ frame: CGRect) {
         UIView.animate(withDuration: 0.35, delay: 0, options: [.beginFromCurrentState]) {
           container.frame = frame
@@ -427,24 +426,23 @@ final class MacSessionTests: XCTestCase {
           container.layoutIfNeeded()
         }
       }
-      renderer.layoutPresented = { layout, time in
-        collect?(layout, time)
+      renderer.reflowPresented = { layout, _ in
         guard layout.viewSize != baseline.viewSize else { return }
-        renderer.layoutPresented = collect
+        renderer.reflowPresented = nil
         XCTAssertNotNil(session.display.pendingMode)
         resizeContainer(original)
         interrupted.fulfill()
       }
       resizeContainer(CGRect(origin: original.origin, size: opposite))
       await fulfillment(of: [interrupted], timeout: 6)
-      renderer.layoutPresented = collect
+      renderer.reflowPresented = nil
       try await wait {
-        settled() && session.display.pendingMode == nil && renderer.viewport.viewSize == firstPane
+        settled() && session.display.pendingMode == nil && renderer.inputViewport == baseline
       }
       XCTAssertEqual(session.connectionGeneration, generation)
       let reversal = presentations.dropFirst(start)
       XCTAssertTrue(reversal.allSatisfy { $0.layout.remoteSize == baseline.remoteSize })
-      XCTAssertEqual(reversal.last?.layout.viewSize, firstPane)
+      XCTAssertEqual(renderer.presentedViewport?.viewSize, firstPane)
       print("DUO_REVERSAL layouts=\(reversal.count) desktop=\(baseline.remoteSize)")
       for size in [CGSize(width: short, height: long), CGSize(width: long, height: short)] {
         try await checkTransition(
