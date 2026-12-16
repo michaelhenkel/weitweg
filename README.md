@@ -43,7 +43,7 @@ Weitweg requires iOS or iPadOS 27.1 or later. An Apple silicon Mac running macOS
 
 ## Touch controls
 
-The screen starts in trackpad mode. Slide a finger anywhere to move the pointer and tap anywhere to click at its current position. To tap an item directly, swipe in from the right edge and choose **Use direct touch**. Weitweg remembers your choice.
+The screen starts in trackpad mode. Slide a finger anywhere to move the pointer and tap anywhere to click at its current position. To tap an item directly, swipe in from the upper right edge and choose **Use direct touch**. Weitweg remembers your choice.
 
 | What you want to do | Trackpad | Direct touch |
 | --- | --- | --- |
@@ -55,11 +55,11 @@ The screen starts in trackpad mode. Slide a finger anywhere to move the pointer 
 
 To reach the window buttons in a full-screen Mac app, slide the pointer to the top-left edge and pause. When the buttons appear, move onto the green button and click.
 
-Swipe in from the right edge for the keyboard, zoom, display settings and shortcuts. In laptop posture the controls open below the hinge. With VoiceOver, use the **Session controls** action. [View the laptop session controls](docs/screenshots/duo-laptop-controls.jpg)
+Swipe in from the upper half of the right edge for zoom, display settings and shortcuts. Swipe in from the lower half to show or hide the keyboard. In laptop posture the controls open below the hinge, and the lower half switches between keyboard and trackpad. With VoiceOver, use the **Session controls** and **Show or hide keyboard** actions. [View the laptop session controls](docs/screenshots/duo-laptop-controls.jpg)
 
 ## Keyboard and laptop posture
 
-Choose **Keyboard** in the drawer to type. The keyboard slides over the desktop and the remote computer keeps its display size. The desktop moves to keep the pointer in view, and as you type it moves to the text that changes. Drag with three fingers, or with one finger in direct touch, to reach the rest. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
+Swipe in from the lower half of the right edge or choose **Keyboard** in the drawer to type. The keyboard slides over the desktop and the remote computer keeps its display size. The desktop moves to keep the pointer in view, and as you type it moves to the text that changes. Drag with three fingers, or with one finger in direct touch, to reach the rest. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
 
 A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. A connected mouse supports right-click, drag and scroll.
 

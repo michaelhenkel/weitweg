@@ -45,7 +45,7 @@ The saved profile retains its Mac login and pinned server identity.
 
 ## Mac sound and video
 
-Weitweg selects **High Performance audio and video** for a Mac unless its saved profile selects Standard mode. Swipe in from the right edge and use the **Mac audio** switch. The preference survives reconnects. The Duo's volume buttons and selected audio output control playback. Disconnecting headphones pauses sound. Standard VNC connections use the framebuffer renderer.
+Weitweg selects **High Performance audio and video** for a Mac unless its saved profile selects Standard mode. Swipe in from the upper right edge and use the **Mac audio** switch. The preference survives reconnects. The Duo's volume buttons and selected audio output control playback. Disconnecting headphones pauses sound. Standard VNC connections use the framebuffer renderer.
 
 Built-in macOS Screen Sharing negotiates a stereo AAC-ELD stream and an HEVC desktop. The Duo requests one SDR picture at a time. Its native-size and zoom targets stay within HEVC level 5.1's picture-size limit. Both display modes place the Mac’s top row at the top of the Metal texture. The GPU removes encoder padding before display. A single viewport maps drawing and touch to the Mac’s announced desktop size during local zoom and server resolution changes. Apple documents the system and network requirements for High Performance connections. [Apple Screen Sharing modes](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
 
@@ -69,7 +69,7 @@ The viewer schedules each video picture using its sender timestamp. While sound 
 
 ## Desktop controls
 
-Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward from the right edge to bring up the controls. The menu slides in from the right. To dismiss it, tap outside, use **Close menu**, or swipe right from the drawer’s left edge. VoiceOver offers **Session controls** on the desktop and trackpad.
+Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward from the upper half of the right edge to bring up the controls. Swipe inward from the lower half to show or hide the keyboard. While the keyboard is open, the halves refer to the part of the desktop above it. The menu slides in from the right. To dismiss it, tap outside, use **Close menu**, or swipe right from the drawer’s left edge. VoiceOver offers **Session controls** on the desktop and trackpad.
 
 | On the desktop | Gesture |
 | --- | --- |
@@ -79,13 +79,13 @@ Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward 
 | Right-click | Hold still, then lift. |
 | Zoom and pan | Pinch to zoom. Drag one finger to pan a pinched desktop or to see behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
 
-In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the right edge of the desktop to open the menu in the lower pane. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
+In laptop posture the Mac stays in the upper pane and the system keyboard opens below the hinge as soon as the desktop is ready. Swipe left from the upper half of the desktop’s right edge to open the menu in the lower pane, or from the lower half to switch between keyboard and trackpad. Choose **Trackpad** for pointer control or **Keyboard** to return to typing. The lower pane holds the drawer, including its Display, Shortcuts and Gestures pages. On a wide lower pane, input and zoom appear beside those navigation choices. The upper pane keeps the same size. In a side-by-side posture the second pane opens as a trackpad.
 
-For a terminal menu in laptop posture, swipe in from the right edge, use the arrow keys below **Keyboard** and **Trackpad**, then tap **Return** to choose the highlighted item. The drawer stays open as you navigate. Close it to resume typing. On an undivided screen the four arrows appear above the onscreen keyboard. Tap for one step or hold to repeat.
+For a terminal menu in laptop posture, swipe in from the upper right edge, use the arrow keys below **Keyboard** and **Trackpad**, then tap **Return** to choose the highlighted item. The drawer stays open as you navigate. Close it to resume typing. On an undivided screen the four arrows appear above the onscreen keyboard. Tap for one step or hold to repeat.
 
 On a Mac that advertises absolute control, the viewer requests it for each trackpad stroke and returns control when the finger lifts. The desktop defaults to trackpad input in all postures. Slide one finger to move the pointer, lift to reposition your finger, and tap anywhere to click at the pointer. The drawer’s **Use direct touch** and **Use screen as trackpad** actions change how the desktop handles touch. The separate trackpad pane always uses relative input. To right-click at the pointer, hold one finger still until the haptic, then lift. Hold and drag to move an item. Swipe with two fingers to scroll. A connected mouse can drag with its primary button and scroll with its wheel. **Fit** resets zoom and pan. The **Gestures** menu lists the touch controls.
 
-Swipe in from the right and drag **Zoom**. Moving right
+Swipe in from the upper right edge and drag **Zoom**. Moving right
 enlarges Mac controls up to 500%. The app uses the
 current desktop pane. A fold
 division or a visible sidebar changes the available rectangle. The keyboard covers part of it without changing its size.

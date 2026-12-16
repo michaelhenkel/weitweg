@@ -2,20 +2,26 @@ import CoreGraphics
 
 /// A one-finger gesture selects its destination once, even if the finger changes direction.
 struct DesktopSwipe {
-  enum Destination { case undecided, menu, pointer, pan, scroll }
+  enum Destination { case undecided, menu, keyboard, pointer, pan, scroll }
   private static let edgeWidth: CGFloat = 22
   private var origin = CGPoint.zero
+  private var edge = Destination.menu
   private var fallback = Destination.scroll
   private var destination = Destination.undecided
 
-  static func isMenuEdge(_ origin: CGPoint, in bounds: CGRect) -> Bool {
+  static func isEdge(_ origin: CGPoint, in bounds: CGRect) -> Bool {
     origin.x >= bounds.maxX - edgeWidth
   }
 
-  mutating func begin(at origin: CGPoint, in bounds: CGRect, relative: Bool, magnified: Bool) {
+  /// The upper half of the right edge opens the menu and the lower half the
+  /// keyboard. Only the visible part counts, so a swipe can hide the keyboard.
+  mutating func begin(
+    at origin: CGPoint, in bounds: CGRect, visible: CGRect, relative: Bool, magnified: Bool
+  ) {
     self.origin = origin
+    edge = origin.y < visible.midY ? .menu : .keyboard
     fallback = relative ? .pointer : (magnified ? .pan : .scroll)
-    destination = Self.isMenuEdge(origin, in: bounds) ? .undecided : fallback
+    destination = Self.isEdge(origin, in: bounds) ? .undecided : fallback
   }
 
   mutating func route(to location: CGPoint) -> Destination {
@@ -23,7 +29,7 @@ struct DesktopSwipe {
     let inward = origin.x - location.x
     let vertical = abs(origin.y - location.y)
     if inward >= Self.edgeWidth && inward > vertical {
-      destination = .menu
+      destination = edge
     } else if vertical >= 8 && vertical >= inward {
       destination = fallback
     }

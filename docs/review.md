@@ -1,5 +1,22 @@
 # Weitweg engineering review
 
+## Show the keyboard from the lower right edge
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/DesktopSwipe.swift`, `Sources/Input/InputSurface.swift`, `Sources/Input/DesktopCanvas.swift` | 1, 8, 9 | Split the visible part of the right edge. The upper half opens the menu and the lower half toggles the keyboard once per swipe. Vertical strokes along the edge still reach the Mac. Before a connection is ready both halves open the menu. Offer the same action to VoiceOver. |
+| `Sources/UI/SessionDrawer.swift` | 9 | List both halves first on the Gestures page. |
+| `Tests/SessionControlTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 9, 11 | Check both halves with and without a keyboard, a swipe that crosses halves and a vertical stroke. Open the menu from the upper half in live tests. |
+| `Info.plist` | 5, 12 | Build 42 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [support](support/index.html), `README.md` | 8, 12 | Describe both swipes. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 90 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. The signed Release archive contains build 42 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 41. **The swipes have not run on a physical device.**
+
 ## Fit the whole desktop after every change of shape
 
 At a high zoom, build 39 requested the smallest Retina desktop and showed part

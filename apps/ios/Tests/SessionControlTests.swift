@@ -363,17 +363,47 @@ final class SessionControlTests: XCTestCase {
   func testOneFingerSwipeLatchesMenuOrDesktopDestination() {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     var swipe = DesktopSwipe()
-    swipe.begin(at: CGPoint(x: 315, y: 20), in: bounds, relative: true, magnified: true)
+    swipe.begin(
+      at: CGPoint(x: 315, y: 20), in: bounds, visible: bounds, relative: true, magnified: true)
     XCTAssertEqual(swipe.route(to: CGPoint(x: 311, y: 22)), .undecided)
     XCTAssertEqual(swipe.route(to: CGPoint(x: 280, y: 22)), .menu)
     XCTAssertEqual(swipe.route(to: CGPoint(x: 315, y: 55)), .menu)
-    swipe.begin(at: CGPoint(x: 315, y: 20), in: bounds, relative: true, magnified: true)
+    swipe.begin(
+      at: CGPoint(x: 315, y: 20), in: bounds, visible: bounds, relative: true, magnified: true)
     XCTAssertEqual(swipe.route(to: CGPoint(x: 315, y: 42)), .pointer)
     XCTAssertEqual(swipe.route(to: CGPoint(x: 260, y: 42)), .pointer)
-    swipe.begin(at: .zero, in: bounds, relative: false, magnified: true)
+    swipe.begin(at: .zero, in: bounds, visible: bounds, relative: false, magnified: true)
     XCTAssertEqual(swipe.route(to: .zero), .pan)
-    swipe.begin(at: .zero, in: bounds, relative: false, magnified: false)
+    swipe.begin(at: .zero, in: bounds, visible: bounds, relative: false, magnified: false)
     XCTAssertEqual(swipe.route(to: .zero), .scroll)
+  }
+
+  func testRightEdgeHalvesFollowTheVisiblePartOfTheDesktop() {
+    let pane = CGRect(x: 0, y: 0, width: 466, height: 678)
+    // With the keyboard open, the desktop has moved up by 250 points and 320 remain visible.
+    let typing = CGRect(x: 0, y: 250, width: 466, height: 320)
+    let cases: [(visible: CGRect, height: CGFloat, expected: DesktopSwipe.Destination)] = [
+      (pane, 100, .menu), (pane, 330, .menu), (pane, 345, .keyboard), (pane, 670, .keyboard),
+      (typing, 260, .menu), (typing, 400, .menu), (typing, 420, .keyboard),
+      (typing, 560, .keyboard),
+    ]
+    for (visible, height, expected) in cases {
+      for relative in [true, false] {
+        var swipe = DesktopSwipe()
+        swipe.begin(
+          at: CGPoint(x: 460, y: height), in: pane, visible: visible, relative: relative,
+          magnified: false)
+        XCTAssertEqual(swipe.route(to: CGPoint(x: 420, y: height)), expected, "\(height)")
+        // Crossing into the other half keeps the first choice.
+        XCTAssertEqual(swipe.route(to: CGPoint(x: 300, y: 678 - height)), expected)
+        // A vertical stroke along the edge still reaches the Mac.
+        swipe.begin(
+          at: CGPoint(x: 460, y: height), in: pane, visible: visible, relative: relative,
+          magnified: false)
+        XCTAssertEqual(
+          swipe.route(to: CGPoint(x: 458, y: height + 30)), relative ? .pointer : .scroll)
+      }
+    }
   }
 
   @MainActor

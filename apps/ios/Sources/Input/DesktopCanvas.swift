@@ -135,6 +135,11 @@ final class CanvasContainer: UIView {
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
     trackpad.session = session
+    input.visibleArea = { [weak self] in
+      guard let self else { return .zero }
+      return CGRect(
+        x: 0, y: lift.offset, width: desktopPane.width, height: lift.visibleHeight)
+    }
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
       surface.panned = { [weak self] translation in

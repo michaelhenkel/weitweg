@@ -558,9 +558,16 @@ final class DesktopInteractionTests: XCTestCase {
       if failure.exists { print("DUO_VIEWER_ERROR \(failure.label)") }
       throw MarkerError.missingSurface
     }
+    // The upper half of the visible edge opens the menu. The arrow keys above a
+    // docked keyboard cover another strip.
+    let keyboard = app.keyboards.firstMatch
+    let frame = surface.frame
+    let top = max(frame.minY, app.windows.firstMatch.frame.minY)
+    let bottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY - 60) : frame.maxY
+    let height = (top + (bottom - top) * 0.3 - frame.minY) / frame.height
     let edge = surface.coordinate(
-      withNormalizedOffset: CGVector(dx: 1 - 12 / surface.frame.width, dy: 0.65))
-    let inside = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.65))
+      withNormalizedOffset: CGVector(dx: 1 - 12 / frame.width, dy: height))
+    let inside = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: height))
     edge.press(forDuration: 0, thenDragTo: inside)
     guard close.waitForExistence(timeout: 5) else {
       let status = app.staticTexts["session-error"]

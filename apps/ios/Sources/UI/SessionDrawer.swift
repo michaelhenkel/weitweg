@@ -353,6 +353,10 @@ struct SessionDrawer: View {
   }
 
   @ViewBuilder private var gestures: some View {
+    Section("Right edge") {
+      gesture("Open controls", "Swipe in from the upper half")
+      gesture("Show or hide keyboard", "Swipe in from the lower half")
+    }
     Section("Direct touch") {
       gesture("Click", "Tap")
       gesture("Scroll", "Swipe with two fingers")
@@ -360,7 +364,6 @@ struct SessionDrawer: View {
       gesture("Right-click", "Hold still, then lift")
       gesture("Zoom", "Pinch")
       gesture("See more of the desktop", "Drag with one finger")
-      gesture("Open controls", "Swipe in from the right edge")
     }
     Section("Trackpad") {
       gesture("Move the pointer", "Slide one finger")

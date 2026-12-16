@@ -7,6 +7,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   var pointerMoved: (() -> Void)?
   var panned: ((CGPoint) -> Void)?
   var coveredByKeyboard = false
+  /// The part of this surface that is on screen and above the keyboard.
+  var visibleArea: (() -> CGRect)?
   enum Mode { case direct, desktopTrackpad, separateTrackpad }
 
   var mode: Mode = .direct {
@@ -63,6 +65,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     movingPointer = false
   }
   private var swipeRoute = DesktopSwipe()
+  private var edgeHandled = false
   private var pinchMidpoint: CGPoint?
   private var hold: HeldPointer?
   private var scrollRemainder = CGPoint.zero
@@ -122,12 +125,25 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       UIAccessibilityCustomAction(name: String(localized: "Session controls")) { [weak self] _ in
         self?.toggleControls() ?? false
       },
+      UIAccessibilityCustomAction(name: String(localized: "Show or hide keyboard")) {
+        [weak self] _ in self?.toggleKeyboard() ?? false
+      },
     ]
   }
 
   @objc private func toggleControls() -> Bool {
     guard let session else { return false }
     session.controlsVisible.toggle()
+    return true
+  }
+
+  @discardableResult private func toggleKeyboard() -> Bool {
+    guard let session else { return false }
+    guard session.status == .connected else {
+      session.controlsVisible = true
+      return true
+    }
+    session.toggleKeyboard()
     return true
   }
 
@@ -149,7 +165,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
 
   override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
     if let pan = recognizer as? DesktopPanRecognizer,
-      DesktopSwipe.isMenuEdge(pan.origin, in: bounds)
+      DesktopSwipe.isEdge(pan.origin, in: bounds)
     {
       return true
     }
@@ -269,7 +285,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   @objc private func swipe(_ gesture: DesktopPanRecognizer) {
     if gesture.state == .began {
       swipeRoute.begin(
-        at: gesture.origin, in: bounds, relative: relative,
+        at: gesture.origin, in: bounds, visible: visibleArea?() ?? bounds, relative: relative,
         magnified: coveredByKeyboard || renderer?.viewport.isMagnified == true)
     }
     let finished = [.ended, .cancelled, .failed].contains(gesture.state)
@@ -277,12 +293,18 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       if finished {
         endPointerMotion()
         swipeRoute = DesktopSwipe()
+        edgeHandled = false
       }
     }
     switch swipeRoute.route(to: gesture.location(in: self)) {
     case .undecided: return
     case .menu:
       session?.controlsVisible = true
+    case .keyboard:
+      // The swipe keeps reporting while the keyboard opens.
+      guard !edgeHandled else { return }
+      edgeHandled = true
+      toggleKeyboard()
     case .pointer:
       guard let renderer else { return }
       if !movingPointer && (gesture.state == .began || gesture.state == .changed) {
