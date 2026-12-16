@@ -419,7 +419,7 @@ final class DesktopInteractionTests: XCTestCase {
       XCTAssertTrue(key.isHittable)
       XCTAssertGreaterThanOrEqual(key.frame.height + 0.001, 44)
       XCTAssertGreaterThanOrEqual(key.frame.width + 0.001, 44)
-      XCTAssertGreaterThanOrEqual(key.frame.minY + 1, desktop.frame.maxY)
+      if laptop { XCTAssertGreaterThanOrEqual(key.frame.minY + 1, desktop.frame.maxY) }
     }
     let origin = try marker(in: app, clicked: false).point
     left.tap()
@@ -658,16 +658,14 @@ final class DesktopInteractionTests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed)
     let full = surface.frame
     XCTAssertGreaterThan(full.width, full.height)
-    func settled(_ phase: String, minimumHeight: Int = 1) throws -> String {
+    func settled(_ phase: String) throws -> String {
       let matches = XCTNSPredicateExpectation(
         predicate: NSPredicate { _, _ in
           MainActor.assumeIsolated {
             let size = surface.frame.size
             let pixels =
               (surface.value as? String)?.components(separatedBy: " × ").compactMap(Int.init) ?? []
-            guard pixels.count == 2, pixels[1] >= minimumHeight, size.height > 0 else {
-              return false
-            }
+            guard pixels.count == 2, size.height > 0 else { return false }
             let aspect = size.width / size.height
             return abs(CGFloat(pixels[0]) - CGFloat(pixels[1]) * aspect) <= 1 + aspect
           }
@@ -684,58 +682,19 @@ final class DesktopInteractionTests: XCTestCase {
     try revealControls(in: app)
     app.buttons["Keyboard"].tap()
     XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-    XCTAssertLessThan(surface.frame.maxY, full.maxY)
-    _ = try settled("open", minimumHeight: 600)
-    let contracted = surface.frame
+    XCTAssertLessThan(keyboard.frame.minY, full.maxY)
+    // Longer than a Mac needs to answer an unwanted resize.
+    Thread.sleep(forTimeInterval: 3)
+    XCTAssertEqual(surface.frame.size, full.size)
+    XCTAssertEqual(surface.value as? String, original)
+    let typing = surface.frame
     try revealControls(in: app)
     XCTAssertTrue(keyboard.exists)
-    XCTAssertEqual(surface.frame, contracted)
+    XCTAssertEqual(surface.frame, typing)
     app.buttons["Hide keyboard"].tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     XCTAssertEqual(try settled("closed"), original)
     XCTAssertEqual(surface.frame, full)
-    try revealControls(in: app)
-    tapDisconnect(in: app)
-  }
-
-  /// The Mac can substitute a mode while the keyboard is open. On dismissal
-  /// the original full desktop must return, including its actual window edges.
-  func testDismissingKeyboardRestoresMacEdgesAtSavedZoom() throws {
-    try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTE_TEST_EDGES"] == "1")
-    continueAfterFailure = false
-    let app = XCUIApplication()
-    app.launch()
-    try connectSavedMac(in: app, revealControls: false)
-    let surface = app.descendants(matching: .any)["remote-input-surface"]
-    let keyboard = app.keyboards.firstMatch
-    let resolution = NSPredicate(format: "value MATCHES %@", "[0-9]+ × [0-9]+")
-    XCTAssertEqual(
-      XCTWaiter.wait(
-        for: [XCTNSPredicateExpectation(predicate: resolution, object: surface)],
-        timeout: 20), .completed)
-    let original = try XCTUnwrap(surface.value as? String)
-    let full = surface.frame
-    try checkMacCorners(on: surface)
-    try revealControls(in: app)
-    app.buttons["Keyboard"].tap()
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-    let contracted = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in
-        MainActor.assumeIsolated {
-          surface.frame.height < full.height && resolution.evaluate(with: surface)
-            && surface.value as? String != original
-        }
-      }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [contracted], timeout: 15), .completed)
-    try revealControls(in: app)
-    app.buttons["Hide keyboard"].tap()
-    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-    let restored = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "value == %@", original), object: surface)
-    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
-    XCTAssertEqual(surface.frame, full)
-    try checkMacCorners(on: surface)
-    _ = try checkMacCircle(on: surface)
     try revealControls(in: app)
     tapDisconnect(in: app)
   }
@@ -774,8 +733,8 @@ final class DesktopInteractionTests: XCTestCase {
         predicate: NSPredicate { _, _ in
           MainActor.assumeIsolated {
             let pane = surface.frame.size
-            guard surface.isHittable, pane.height > 0,
-              typing || landscape == nil || (pane.width > pane.height) == landscape,
+            guard typing || surface.isHittable, pane.height > 0,
+              landscape == nil || (pane.width > pane.height) == landscape,
               app.keyboards.firstMatch.exists == typing,
               let size = (surface.value as? String)?.components(separatedBy: " × ").compactMap(
                 Int.init),
@@ -798,8 +757,7 @@ final class DesktopInteractionTests: XCTestCase {
     let landscape = rotated.width > rotated.height
     try revealControls(in: app)
     app.buttons["Keyboard"].tap()
-    let typing = try check("show", landscape: landscape, typing: true)
-    XCTAssertLessThan(typing.height, rotated.height)
+    XCTAssertEqual(try check("show", landscape: landscape, typing: true), rotated)
     try revealControls(in: app)
     app.buttons["Hide keyboard"].tap()
     XCTAssertEqual(try check("hide", landscape: landscape), rotated)

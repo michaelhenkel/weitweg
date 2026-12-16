@@ -1,5 +1,31 @@
 # Weitweg engineering review
 
+## Slide the desktop for the keyboard
+
+Opening the keyboard used to ask the Mac for a shorter display, which took one
+to two seconds each way and rearranged its windows. The keyboard now covers the
+desktop. The desktop slides up when the pointer would be hidden. The Mac is not
+involved. Entries below describe builds that resized for the keyboard.
+
+| Files under `apps/ios` | Rules | Review |
+| --- | --- | --- |
+| `Sources/Input/DesktopLift.swift`, `Sources/Input/DesktopCanvas.swift`, `Sources/Input/InputSurface.swift` | 1, 3, 6, 8, 13 | Keep the pane, layer and scale independent of the docked keyboard. Move by the shortest distance that shows the pointer. Follow it only for relative input, so a direct touch never loses its target. Measure a held drag outside the view it can move. Pan a pinched picture first, then the part behind the keyboard. |
+| `Sources/Models/Viewport.swift`, `Sources/Session/SessionDisplay.swift` | 1, 8 | Remove the minimum typing height, the keyboard part of the transition state and the preview argument. |
+| `Sources/Rendering/DesktopRenderer.swift`, `Sources/Rendering/DesktopDraw.swift`, `Sources/Rendering/DesktopReflow.swift`, `Sources/Rendering/Desktop.metal` | 1, 4, 8 | Replace the expected layout with the Mac's picture in one frame. Remove the 200 ms dissolve, which showed differently wrapped text twice. |
+| `Sources/UI/SessionDrawer.swift` | 9 | List the three-finger drag. |
+| `Tests/ViewportTests.swift`, `Tests/SessionControlTests.swift`, `Tests/DesktopReflowTests.swift`, `LiveTests/CanvasMotionTests.swift`, `LiveTests/MacSessionTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 7, 8, 11, 12 | Check the slide for pointers at five heights, a keyboard that changes height and a turned pane. Replace the typing resize tests with checks that the Mac's display, the presented layout and the connection stay unchanged. |
+| `Info.plist` | 5, 12 | Build 38 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [display transitions](display-transitions.md), [playback tests](playback-tests.md), `README.md` | 8, 12 | Describe the sliding desktop and the measured waits in Screen Sharing. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 85 Rust
+tests with two ignored. The audit retained two existing advisories. The app
+compiled for iPhone hardware, and the three simulator test schemes compiled.
+Nineteen geometry tests from `ViewportTests` ran natively on the Mac and
+passed. The signed Release archive contains build 38 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 37. **The simulator suites, the canvas tests and the live Mac tests have
+not run on this revision. Nothing ran on a physical device.**
+
 ## Show the next layout until the Mac supplies it
 
 Earlier builds shrank the last desktop to fit the new pane for up to two

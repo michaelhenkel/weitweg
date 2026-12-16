@@ -74,49 +74,7 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
-  func testLandscapeKeyboardKeepsRoomForDialogsAndRestoresSavedZoom() throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let preferences = SessionPreferences(defaults: defaults)
-    preferences.zoom = 3.61
-    let display = SessionDisplay(preferences: preferences)
-    let host = DisplayHost()
-    display.host = host
-    let full = try XCTUnwrap(DesktopPane(size: CGSize(width: 951, height: 669), nativeScale: 3))
-    let compact = try XCTUnwrap(
-      DesktopPane(size: CGSize(width: 951, height: 380), nativeScale: 3, keyboardConstrained: true))
-    let original = full.pixels(at: preferences.zoom)
-    let typing = CGSize(width: 1502, height: 600)
-    display.receivedGeometry(
-      width: UInt16(original.width), height: UInt16(original.height), canResize: true,
-      requested: nil)
-    display.layout(full, previewOnly: true)
-    display.layout(compact)
-    XCTAssertEqual(host.commands, [.resize(width: 1502, height: 600)])
-    display.receivedGeometry(width: 1502, height: 600, canResize: true, requested: nil)
-    display.sourcePictureChanged(typing)
-    XCTAssertEqual(display.logicalSize, typing)
-    XCTAssertEqual(display.effectiveZoom, 1.9, accuracy: 0.001)
-    XCTAssertEqual(preferences.zoom, 3.61)
-    var viewport = Viewport()
-    viewport.resize(view: compact.size, remote: typing, displayScale: .resizing)
-    let bottomButton = CGPoint(x: typing.width / 2, y: 530)
-    let rect = viewport.desktopRect
-    let target = CGPoint(
-      x: rect.minX + bottomButton.x * viewport.pointScale,
-      y: rect.minY + bottomButton.y * viewport.pointScale)
-    XCTAssertTrue(CGRect(origin: .zero, size: compact.size).contains(target))
-    XCTAssertEqual(viewport.remotePoint(target).y, bottomButton.y, accuracy: 0.001)
-    display.layout(compact, previewOnly: true)
-    display.layout(full)
-    XCTAssertEqual(
-      host.commands, [.resize(width: 1502, height: 600), .resize(width: 790, height: 556)])
-    XCTAssertEqual(display.effectiveZoom, preferences.zoom)
-  }
-
-  @MainActor
-  func testKeyboardAnimationRequestsOnlyItsDestinationAndKeepsTheOldSourceDistinct() throws {
+  func testPaneChangeRequestsOnlyItsDestinationAndKeepsTheOldSourceDistinct() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -124,11 +82,10 @@ final class SessionControlTests: XCTestCase {
     let host = DisplayHost()
     display.host = host
     let full = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 600), nativeScale: 1))
-    let halfway = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 500), nativeScale: 1))
     let end = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 400), nativeScale: 1))
     display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
-    display.layout(full, previewOnly: true)
-    display.layout(halfway, previewOnly: true)
+    display.updateDisplay(full)
+    display.beginLayoutChange()
     XCTAssertTrue(host.commands.isEmpty)
     XCTAssertNil(display.initialMode)
     display.layout(end)
@@ -151,21 +108,15 @@ final class SessionControlTests: XCTestCase {
 
     // Pin the observed modes independently of the production rounding and zoom rules.
     typealias Layout = (pane: DesktopPane, width: UInt16, height: UInt16)
-    func layout(_ w: CGFloat, _ h: CGFloat, _ width: UInt16, _ height: UInt16, typing: Bool = false)
-      throws -> Layout
-    {
+    func layout(_ w: CGFloat, _ h: CGFloat, _ width: UInt16, _ height: UInt16) throws -> Layout {
       let pane = try XCTUnwrap(
-        DesktopPane(
-          size: CGSize(width: w, height: h), nativeScale: 3, singleHEVCPicture: true,
-          keyboardConstrained: typing))
+        DesktopPane(size: CGSize(width: w, height: h), nativeScale: 3, singleHEVCPicture: true))
       return (pane, width, height)
     }
     let layouts = try [
       layout(951, 669, 2854, 2008), layout(669, 951, 2008, 2854),
-      layout(951, 394, 2854, 1182, typing: true), layout(669, 592, 2008, 1776, typing: true),
       layout(455, 669, 1366, 2008), layout(669, 455, 2008, 1366),
       layout(466, 678, 1398, 2034), layout(678, 466, 2034, 1398),
-      layout(466, 374, 1398, 1122, typing: true), layout(678, 174, 2338, 600, typing: true),
     ]
     for source in layouts {
       for destination in layouts {
@@ -175,7 +126,7 @@ final class SessionControlTests: XCTestCase {
         display.receivedGeometry(
           width: source.width, height: source.height, canResize: true, requested: nil)
         display.layout(source.pane)
-        display.layout(layouts[0].pane, previewOnly: true)
+        display.beginLayoutChange()
         display.resume()
         XCTAssertTrue(host.commands.isEmpty)
         display.layout(destination.pane)
@@ -207,7 +158,7 @@ final class SessionControlTests: XCTestCase {
     display.layout(pane)
     display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
     display.sourcePictureChanged(pane.size)
-    display.layout(pane, previewOnly: true)
+    display.beginLayoutChange()
     display.setMatchResolution(false)
     XCTAssertEqual(
       host.commands, [.resize(width: 800, height: 600), .resize(width: 1920, height: 1080)])
@@ -312,11 +263,10 @@ final class SessionControlTests: XCTestCase {
     display.host = host
     let wide = try XCTUnwrap(DesktopPane(size: CGSize(width: 800, height: 600), nativeScale: 1))
     let tall = try XCTUnwrap(DesktopPane(size: CGSize(width: 600, height: 800), nativeScale: 1))
-    let interim = try XCTUnwrap(DesktopPane(size: CGSize(width: 600, height: 400), nativeScale: 1))
     display.receivedGeometry(width: 800, height: 600, canResize: true, requested: nil)
     display.layout(tall)
     display.layout(wide)
-    display.layout(interim, previewOnly: true)
+    display.beginLayoutChange()
     display.receivedGeometry(width: 600, height: 800, canResize: true, requested: nil)
     display.sourcePictureChanged(tall.size)
     display.resume()

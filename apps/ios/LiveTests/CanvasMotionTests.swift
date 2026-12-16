@@ -7,17 +7,37 @@ import XCTest
 /// real one. Record the simulator to see what UIKit, Core Animation and Metal
 /// put on the display together.
 final class CanvasMotionTests: XCTestCase {
+  /// The keyboard covers the desktop. Only a hidden pointer makes it slide.
   @MainActor
-  func testKeyboardShowsTheNextLayoutBeforeTheMacReplies() async throws {
+  func testKeyboardSlidesTheDesktopAndNeverResizesTheMac() async throws {
     let canvas = try await makeCanvas()
     defer { canvas.close() }
-    let full = canvas.renderer.viewport.viewSize
-    for (label, ready) in [
-      ("keyboard-open", { (size: CGSize) in size.height < full.height - 44 }),
-      ("keyboard-close", { (size: CGSize) in size == full }),
-    ] {
-      try await canvas.check(label, pane: ready, change: { canvas.toggleKeyboard() })
+    let layout = canvas.renderer.viewport
+    let full = canvas.desktop.frame
+    let layer = canvas.desktop.metalLayer
+    for (label, height) in [("top", 0.1), ("bottom", 0.95)] {
+      canvas.session.pointer.record(
+        CGPoint(x: layout.remoteSize.width / 2, y: layout.remoteSize.height * height),
+        in: layout.remoteSize)
+      let pointer = full.height * height
+      canvas.toggleKeyboard()
+      try await canvas.wait { canvas.keyboardTop < full.maxY - 44 }
+      try await Task.sleep(for: .milliseconds(900))
+      let frame = canvas.desktop.frame
+      print("DUO_CANVAS \(label) keyboard=\(canvas.keyboardTop) desktop=\(frame)")
+      XCTAssertEqual(frame.size, full.size)
+      XCTAssertEqual(frame.minX, full.minX)
+      XCTAssertGreaterThanOrEqual(frame.minY + pointer, full.minY)
+      XCTAssertLessThan(frame.minY + pointer, canvas.keyboardTop)
+      XCTAssertGreaterThanOrEqual(frame.maxY, canvas.keyboardTop - KeyboardArrows.height - 1)
+      if height < 0.5 { XCTAssertEqual(frame, full) } else { XCTAssertLessThan(frame.minY, 0) }
+      canvas.toggleKeyboard()
+      try await canvas.wait { canvas.desktop.frame == full }
+      try await Task.sleep(for: .milliseconds(700))
     }
+    XCTAssertTrue(canvas.mac.requests.isEmpty)
+    XCTAssertEqual(canvas.renderer.viewport, layout)
+    XCTAssertTrue(canvas.desktop.metalLayer === layer)
   }
 
   @MainActor
@@ -37,14 +57,15 @@ final class CanvasMotionTests: XCTestCase {
 
   /// Turning back before the Mac replies must restore the original desktop.
   @MainActor
-  func testKeyboardReversalReturnsToTheOriginalPicture() async throws {
+  func testRotationReversalReturnsToTheOriginalPicture() async throws {
     let canvas = try await makeCanvas()
     defer { canvas.close() }
     let original = canvas.renderer.viewport
-    canvas.toggleKeyboard()
+    let upright = original.viewSize.width < original.viewSize.height
+    canvas.turn(to: upright ? .landscapeRight : .portrait)
     try await canvas.wait { canvas.renderer.viewport.reflow != nil }
     try await Task.sleep(for: .milliseconds(450))
-    canvas.toggleKeyboard()
+    canvas.turn(to: upright ? .portrait : .landscapeRight)
     try await canvas.wait {
       canvas.renderer.viewport == original && canvas.renderer.inputViewport == original
         && canvas.session.display.pendingMode == nil
@@ -105,6 +126,12 @@ private final class ScriptedCanvas {
     previous?.makeKeyAndVisible()
     defaults.removePersistentDomain(forName: suite)
   }
+
+  var desktop: DesktopSurface {
+    controller.canvas.subviews.lazy.compactMap { $0 as? DesktopSurface }.first!
+  }
+
+  var keyboardTop: CGFloat { controller.canvas.keyboardLayoutGuide.layoutFrame.minY }
 
   func toggleKeyboard() {
     controller.canvas.toggleKeyboard()

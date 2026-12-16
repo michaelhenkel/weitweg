@@ -220,7 +220,7 @@ final class MacSessionTests: XCTestCase {
   }
 
   @MainActor
-  func testKeyboardResizeAtCurrentZoom() async throws {
+  func testKeyboardKeepsTheMacDisplayAtCurrentZoom() async throws {
     try await checkPaneTransitions(
       zoom: SessionPreferences(defaults: .standard).zoom, changePaneShape: false)
   }
@@ -277,15 +277,11 @@ final class MacSessionTests: XCTestCase {
       XCTAssertEqual(result, .completed)
       if result != .completed { throw Failure.Timeout }
     }
-    func settled(allowHostSubstitution: Bool = false) -> Bool {
+    func settled() -> Bool {
       guard let pane = session.display.pane, let shown = renderer.presentedViewport else {
         return false
       }
-      let requested = session.display.logicalSize == pane.pixels(at: zoom)
-      let substituted =
-        allowHostSubstitution
-        && session.notice == String(localized: "This computer kept its current display size.")
-      return session.desktopReady && (requested || substituted)
+      return session.desktopReady && session.display.logicalSize == pane.pixels(at: zoom)
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
@@ -301,8 +297,7 @@ final class MacSessionTests: XCTestCase {
     let generation = session.connectionGeneration
     let firstPane = try XCTUnwrap(session.display.pane).size
     func checkTransition(
-      _ label: String, allowHostSubstitution: Bool = false, expected: @escaping (CGSize) -> Bool,
-      change: () -> Void
+      _ label: String, expected: @escaping (CGSize) -> Bool, change: () -> Void
     ) async throws {
       let start = CACurrentMediaTime()
       let index = presentations.count
@@ -310,10 +305,7 @@ final class MacSessionTests: XCTestCase {
       XCTAssertTrue(session.desktopReady)
       XCTAssertNotNil(renderer.presentedViewport)
       try await wait { presentations.dropFirst(index).contains { expected($0.layout.viewSize) } }
-      try await wait {
-        settled(allowHostSubstitution: allowHostSubstitution)
-          && expected(session.display.pane?.size ?? .zero)
-      }
+      try await wait { settled() && expected(session.display.pane?.size ?? .zero) }
       let matches = presentations.dropFirst(index).filter { expected($0.layout.viewSize) }
       let first = try XCTUnwrap(matches.first)
       let incoming = try XCTUnwrap(
@@ -353,59 +345,31 @@ final class MacSessionTests: XCTestCase {
           XCTAssertGreaterThanOrEqual(rect.height + 0.001, viewport.viewSize.height)
         }
       }
-      if session.display.logicalSize == session.display.pane?.pixels(at: zoom) {
-        XCTAssertEqual(final.layout.desktopRect.width, final.layout.viewSize.width, accuracy: 4)
-        XCTAssertEqual(final.layout.desktopRect.height, final.layout.viewSize.height, accuracy: 4)
-      } else {
-        XCTAssertTrue(allowHostSubstitution)
-        XCTAssertNil(session.display.pendingMode)
-      }
+      XCTAssertEqual(final.layout.desktopRect.width, final.layout.viewSize.width, accuracy: 4)
+      XCTAssertEqual(final.layout.desktopRect.height, final.layout.viewSize.height, accuracy: 4)
       XCTAssertEqual(session.connectionGeneration, generation)
       print(
         "DUO_REFLOW \(label) firstMs=\((first.time-start)*1000) targetPictureMs=\((incoming.time-start)*1000) settledMs=\((final.time-start)*1000) firstPixels=\(first.layout.remoteSize) targetPixels=\(final.layout.remoteSize) pane=\(final.layout.viewSize)"
       )
     }
     if session.laptopInput == nil {
-      try await checkTransition(
-        "keyboard-open", allowHostSubstitution: !changePaneShape,
-        expected: { $0.height < firstPane.height - 44 },
-        change: session.toggleKeyboard)
-      if changePaneShape {
-        let typingPane = try XCTUnwrap(session.display.pane).size
-        let fullFrame = container.frame
-        let narrowWidth = (fullFrame.width * 0.65).rounded()
-        try await checkTransition(
-          "pane-while-typing",
-          expected: { $0.width == narrowWidth && $0.height <= typingPane.height + 1 },
-          change: {
-            container.frame.size.width = narrowWidth
-            container.layoutIfNeeded()
-          })
-        try await checkTransition(
-          "restore-while-typing", expected: { $0 == typingPane },
-          change: {
-            container.frame = fullFrame
-            container.layoutIfNeeded()
-          })
+      let layout = renderer.viewport
+      let index = presentations.count
+      for name in [
+        UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification,
+      ] {
+        let moved = expectation(forNotification: name, object: nil)
+        session.toggleKeyboard()
+        await fulfillment(of: [moved], timeout: 10)
+        XCTAssertNil(session.display.pendingMode)
+        XCTAssertEqual(session.display.pane?.size, firstPane)
+        XCTAssertEqual(renderer.viewport, layout)
       }
-      var keyboardHiddenAt: TimeInterval?
-      let observer = NotificationCenter.default.addObserver(
-        forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
-      ) { _ in
-        MainActor.assumeIsolated { keyboardHiddenAt = CACurrentMediaTime() }
-      }
-      defer { NotificationCenter.default.removeObserver(observer) }
-      let hideStart = CACurrentMediaTime()
-      try await checkTransition(
-        "keyboard-close", expected: { $0 == firstPane },
-        change: {
-          session.toggleKeyboard()
-          // The resize is already in flight when the dismissal action returns.
-          XCTAssertEqual(session.display.pendingMode?.pixels, firstPicture.layout.remoteSize)
-        })
-      try await wait { keyboardHiddenAt != nil }
-      let hidden = try XCTUnwrap(keyboardHiddenAt)
-      print("DUO_KEYBOARD_DISMISS hiddenMs=\((hidden - hideStart) * 1000)")
+      // A late answer to an unwanted request would arrive within this time.
+      try await Task.sleep(for: .seconds(2))
+      XCTAssertEqual(renderer.viewport, layout)
+      XCTAssertTrue(presentations.dropFirst(index).allSatisfy { $0.layout == layout })
+      XCTAssertEqual(session.connectionGeneration, generation)
     } else if !changePaneShape {
       throw XCTSkip("The docked keyboard test requires an undivided desktop.")
     }

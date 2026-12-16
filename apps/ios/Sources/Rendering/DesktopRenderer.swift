@@ -7,9 +7,8 @@ final class DesktopRenderer: NSObject {
   let device: any MTLDevice
   private let queue: any MTLCommandQueue
   private let pipelines: DesktopDraw.Pipelines
-  /// The last desktop stands in for the next one, then dissolves into it.
+  /// The last desktop stands in for the next one until the Mac draws it.
   private var standIn: ReflowPicture?
-  private var dissolve: ReflowDissolve?
   private var presentedReflow: Viewport?
   private let converter: VideoTextureConverter
   private var uploader: FramebufferUploader
@@ -118,21 +117,15 @@ final class DesktopRenderer: NSObject {
 
   private func updateReflow(from old: Viewport) {
     let previous = old.reflow
-    guard viewport.reflow != previous else {
-      if viewport.viewSize != old.viewSize || viewport.zoom != 1 { dissolve = nil }
-      return
-    }
-    dissolve = previous.flatMap { reflow in
-      // The Mac's picture fills the layer that held its stand-in.
-      guard viewport.reflow == nil, reflow.isDelivered(by: viewport.remoteSize) else { return nil }
-      return standIn.map { ReflowDissolve(from: $0) }
-    }
+    guard viewport.reflow != previous else { return }
     if let reflow = viewport.reflow {
       standIn = texture.flatMap { ReflowPicture(texture: $0, reflow: reflow) }
       findSeams()
     } else {
+      let shown = standIn != nil
       standIn = nil
-      if dissolve != nil { return }
+      // The Mac's picture fills the layer that held its stand-in.
+      if shown, previous?.isDelivered(by: viewport.remoteSize) == true { return }
     }
     // An interrupted reflow can also return to the desktop it started from.
     guard let source = viewport.reflow?.source ?? previous?.source else { return }
@@ -155,11 +148,6 @@ final class DesktopRenderer: NSObject {
     command.commit()
   }
 
-  private func finishReflow() {
-    dissolve = nil
-    view?.finishReflow()
-  }
-
   /// A Retina switch can change the Mac layout without changing the pixel extent.
   func awaitNewModePicture() {
     video.awaitNewMode()
@@ -174,14 +162,14 @@ final class DesktopRenderer: NSObject {
 
   func setActive(_ active: Bool) {
     canvasActive = active
-    if !active { finishReflow() }
+    if !active { view?.finishReflow() }
     updateDisplayLink()
   }
 
   func setViewerVisible(_ visible: Bool) {
     guard viewerVisible != visible else { return }
     viewerVisible = visible
-    if !visible { finishReflow() }
+    if !visible { view?.finishReflow() }
     #if REMOTE_MEASUREMENT
       if visible {
         resumeCount += 1
@@ -213,7 +201,6 @@ final class DesktopRenderer: NSObject {
     }
     viewport.fit()
     standIn = nil
-    dissolve = nil
     frameRate.reset()
     frameReceived = nil
     displayedPlayback = nil
@@ -325,8 +312,7 @@ final class DesktopRenderer: NSObject {
 
   private func updateDisplayLink() {
     let pending =
-      dissolve != nil || !video.isEmpty || drawing.hasWork
-      || video.isActive(at: CACurrentMediaTime())
+      !video.isEmpty || drawing.hasWork || video.isActive(at: CACurrentMediaTime())
     view?.setDisplayActive(canDraw && hasContent && pending)
   }
 
@@ -364,24 +350,16 @@ final class DesktopRenderer: NSObject {
         movieTick?(next.sequence, next.received, target, video.period ?? 0, video.count)
       #endif
     }
-    if dissolve != nil {
-      revision &+= 1
-      drawing.request(queuedAt: drawing.hasWork ? drawing.queuedAt : now)
-    }
     // Accepting the picture can start another reflow on a new layer.
     guard let texture, drawing.isDue(at: now), drawable.layer === view.metalLayer else {
       if !video.isActive(at: now) { updateDisplayLink() }
       return
     }
-    draw(drawable, content: content(texture, at: target), target: target, acquired: now)
+    draw(drawable, content: content(texture), target: target, acquired: now)
   }
 
-  private func content(_ texture: any MTLTexture, at time: TimeInterval) -> DesktopDraw.Content {
+  private func content(_ texture: any MTLTexture) -> DesktopDraw.Content {
     if viewport.reflow != nil, let standIn { return .reflow(standIn) }
-    if let opacity = dissolve?.opacity(at: time), opacity > 0, let picture = dissolve?.picture {
-      return .dissolve(texture, from: picture, opacity: opacity)
-    }
-    dissolve = nil
     // The full-source layer absorbs the rounding difference of an even-pixel mode.
     if viewport.drawsFullSource { return .desktop(texture, rect: SIMD4(0, 0, 1, 1)) }
     let rect = viewport.desktopRect

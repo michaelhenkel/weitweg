@@ -368,6 +368,9 @@ struct SessionDrawer: View {
       gesture("Right-click", "Hold still, then lift")
       gesture("Drag", "Hold, then slide")
     }
+    Section("While typing") {
+      gesture("See behind the keyboard", "Drag with three fingers")
+    }
   }
 
   private func gesture(_ action: LocalizedStringKey, _ how: LocalizedStringResource) -> some View {

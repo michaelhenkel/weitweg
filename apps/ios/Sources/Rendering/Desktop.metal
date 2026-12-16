@@ -233,17 +233,6 @@ fragment float4 desktopReflow(Vertex input [[stage_in]],
     return reflowedColor(input.uv * reflow.target, previous, reflow, seams);
 }
 
-// Both pictures describe the same layout. Only opacity changes.
-fragment float4 desktopDissolve(Vertex input [[stage_in]],
-                                texture2d<float> desktop [[texture(0)]],
-                                texture2d<float> previous [[texture(1)]],
-                                constant Reflow &reflow [[buffer(0)]],
-                                constant Seams &seams [[buffer(1)]],
-                                constant float &opacity [[buffer(2)]]) {
-    return mix(desktopColor(input.uv, desktop),
-               reflowedColor(input.uv * reflow.target, previous, reflow, seams), opacity);
-}
-
 // Measurement of the Mac click fixture, in remote desktop coordinates.
 kernel void classifyClickTarget(texture2d<float, access::read> desktop [[texture(0)]],
                                 device uchar *grid [[buffer(0)]],

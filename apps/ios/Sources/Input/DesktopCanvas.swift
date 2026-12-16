@@ -1,4 +1,3 @@
-import GameController
 import MetalKit
 import SwiftUI
 
@@ -80,6 +79,9 @@ final class CanvasContainer: UIView {
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
+  private var lift = DesktopLift()
+  /// The window without the trackpad. The docked keyboard can cover its bottom.
+  private var desktopPane = CGRect.zero
   private let session: SessionModel
   private var configuration: CanvasConfiguration
   private var renderer: DesktopRenderer?
@@ -112,22 +114,10 @@ final class CanvasContainer: UIView {
         setNeedsLayout()
       })
     NotificationCenter.default.addObserver(
-      self, selector: #selector(keyboardDidMove(_:)),
-      name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(keyboardDidMove(_:)),
-      name: UIResponder.keyboardDidShowNotification, object: nil)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(keyboardWillShow(_:)),
-      name: UIResponder.keyboardWillShowNotification, object: nil)
-    NotificationCenter.default.addObserver(
       self, selector: #selector(keyboardWillMove(_:)),
       name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(hardwareKeyboardConnected),
-      name: .GCKeyboardDidConnect, object: nil)
-    // A change to the docked keyboard can resize the visible desktop without
-    // changing this container's bounds. Follow the keyboard's layout pass.
+    // The docked keyboard moves the desktop without changing this container's
+    // bounds. Follow the keyboard's layout pass.
     keyboard.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       keyboard.leadingAnchor.constraint(equalTo: keyboardLayoutGuide.leadingAnchor),
@@ -143,6 +133,10 @@ final class CanvasContainer: UIView {
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
     trackpad.session = session
+    for surface in [input, trackpad] {
+      surface.pointerMoved = { [weak self] in self?.revealPointer() }
+      surface.panned = { [weak self] translation in self?.pan(by: translation) }
+    }
     do {
       let renderer = try session.attachCanvas(self, view: desktop)
       self.renderer = renderer
@@ -202,35 +196,68 @@ final class CanvasContainer: UIView {
       }
       if laptopMode != nil { setLaptopMode(nil) }
     }
-    let keyboardExpected = session.showKeyboard && lower == nil
-    let guide = keyboardLayoutGuide.layoutFrame
-    let keyboardFrame = transition.keyboardFrame(
-      expected: keyboardExpected, guide: guide, bounds: bounds,
-      bottomInset: safeAreaInsets.bottom)
-    let upper = desktopFrame(regions.desktop, keyboard: keyboardFrame)
-    let keyboardConstrained = upper.height < regions.desktop.height
+    let keyboardFrame = session.showKeyboard && lower == nil ? dockedKeyboard : nil
+    let visible = visibleDesktop(regions.desktop, keyboard: keyboardFrame)
     let showArrows =
-      keyboardConstrained
-      && (keyboardFrame?.minY ?? upper.maxY) - upper.maxY >= KeyboardArrows.height
+      visible.height < regions.desktop.height
+      && (keyboardFrame?.minY ?? visible.maxY) - visible.maxY >= KeyboardArrows.height
     trackpad.isHidden =
       !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
     if trackpad.isHidden { trackpad.endPointerMotion() }
     if let region = regions.trackpad { trackpad.frame = region }
-    let ready = transition.canCommit(
-      keyboardExpected: keyboardExpected, keyboardConstrained: keyboardConstrained,
-      guide: guide, bounds: bounds, window: window.map { convert($0.bounds, from: $0) })
-    update(size: upper.size, keyboardConstrained: keyboardConstrained, previewOnly: !ready)
-    placeDesktop(in: upper, showArrows: showArrows)
+    // Opening the keyboard never changes the pane, so the Mac keeps its display.
+    update(size: regions.desktop.size)
+    desktopPane = regions.desktop
+    lift.layout(
+      pane: desktopPane.size, visibleHeight: visible.height, pointer: pointerHeight ?? 0)
+    placeDesktop(above: visible, showArrows: showArrows)
   }
 
-  private func placeDesktop(in frame: CGRect, showArrows: Bool) {
+  /// UIKit reports the bottom safe area when no keyboard is docked.
+  private var dockedKeyboard: CGRect? {
+    let guide = keyboardLayoutGuide.layoutFrame
+    return guide.height > safeAreaInsets.bottom + 1 ? guide : nil
+  }
+
+  private var desktopFrame: CGRect { desktopPane.offsetBy(dx: 0, dy: -lift.offset) }
+
+  private var pointerHeight: CGFloat? {
+    guard let viewport = renderer?.inputViewport else { return nil }
+    let pointer = session.pointer.position(in: viewport)
+    return viewport.desktopRect.minY + pointer.y * viewport.pointScale
+  }
+
+  /// Keep the pointer above the keyboard while a finger moves it.
+  private func revealPointer() {
+    guard let pointerHeight else { return }
+    lift.reveal(pointerHeight)
+    moveDesktop()
+  }
+
+  /// Pan a magnified picture first, then the part behind the keyboard.
+  private func pan(by translation: CGPoint) {
+    guard let renderer else { return }
+    let start = renderer.viewport.desktopRect.minY
+    renderer.viewport.pan(by: translation)
+    lift.pan(by: translation.y - (renderer.viewport.desktopRect.minY - start))
+    moveDesktop()
+  }
+
+  private func moveDesktop() {
+    guard desktop.frame != desktopFrame else { return }
+    desktop.frame = desktopFrame
+    input.frame = desktopFrame
+  }
+
+  private func placeDesktop(above visible: CGRect, showArrows: Bool) {
+    let frame = desktopFrame
     if showArrows, arrows.superview == nil {
       // The first keyboard frame begins below the visible desktop. Giving
       // UIKit a real starting frame avoids flying in from the origin.
       UIView.performWithoutAnimation {
-        let start = desktop.layer.presentation()?.frame ?? desktop.frame
         arrows.frame = CGRect(
-          x: frame.minX, y: start.maxY, width: frame.width, height: KeyboardArrows.height)
+          x: visible.minX, y: desktopPane.maxY, width: visible.width,
+          height: KeyboardArrows.height)
         addSubview(arrows)
         arrows.layoutIfNeeded()
       }
@@ -239,14 +266,15 @@ final class CanvasContainer: UIView {
     let layout = {
       if showArrows {
         self.arrows.frame = CGRect(
-          x: frame.minX, y: frame.maxY, width: frame.width, height: KeyboardArrows.height)
+          x: visible.minX, y: visible.maxY, width: visible.width, height: KeyboardArrows.height)
       }
       self.desktop.frame = frame
       self.input.frame = frame
       // Commit both bounds in the same UIKit transaction, including a reversal.
       self.desktop.layoutIfNeeded()
     }
-    guard frame != desktop.frame, frame.width == desktop.frame.width,
+    let moves = frame != desktop.frame || showArrows && arrows.frame.minY != visible.maxY
+    guard moves, frame.size == desktop.frame.size,
       UIView.inheritedAnimationDuration == 0, !UIAccessibility.isReduceMotionEnabled,
       let animation = keyboardAnimation, animation.endTime > CACurrentMediaTime()
     else {
@@ -258,7 +286,7 @@ final class CanvasContainer: UIView {
       options: animation.options, animations: layout)
   }
 
-  private func desktopFrame(_ pane: CGRect, keyboard: CGRect?) -> CGRect {
+  private func visibleDesktop(_ pane: CGRect, keyboard: CGRect?) -> CGRect {
     guard let keyboard,
       keyboard.minY > pane.minY, keyboard.intersects(pane)
     else { return pane }
@@ -284,20 +312,6 @@ final class CanvasContainer: UIView {
     setNeedsLayout()
   }
 
-  private func keyboardFrame(_ notification: Notification) -> CGRect? {
-    guard let screen = notification.object as? UIScreen, screen === window?.windowScene?.screen,
-      let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-      keyboard.isFirstResponder, end.height > safeAreaInsets.bottom + 1
-    else { return nil }
-    return screen.coordinateSpace.convert(end, to: self)
-  }
-
-  @objc private func keyboardWillShow(_ notification: Notification) {
-    guard keyboardFrame(notification) != nil else { return }
-    transition.keyboardOpening()
-    setNeedsLayout()
-  }
-
   @objc private func keyboardWillMove(_ notification: Notification) {
     guard let screen = notification.object as? UIScreen, screen === window?.windowScene?.screen,
       let info = notification.userInfo,
@@ -309,19 +323,6 @@ final class CanvasContainer: UIView {
     keyboardAnimation = KeyboardAnimation(
       endTime: CACurrentMediaTime() + duration,
       options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)])
-  }
-
-  @objc private func keyboardDidMove(_ notification: Notification) {
-    guard let rect = keyboardFrame(notification) else { return }
-    transition.keyboardArrived(
-      rect, guide: keyboardLayoutGuide.layoutFrame, bounds: bounds,
-      didShow: notification.name == UIResponder.keyboardDidShowNotification)
-    setNeedsLayout()
-  }
-
-  @objc private func hardwareKeyboardConnected() {
-    transition.resetKeyboard()
-    setNeedsLayout()
   }
 
   func setLaptopMode(_ mode: LaptopInputMode?) {
@@ -359,6 +360,8 @@ final class CanvasContainer: UIView {
       #else
         input.accessibilityValue = configuration.desktopDescription
       #endif
+      // The same pointer can be at another height on a resized desktop.
+      revealPointer()
     }
     if configuration.touchMode != self.configuration.touchMode {
       input.mode = configuration.touchMode == .trackpad ? .desktopTrackpad : .direct
@@ -374,18 +377,17 @@ final class CanvasContainer: UIView {
     if focusChanged { scheduleFocusUpdate() }
   }
 
-  private func update(size: CGSize, keyboardConstrained: Bool, previewOnly: Bool) {
+  private func update(size: CGSize) {
     guard let renderer,
       let current = DesktopPane(
         size: size, nativeScale: traitCollection.displayScale,
-        singleHEVCPicture: session.profile?.usesMacMedia == true,
-        keyboardConstrained: keyboardConstrained)
+        singleHEVCPicture: session.profile?.usesMacMedia == true)
     else { return }
     if fitGeneration != configuration.fitGeneration {
       renderer.viewport.fit()
       fitGeneration = configuration.fitGeneration
     }
-    session.display.layout(current, previewOnly: previewOnly)
+    session.display.layout(current)
   }
 
   // UIKit focus changes can re-enter SwiftUI. Run them after the current

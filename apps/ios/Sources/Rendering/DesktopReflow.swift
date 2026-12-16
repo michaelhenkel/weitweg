@@ -111,20 +111,3 @@ struct SeamFinder {
     encoder.endEncoding()
   }
 }
-
-/// The Mac's picture replaces its stand-in without moving anything.
-struct ReflowDissolve {
-  static let duration: TimeInterval = 0.2
-  let picture: ReflowPicture
-  private var start: TimeInterval?
-
-  init(from picture: ReflowPicture) { self.picture = picture }
-
-  /// Opacity of the outgoing picture, counted from its first draw.
-  mutating func opacity(at time: TimeInterval) -> Float {
-    let begin = start ?? time
-    start = begin
-    let t = Float(max(0, min(1, (time - begin) / Self.duration)))
-    return 1 - t * t * (3 - 2 * t)
-  }
-}

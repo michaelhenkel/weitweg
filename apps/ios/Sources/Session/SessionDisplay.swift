@@ -64,14 +64,10 @@ final class SessionDisplay {
     if pendingMode != nil { renderer?.discardQueuedVideo() }
   }
 
-  func layout(_ pane: DesktopPane, previewOnly: Bool = false) {
-    if previewOnly {
-      beginLayoutChange()
-    } else {
-      self.previewOnly = false
-    }
+  func layout(_ pane: DesktopPane) {
+    previewOnly = false
     updateDisplay(pane)
-    guard !previewOnly, let withheldPicture else { return }
+    guard let withheldPicture else { return }
     self.withheldPicture = nil
     // A static desktop may have supplied its only update before layout settled.
     if withheldPicture == desiredMode?.pixels && remoteSize == withheldPicture {

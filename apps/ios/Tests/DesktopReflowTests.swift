@@ -13,9 +13,7 @@ final class DesktopReflowTests: XCTestCase {
   ]
 
   private func mode(_ pane: CGSize, zoom: CGFloat = 2.5) throws -> DesktopMode {
-    try XCTUnwrap(
-      DesktopPane(size: pane, nativeScale: 3, keyboardConstrained: pane.height < 420)
-    ).displayMode(at: zoom)
+    try XCTUnwrap(DesktopPane(size: pane, nativeScale: 3)).displayMode(at: zoom)
   }
 
   func testEveryPanePairKeepsWindowsInPlaceWhenTheMacReplies() throws {
@@ -71,18 +69,6 @@ final class DesktopReflowTests: XCTestCase {
     XCTAssertEqual(layout, waiting)
   }
 
-  func testPictureFadesFromItsFirstDraw() throws {
-    var dissolve = ReflowDissolve(from: try TestDesktop(CGSize(width: 1000, height: 700)).picture())
-    XCTAssertEqual(dissolve.opacity(at: 40), 1)
-    var last: Float = 1
-    for step in 1...12 {
-      let opacity = dissolve.opacity(at: 40 + ReflowDissolve.duration * Double(step) / 12)
-      XCTAssertLessThan(opacity, last)
-      last = opacity
-    }
-    XCTAssertEqual(last, 0)
-  }
-
   func testMetalArrangesTheLastDesktopForTheNextLayout() async throws {
     let wide = CGSize(width: 1000, height: 700)
     let tall = CGSize(width: 700, height: 1000)
@@ -113,26 +99,6 @@ final class DesktopReflowTests: XCTestCase {
       if to.width > from.width { expect(from.width - 60, 13, .menuBar, "Previous status items") }
       if to.height > from.height {
         expect(from.width / 2, from.height - TestDesktop.dockMiddle, .wallpaper, "Previous Dock")
-      }
-    }
-  }
-
-  /// The Mac's picture appears in place. Nothing in common moves or dims.
-  func testDissolveChangesOnlyWhatTheMacDrewDifferently() async throws {
-    let from = CGSize(width: 700, height: 1000)
-    let to = CGSize(width: 1000, height: 700)
-    let source = try TestDesktop(from)
-    let standIn = try await source.drawn(for: to)
-    let target = try TestDesktop(to)
-    for opacity: Float in [1, 0.5, 0] {
-      let image = try await source.drawn(for: to, dissolvingInto: target.texture, opacity: opacity)
-      for (x, y) in [(58, 78), (300, 200), (940, 13), (500, 669), (998, 400), (350, 600)] {
-        let index = y * Int(to.width) + x
-        for channel in 0..<3 {
-          let end = Float(target.pixels[index * 4 + channel])
-          let expected = Float(standIn[index][channel]) * opacity + end * (1 - opacity)
-          XCTAssertEqual(Float(image[index][channel]), expected, accuracy: 2, "\(x), \(y)")
-        }
       }
     }
   }
@@ -352,7 +318,6 @@ private struct TestDesktop {
 
   let size: CGSize
   let texture: any MTLTexture
-  let pixels: [UInt8]
 
   init(_ size: CGSize) throws {
     self.size = size
@@ -384,7 +349,6 @@ private struct TestDesktop {
     texture.replace(
       region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels,
       bytesPerRow: width * 4)
-    self.pixels = pixels
   }
 
   private static func texture(_ size: CGSize, device: any MTLDevice, usage: MTLTextureUsage)
@@ -405,9 +369,7 @@ private struct TestDesktop {
   }
 
   /// Runs the production search and draw, then reads the colors back by point.
-  func drawn(
-    for target: CGSize, dissolvingInto next: (any MTLTexture)? = nil, opacity: Float = 1
-  ) async throws -> [[UInt8]] {
+  func drawn(for target: CGSize) async throws -> [[UInt8]] {
     let device = texture.device
     let library = try XCTUnwrap(device.makeDefaultLibrary())
     let queue = try XCTUnwrap(device.makeCommandQueue())
@@ -417,11 +379,8 @@ private struct TestDesktop {
     let result = try Self.texture(target, device: device, usage: .renderTarget)
     let command = try XCTUnwrap(queue.makeCommandBuffer())
     pipelines.seams.encode(picture, into: command)
-    let content =
-      next.map { DesktopDraw.Content.dissolve($0, from: picture, opacity: opacity) }
-      ?? .reflow(picture)
     XCTAssertTrue(
-      DesktopDraw(queue: queue, pipelines: pipelines, content: content)
+      DesktopDraw(queue: queue, pipelines: pipelines, content: .reflow(picture))
         .encode(into: command, target: result))
     command.commit()
     await command.completed()

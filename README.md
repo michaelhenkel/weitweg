@@ -59,7 +59,7 @@ Swipe in from the right edge for the keyboard, zoom, display settings and shortc
 
 ## Keyboard and laptop posture
 
-Choose **Keyboard** in the drawer to type. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
+Choose **Keyboard** in the drawer to type. The keyboard slides over the desktop and the remote computer keeps its display size. The desktop moves up when needed to keep the pointer in view. Drag with three fingers to reach the rest. Tap an arrow for a single step or hold it to repeat. On an undivided screen the arrows sit above the keyboard. On a half-open Duo the keyboard opens below the desktop automatically. Choose **Trackpad** to use that half for pointing, then **Keyboard** to switch back. When the panes are side by side, the second pane acts as a trackpad.
 
 A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** includes Escape, Tab, Undo, app switching and Spotlight. A connected mouse supports right-click, drag and scroll.
 
@@ -71,7 +71,7 @@ A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** i
 | **Mac · Standard** | Encrypted desktop updates over TCP. Choose **Use Standard mode** if High Performance cannot connect. | Silent |
 | **VNC with TLS or VeNCrypt** | Encrypted VNC. A server that supports single-screen resizing can follow the phone’s display area. | Silent |
 
-- **Match screen size** asks the remote computer to resize its desktop when you rotate, fold or open the keyboard. Until the new picture arrives, Weitweg arranges the last one for the new shape: windows stay at their size and place, and the Dock and status icons move to the new edges. A pinched view stays magnified. Fixed-size servers fill the available area by cropping at the edges.
+- **Match screen size** asks the remote computer to resize its desktop when you rotate or fold. Until the new picture arrives, Weitweg arranges the last one for the new shape: windows stay at their size and place, and the Dock and status icons move to the new edges. A pinched view stays magnified. Fixed-size servers fill the available area by cropping at the edges.
 - **Zoom** changes the size of desktop controls up to 500%, within the limits of the current pane. Drag the slider for a Metal preview. Release it to request the new resolution. Compatible Macs can provide a Retina image. Pinch to magnify the current picture locally. **Fit** restores 100%.
 - **Display** shows the desktop size and, in High Performance mode, the video dimensions. **Show FPS** counts distinct pictures presented on a physical device. A still desktop can read zero. **Frame to screen** measures the time from a decoded picture reaching the renderer to its appearance.
 - **Clipboard** transfers plain text on servers that support standard VNC clipboard messages. Text transfers use Latin-1. The built-in macOS server did not send clipboard updates in the device test.

@@ -4,22 +4,15 @@ import Foundation
 /// A pane in UIKit points. Both framebuffer axes use the same density.
 struct DesktopPane: Equatable {
   static let supportedZoom: ClosedRange<CGFloat> = 0.5...5
-  // A shorter logical workspace can put macOS authentication fields below the display.
-  private static let minimumTypingHeight: CGFloat = 600
 
   let size: CGSize
   let nativeScale: CGFloat
   private let singleHEVCPicture: Bool
-  private let keyboardConstrained: Bool
-  init?(
-    size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false,
-    keyboardConstrained: Bool = false
-  ) {
+  init?(size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false) {
     guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
       nativeScale.isFinite, nativeScale > 0
     else { return nil }
     self.singleHEVCPicture = singleHEVCPicture
-    self.keyboardConstrained = keyboardConstrained
     self.size = size
     self.nativeScale = nativeScale
   }
@@ -32,11 +25,7 @@ struct DesktopPane: Equatable {
   }
   private var baseDensity: CGFloat { min(maximumDensity, nativeScale) }
   var zoomRange: ClosedRange<CGFloat> {
-    let minimum = max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)
-    let maximum = Self.supportedZoom.upperBound
-    guard keyboardConstrained else { return minimum...maximum }
-    let typingZoom = size.height * baseDensity / Self.minimumTypingHeight
-    return minimum...max(minimum, min(maximum, typingZoom))
+    max(Self.supportedZoom.lowerBound, baseDensity / maximumDensity)...Self.supportedZoom.upperBound
   }
 
   func presentationDensity(at zoom: CGFloat) -> CGFloat {
@@ -98,7 +87,7 @@ struct DesktopModeHistory: Codable, Equatable {
   func preferred(_ requested: DesktopMode, resizingPane: Bool) -> DesktopMode {
     guard requested.retina else { return requested }
     if let known = modes.last(where: { $0.logical == requested.logical }) { return known }
-    // Keep the negotiated density through rotations and keyboard contraction.
+    // Keep the negotiated density through rotations and smaller panes.
     // A larger workspace or a new zoom can negotiate Retina again.
     if resizingPane, let active = modes.last, !active.retina {
       let from = active.logical
@@ -311,20 +300,11 @@ struct CanvasTransition {
   private var coverActive: Bool?
   private var retiringScreen = false
   var hasDestination: Bool { destinationBounds == nil && !retiringScreen }
-  private var dockedFrame: CGRect?
-  private var alternateFrame: CGRect?
-  private var keyboardDestination: CGRect?
-  private var keyboardInWindow: (size: CGSize, frame: CGRect)?
-  // During a window handoff UIKit can start a second presentation before
-  // completing the first. A nil count means the keyboard is attached.
-  private var pendingShows: Int?
 
   mutating func begin(to size: CGSize) -> UUID {
-    keyboardInWindow = nil
     let id = UUID()
     active = id
     destinationBounds = size
-    keyboardDestination = nil
     return id
   }
 
@@ -342,8 +322,8 @@ struct CanvasTransition {
     retiringScreen = false
   }
 
-  // The outgoing screen can still report changes to its keyboard before
-  // UIKit moves the scene to the other side of the hinge.
+  // The outgoing screen can still lay out before UIKit moves the scene to the
+  // other side of the hinge.
   mutating func hingeChanged(closed: Bool?) {
     if let closed, let coverActive, closed != coverActive {
       retiringScreen = true
@@ -351,122 +331,9 @@ struct CanvasTransition {
     coverActive = closed
   }
 
-  mutating func keyboardFrame(
-    expected: Bool, guide: CGRect, bounds: CGRect, bottomInset: CGFloat
-  ) -> CGRect? {
-    guard expected else { return nil }
-    // The guide can catch up after the last keyboard notification. Reconcile
-    // it on layout as well, including a return to the other confirmed pose.
-    if pendingShows == nil, guide.height > bottomInset + 1, guide != dockedFrame {
-      if guide == alternateFrame {
-        confirmKeyboard(guide, guide: guide, bounds: bounds)
-      } else if let keyboardDestination {
-        confirmKeyboard(keyboardDestination, guide: guide, bounds: bounds)
-      }
-    }
-    // Retain a confirmed typing pane when the keyboard temporarily retracts
-    // on a half-turn. Never project the old height onto a new screen.
-    if let dockedFrame, dockedFrame.maxY == bounds.maxY, dockedFrame.width == bounds.width {
-      return dockedFrame
-    }
-    return guide.height > bottomInset + 1 ? guide : nil
-  }
-
   mutating func detach() {
-    keyboardInWindow = nil
     retiringScreen = false
     coverActive = nil
-    alternateFrame = nil
-    keyboardDestination = nil
-    pendingShows = dockedFrame == nil ? nil : 0
-  }
-
-  mutating func resetKeyboard() {
-    keyboardInWindow = nil
-    dockedFrame = nil
-    alternateFrame = nil
-    keyboardDestination = nil
-    pendingShows = nil
-  }
-
-  // A predicted end frame can change while the keyboard is opening.
-  // The matching didShow event owns the first typing layout.
-  mutating func keyboardOpening() {
-    keyboardInWindow = nil
-    if let pendingShows {
-      self.pendingShows = pendingShows + 1
-    } else if active == nil, dockedFrame == nil {
-      pendingShows = 1
-    }
-  }
-
-  // A keyboard notification can describe the new width with the old height.
-  // Accept it only when all three frames agree in the same coordinate space.
-  mutating func keyboardArrived(
-    _ end: CGRect, guide: CGRect, bounds: CGRect, didShow: Bool = false
-  ) {
-    // UIKit reattaches the responder on a new screen. Its first frame change
-    // can still contain the outgoing keyboard's insets.
-    if let pendingShows {
-      guard didShow else { return }
-      if pendingShows > 1 {
-        self.pendingShows = pendingShows - 1
-        return
-      }
-      self.pendingShows = nil
-    }
-    guard !retiringScreen else { return }
-    keyboardInWindow = nil
-    keyboardDestination = end
-    confirmKeyboard(end, guide: guide, bounds: bounds)
-  }
-
-  private mutating func confirmKeyboard(_ end: CGRect, guide: CGRect, bounds: CGRect) {
-    guard hasDestination, guide.width > 0, guide.height > 0,
-      guide.minX == bounds.minX, guide.maxX == bounds.maxX, guide.maxY == bounds.maxY,
-      abs(end.minX - guide.minX) < 1, abs(end.maxX - guide.maxX) < 1,
-      abs(end.minY - guide.minY) < 1, abs(end.maxY - guide.maxY) < 1
-    else { return }
-    keyboardDestination = nil
-    if dockedFrame != guide { alternateFrame = dockedFrame }
-    dockedFrame = guide
-  }
-
-  mutating func canCommit(
-    keyboardExpected: Bool, keyboardConstrained: Bool, guide: CGRect, bounds: CGRect,
-    window: CGRect? = nil
-  ) -> Bool {
-    guard hasDestination else { return false }
-    if !keyboardExpected {
-      resetKeyboard()
-      return !keyboardConstrained
-    }
-    // Even a matching notification and guide may describe a keyboard in
-    // transit. Only the coordinator's completion releases a typing layout.
-    guard active == nil, pendingShows == nil else { return false }
-    // UIKit withdraws the software keyboard during a half-turn. Its safe-area
-    // guide must never replace the typing pane on the Mac.
-    if keyboardConstrained {
-      // UIKit can keep the window-wide guide when only the pane narrows.
-      // Accept that exact keyboard or its intersection with the current pane.
-      if let window, let keyboardInWindow, keyboardInWindow.size == window.size {
-        let local = keyboardInWindow.frame.offsetBy(dx: window.minX, dy: window.minY)
-        let clipped = local.intersection(bounds)
-        if clipped.width == bounds.width, clipped.maxY == bounds.maxY,
-          clipped.height == local.height, guide == local || guide == clipped
-        {
-          return true
-        }
-      }
-      guard dockedFrame == guide, guide.minX == bounds.minX, guide.maxX == bounds.maxX,
-        guide.maxY == bounds.maxY
-      else { return false }
-      if let window, window.minX == bounds.minX, window.maxX == bounds.maxX {
-        keyboardInWindow = (window.size, guide.offsetBy(dx: -window.minX, dy: -window.minY))
-      }
-      return true
-    }
-    return dockedFrame == nil
   }
 }
 

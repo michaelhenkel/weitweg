@@ -3,6 +3,9 @@ import UIKit
 @MainActor
 final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   weak var renderer: DesktopRenderer?
+  /// A relative gesture moved the Mac pointer.
+  var pointerMoved: (() -> Void)?
+  var panned: ((CGPoint) -> Void)?
   enum Mode { case direct, desktopTrackpad, separateTrackpad }
 
   var mode: Mode = .direct {
@@ -158,6 +161,11 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     return super.gestureRecognizerShouldBegin(recognizer)
   }
 
+  /// Under a direct touch the desktop stays where the finger expects it.
+  private func followPointer() {
+    if relative { pointerMoved?() }
+  }
+
   private func point(_ location: CGPoint) -> CGPoint { target?.point(at: location) ?? .zero }
   private func mousePoint(_ location: CGPoint) -> CGPoint {
     mode == .separateTrackpad ? pointer : renderer?.inputViewport.remotePoint(location) ?? .zero
@@ -170,6 +178,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
         at: destination, down: gesture.startTime, up: gesture.endTime)
     #endif
     target?.click(destination, button: .primary)
+    followPointer()
   }
   #if REMOTE_MEASUREMENT
     func measureFirstClick(at point: CGPoint) {
@@ -179,7 +188,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     }
   #endif
   @objc private func held(_ gesture: DesktopHoldRecognizer) {
-    let location = gesture.location(in: self)
+    // A relative drag can slide this surface under the finger.
+    let location = gesture.location(in: relative ? superview : self)
     switch gesture.state {
     case .began:
       hold = HeldPointer(start: location, anchor: point(gesture.origin))
@@ -197,6 +207,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       if hold.dragging {
         target?.move(destination, buttons: .primaryOnly)
         if gesture.state == .ended { target?.move(destination, buttons: .released) }
+        followPointer()
       } else if gesture.state == .ended {
         target?.click(hold.anchor, button: .secondary)
       }
@@ -222,6 +233,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
           x: pointer.x + (location.x - lastHover.x) / scale,
           y: pointer.y + (location.y - lastHover.y) / scale),
         buttons: .released)
+      followPointer()
     } else {
       target?.move(mousePoint(location), buttons: .released)
     }
@@ -247,6 +259,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
           y: pointer.y + delta.y / scale),
         buttons: mouseDragging ? .primaryOnly : .released)
       gesture.setTranslation(.zero, in: self)
+      followPointer()
     } else {
       target?.move(mousePoint(location), buttons: mouseDragging ? .primaryOnly : .released)
     }
@@ -287,6 +300,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
           x: pointer.x + travel.x / scale,
           y: pointer.y + travel.y / scale), buttons: .released)
       gesture.setTranslation(.zero, in: self)
+      followPointer()
     case .pan:
       if gesture.state == .began {
         let location = gesture.location(in: self)
@@ -300,7 +314,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   }
 
   @objc private func panView(_ gesture: UIPanGestureRecognizer) {
-    renderer?.viewport.pan(by: gesture.translation(in: self))
+    panned?(gesture.translation(in: self))
     gesture.setTranslation(.zero, in: self)
   }
 

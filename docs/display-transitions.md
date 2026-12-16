@@ -2,10 +2,18 @@
 
 ## The next layout while the Mac changes mode
 
-macOS needs between one and two seconds to deliver pixels in a new mode. The
-client cannot shorten that. It does know both desktops as soon as UIKit
-supplies the destination pane: the picture on screen and the mode it is about
-to request.
+macOS needs between one and two seconds to deliver pixels in a new mode. In the
+Screen Sharing log of the test Mac, stopping the running capture took about
+1.0 s in each of 836 cases, regardless of the size or age of the stream. Most
+resizes then waited about 0.5 s more before the Mac announced the new mode.
+The display itself had changed within about 0.1 s.
+
+Only a rotation or a fold changes the mode. The keyboard covers the desktop
+and slides it when the pointer would be hidden. No request reaches the Mac, so
+there is nothing to wait for.
+
+The client knows both desktops as soon as UIKit supplies the destination pane:
+the picture on screen and the mode it is about to request.
 
 Both layouts use the same number of UIKit points per Mac point in most turns.
 macOS keeps windows at their size and distance from the top left corner. The
@@ -13,8 +21,8 @@ last picture therefore already shows most of the next layout in the right
 place. Weitweg uses this in four steps.
 
 1. The layer with the last picture stays on screen, pinned to the top left
-   corner at its size. The UIKit animation of the window or keyboard moves
-   the edges of the pane around it.
+   corner at its size. The UIKit animation of the window moves the edges of
+   the pane around it.
 2. A second Metal layer behind it has the proportions of the requested mode.
    Metal draws the expected layout there from the last picture. Windows stay
    in place. The status items keep their distance from the right edge and the
@@ -22,8 +30,9 @@ place. Weitweg uses this in four steps.
    with it. Uncovered space continues the colors at the edge of the picture.
 3. When the second layer reaches the display, the first fades over 250 ms
    where the two overlap. The rest stays until the pane has moved past it.
-4. The Mac's picture arrives on the same layer. Metal dissolves from the
-   expected layout to the real one over 200 ms. No geometry changes.
+4. The Mac's picture replaces the expected layout on the same layer in one
+   frame. No geometry changes. An earlier build dissolved over 200 ms, which
+   showed text twice where it wrapped differently.
 
 A compute pass finds the parts that move. It measures the detail in each row
 near the top and bottom edges and in each column of the menu bar, then cuts
@@ -31,10 +40,8 @@ where the picture is flat. If no row is flat, that part stays where it was.
 The pass runs once for each change of layout. It also supplies a color for
 corners of the pane that neither layer covers.
 
-A pane above the keyboard can be too short for 600 Mac points at the saved
-zoom. Mac points then change size. Both layers share one parent view, and its
-scale joins the keyboard animation. If the pane changes again before a reply,
-the latest layout gets its own layer. At most two earlier layers remain.
+If the pane changes again before a reply, the latest layout gets its own layer.
+At most two earlier layers remain.
 
 Touch uses the transform of the last picture. It is ignored over the menu bar
 when the width changes, over the Dock, and beyond the edge of the last picture.
@@ -46,7 +53,9 @@ The expected layout is an estimate. A window that macOS has to shrink, text
 that wraps differently and content the last picture did not include appear
 with the Mac's own picture.
 
-### Checks of the current build
+### Checks of build 37
+
+Build 37 still resized the Mac for the keyboard and dissolved between pictures.
 
 The unfolded layouts were checked with geometry tests and with an offline
 Metal render of two recorded desktops. The app ran on the cover display of the
@@ -70,8 +79,8 @@ a live Mac or the refresh rate of the panel.
 
 - Run `DesktopReflowTests` and `RenderingTests` for the geometry, input, GPU
   pixel and interruption checks.
-- In WeitwegLive, `CanvasMotionTests` turns the interface, opens and closes
-  the system keyboard, and reverses before a reply. It needs no Mac. Record
+- In WeitwegLive, `CanvasMotionTests` turns the interface, reverses before a
+  reply, and checks that the system keyboard only slides the desktop. It needs no Mac. Record
   the simulator display and check the encoded frames. A presentation callback
   cannot detect a layer that moves or an uncovered corner.
 - `MacSessionTests` reports the first matching pane, first target picture and
