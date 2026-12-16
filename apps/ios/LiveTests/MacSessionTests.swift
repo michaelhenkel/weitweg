@@ -286,7 +286,6 @@ final class MacSessionTests: XCTestCase {
         allowHostSubstitution
         && session.notice == String(localized: "This computer kept its current display size.")
       return session.desktopReady && (requested || substituted) && shown.presentationScale == 1
-        && shown.reveal == nil
         && shown.viewSize == pane.size && shown.remoteSize == session.display.remoteSize
         && session.display.desktopAccessibilityValue == session.display.resolutionText
     }
@@ -320,47 +319,28 @@ final class MacSessionTests: XCTestCase {
       let incoming = try XCTUnwrap(
         matches.first { $0.layout.remoteSize == session.display.remoteSize })
       let final = try XCTUnwrap(matches.last)
-      let openings = matches.compactMap { $0.layout.reveal }
-      let retained = matches.prefix { $0.layout.remoteSize != final.layout.remoteSize }
-      let intervals = zip(matches, matches.dropFirst()).map { earlier, later in
-        later.time - earlier.time
+      // A count of moving frames cannot detect the desktop sliding into
+      // a corner. At fixed bounds the retained geometry must be stationary.
+      let retained = matches.filter {
+        $0.layout.remoteSize != final.layout.remoteSize
+          && $0.layout.viewSize == final.layout.viewSize && $0.layout.presentationScale == 1
       }
-      let longest = intervals.max() ?? 0
-      print(
-        "DUO_PRESENTATIONS \(label) retained=\(retained.count) opening=\(openings.count) longestGapMs=\(longest * 1000)"
-      )
-      if !UIAccessibility.isReduceMotionEnabled, first.layout.remoteSize != final.layout.remoteSize,
-        first.layout.displayScale == .retaining, final.layout.drawsFullSource
-      {
-        XCTAssertGreaterThan(openings.count, 1, label)
-        XCTAssertNotEqual(openings.first, openings.last, label)
-        if incoming.time - first.time > 0.5 {
-          XCTAssertGreaterThan(retained.count, 2, label)
-          let last = try XCTUnwrap(retained.last)
-          XCTAssertLessThan(
-            last.layout.desktopRect.minX + last.layout.desktopRect.minY,
-            first.layout.desktopRect.minX + first.layout.desktopRect.minY, label)
-        }
+      for sample in retained {
+        let rect = sample.layout.desktopRect
+        XCTAssertEqual(rect.midX, final.layout.viewSize.width / 2, accuracy: 0.001, label)
+        XCTAssertEqual(rect.midY, final.layout.viewSize.height / 2, accuracy: 0.001, label)
       }
-      XCTAssertNil(final.layout.reveal)
+      if final.layout.drawsFullSource, incoming.layout.viewSize == final.layout.viewSize {
+        XCTAssertEqual(incoming.layout.desktopRect, final.layout.desktopRect, label)
+      }
       for sample in matches {
         let viewport = sample.layout
         let rect = viewport.desktopRect
         let picture = viewport.remoteSize
         XCTAssertEqual(rect.width / picture.width, rect.height / picture.height, accuracy: 0.0001)
         if viewport.displayScale == .retaining {
-          if let opening = viewport.reveal {
-            XCTAssertEqual(viewport.remoteSize, final.layout.remoteSize)
-            XCTAssertEqual(
-              rect.minX, min(opening.minX, max(0, viewport.viewSize.width - rect.width)),
-              accuracy: 0.001)
-            XCTAssertEqual(
-              rect.minY, min(opening.minY, max(0, viewport.viewSize.height - rect.height)),
-              accuracy: 0.001)
-            XCTAssertTrue(opening.insetBy(dx: -0.001, dy: -0.001).contains(viewport.visibleDesktop))
-          }
-          XCTAssertLessThanOrEqual(rect.maxX, viewport.viewSize.width + 0.001)
-          XCTAssertLessThanOrEqual(rect.maxY, viewport.viewSize.height + 0.001)
+          XCTAssertEqual(rect.midX, viewport.viewSize.width / 2, accuracy: 0.001)
+          XCTAssertEqual(rect.midY, viewport.viewSize.height / 2, accuracy: 0.001)
           XCTAssertGreaterThanOrEqual(rect.minX, -0.001)
           XCTAssertGreaterThanOrEqual(rect.minY, -0.001)
           let coverage = max(
@@ -382,7 +362,7 @@ final class MacSessionTests: XCTestCase {
       }
       XCTAssertEqual(session.connectionGeneration, generation)
       print(
-        "DUO_REFLOW \(label) firstMs=\((first.time-start)*1000) targetPictureMs=\((incoming.time-start)*1000) settledMs=\((final.time-start)*1000) retained=\(retained.count) openings=\(openings.count) firstPixels=\(first.layout.remoteSize) targetPixels=\(final.layout.remoteSize) pane=\(final.layout.viewSize)"
+        "DUO_REFLOW \(label) firstMs=\((first.time-start)*1000) targetPictureMs=\((incoming.time-start)*1000) settledMs=\((final.time-start)*1000) firstPixels=\(first.layout.remoteSize) targetPixels=\(final.layout.remoteSize) pane=\(final.layout.viewSize)"
       )
     }
     if session.laptopInput == nil {

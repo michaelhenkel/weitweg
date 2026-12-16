@@ -4,22 +4,20 @@ using namespace metal;
 struct Vertex {
     float4 position [[position]];
     float2 uv;
-    float4 visible [[flat]];
 };
 
-vertex Vertex desktopVertex(uint id [[vertex_id]], constant float4 &rect [[buffer(0)]],
-                            constant float4 &visible [[buffer(1)]]) {
+vertex Vertex desktopVertex(uint id [[vertex_id]], constant float4 &rect [[buffer(0)]]) {
     constexpr float2 corners[] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     float2 point = corners[id];
-    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw, visible};
+    return {float4(point.x * 2 - 1, 1 - point.y * 2, 0, 1), (point - rect.xy) / rect.zw};
 }
 
-fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desktop [[texture(0)]]) {
+static float4 desktopColor(float2 coordinate, texture2d<float> desktop) {
     constexpr sampler sampling(filter::linear, address::clamp_to_edge);
     // Reconstruct magnified texels with a one-output-pixel transition at each
     // boundary. At native size or below this is ordinary linear sampling.
     float2 size = float2(desktop.get_width(), desktop.get_height());
-    float2 texel = input.uv * size;
+    float2 texel = coordinate * size;
     // Compute the footprint and sample before lanes diverge at the panel edges.
     float2 footprint = clamp(fwidth(texel), float2(1e-4), float2(1));
     float2 blend = clamp((fract(texel - 0.5) - 0.5) / footprint + 0.5, 0.0, 1.0);
@@ -27,10 +25,10 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     float3 color = desktop.sample(sampling, uv).rgb;
     // The old desktop can have a different aspect ratio during a mode change.
     // Extend its edge colors outside the live rectangle without stretching text.
-    if (any(input.uv < input.visible.xy) || any(input.uv > input.visible.zw)) {
-        float2 edge = clamp(input.uv, input.visible.xy, input.visible.zw);
-        float distance = length(input.uv - edge);
-        float2 axis = float2(edge.x == input.uv.x, edge.y == input.uv.y);
+    if (any(coordinate < 0.0) || any(coordinate > 1.0)) {
+        float2 edge = saturate(coordinate);
+        float distance = length(coordinate - edge);
+        float2 axis = float2(edge.x == coordinate.x, edge.y == coordinate.y);
         float3 tint = 0;
         for (int i = -4; i <= 4; i++) {
             tint += desktop.sample(sampling, edge + axis * float(i) * 0.015, level(0)).rgb;
@@ -71,6 +69,21 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
         : mix(middle, light, (subpixel - coverage) / max(1.0 - coverage, 1e-4));
     float weight = smoothstep(0.25, 0.65, magnification) * smoothstep(0.08, 0.35, strength);
     return float4(mix(color, edge, weight), 1);
+}
+
+fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desktop [[texture(0)]]) {
+    return desktopColor(input.uv, desktop);
+}
+
+// The new mode already covers the drawable. Only the outgoing image needs
+// a fit transform. Neither coordinate system changes during the dissolve.
+fragment float4 desktopDissolve(Vertex input [[stage_in]],
+                                texture2d<float> desktop [[texture(0)]],
+                                texture2d<float> previous [[texture(1)]],
+                                constant float4 &fit [[buffer(0)]],
+                                constant float &opacity [[buffer(1)]]) {
+    float2 prior = (input.uv - fit.xy) / fit.zw;
+    return mix(desktopColor(input.uv, desktop), desktopColor(prior, previous), opacity);
 }
 
 // Measurement of the Mac click fixture, in remote desktop coordinates.

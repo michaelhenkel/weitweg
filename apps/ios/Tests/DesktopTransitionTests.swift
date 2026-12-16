@@ -37,77 +37,43 @@ final class DesktopTransitionTests: XCTestCase {
     }
   }
 
-  func testReplacementKeepsLogicalScaleAndInputThroughDensityChange() throws {
-    let wide = CGSize(width: 960, height: 672)
-    let tall = CGSize(width: 672, height: 960)
-    for (start, destination) in [(wide, tall), (tall, wide)] {
-      let old = viewport(CGSize(width: start.width * 2, height: start.height * 2)).fitted(
-        in: destination)
-      let next = viewport(destination)
-      let handoff = try XCTUnwrap(
-        DesktopHandoff(
-          from: old, to: next, oldDensity: 2, newDensity: 1, at: 0))
-      let first = try XCTUnwrap(handoff.layout(at: 0))
-      XCTAssertEqual(first.pointScale, old.pointScale * 2, accuracy: 1e-8)
-      var previous = first.visibleDesktop
-      for tick in 1..<20 {
-        let step = try XCTUnwrap(handoff.layout(at: Double(tick) * DesktopHandoff.duration / 20))
-        XCTAssertEqual(step.remoteSize, destination)
-        XCTAssertTrue(step.visibleDesktop.insetBy(dx: -1e-8, dy: -1e-8).contains(previous))
-        XCTAssertEqual(
-          step.desktopRect.width / step.desktopRect.height, destination.width / destination.height,
-          accuracy: 1e-8)
-        let hit = CGPoint(x: step.visibleDesktop.midX, y: step.visibleDesktop.midY)
-        let remote = step.remotePoint(hit)
-        XCTAssertEqual(step.desktopRect.minX + remote.x * step.pointScale, hit.x, accuracy: 1e-8)
-        XCTAssertEqual(step.desktopRect.minY + remote.y * step.pointScale, hit.y, accuracy: 1e-8)
-        XCTAssertNil(step.projected(to: start).reveal)
-        previous = step.visibleDesktop
+  func testLatePictureChangesOnlyOpacityInBothDirections() throws {
+    let landscape = CGSize(width: 951, height: 669)
+    let portrait = CGSize(width: 669, height: 951)
+    let keyboard = CGSize(width: 951, height: 380)
+    for (source, pane) in [
+      (portrait, landscape), (landscape, portrait),
+      (landscape, keyboard), (keyboard, landscape),
+    ] {
+      let retained = viewport(source).fitted(in: pane)
+      let old = DesktopTransition.frame(for: retained, visible: pane)
+      let target = DesktopTransition.frame(for: viewport(pane), visible: pane)
+      XCTAssertEqual(target.rect, SIMD4(0, 0, 1, 1))
+      XCTAssertEqual(old.rect.x * 2 + old.rect.z, 1, accuracy: 1e-6)
+      XCTAssertEqual(old.rect.y * 2 + old.rect.w, 1, accuracy: 1e-6)
+      XCTAssertEqual(max(old.rect.z, old.rect.w), 1, accuracy: 1e-6)
+      for arrival in [0.0, 0.77, 1.6, 4.0] {
+        let fade = try XCTUnwrap(DesktopTransition.Dissolve(from: retained, to: pane, at: arrival))
+        var previous: Float = 1
+        for sample in 1...12 {
+          let time = arrival + Double(sample) / 120
+          XCTAssertLessThan(fade.opacity(at: time), previous)
+          XCTAssertEqual(fade.fit, old.rect)
+          previous = fade.opacity(at: time)
+        }
+        XCTAssertEqual(previous, 0, accuracy: 1e-6)
       }
-      XCTAssertNil(handoff.layout(at: DesktopHandoff.duration))
-      XCTAssertNil(DesktopHandoff(from: next, to: next, oldDensity: 1, newDensity: 1, at: 0))
-      var zoomed = old
-      zoomed.magnify(by: 2, at: .zero)
-      XCTAssertNil(DesktopHandoff(from: zoomed, to: next, oldDensity: 2, newDensity: 1, at: 0))
     }
   }
 
-  func testRetainedMotionInterruptsAtLastPresentedCorner() throws {
-    let start = CGSize(width: 466, height: 678)
-    let typing = CGSize(width: 466, height: 365)
-    for (from, to) in [(start, typing), (typing, start)] {
-      let retained = viewport(from).fitted(in: to)
-      let alignment = DesktopAlignment(pane: retained, start: 20)
-      var prior = retained.desktopRect
-      for tick in 1...180 {
-        let time = 20 + Double(tick) / 120
-        let moving = alignment.layout(at: time)
-        let rect = moving.desktopRect
-        XCTAssertEqual(rect.size, prior.size)
-        XCTAssertLessThan(rect.minX + rect.minY, prior.minX + prior.minY)
-        XCTAssertGreaterThanOrEqual(min(rect.minX, rect.minY), -1e-8)
-        XCTAssertLessThanOrEqual(rect.maxX, to.width + 1e-8)
-        XCTAssertLessThanOrEqual(rect.maxY, to.height + 1e-8)
-        let arrival = try XCTUnwrap(
-          DesktopHandoff(
-            from: moving, to: viewport(to), oldDensity: 1, newDensity: 1, at: time))
-        XCTAssertEqual(arrival.layout(at: time)?.reveal, rect)
-        let reversal = DesktopTransition.frame(
-          for: viewport(from), visible: to, interrupted: moving)
-        XCTAssertEqual(reversal.layout.desktopRect, rect)
-        let midway = CGSize(width: from.width, height: (to.height + from.height) / 2)
-        let returning = DesktopTransition.frame(
-          for: viewport(from), visible: midway, interrupted: moving)
-        XCTAssertTrue(
-          CGRect(origin: .zero, size: midway).insetBy(dx: -1e-8, dy: -1e-8).contains(
-            returning.layout.visibleDesktop))
-        let restored = DesktopTransition.frame(
-          for: viewport(from), visible: from, interrupted: moving)
-        XCTAssertEqual(restored.layout, viewport(from))
-        prior = rect
-      }
-      XCTAssertEqual(alignment.layout(at: 25), retained.placing(at: .zero))
-    }
+  func testDissolveExcludesPinchUnchangedModeAndFirstLayout() {
+    let tall = CGSize(width: 669, height: 951)
+    let wide = CGSize(width: 951, height: 669)
+    XCTAssertNil(DesktopTransition.Dissolve(from: viewport(tall), to: wide, at: 0))
+    var retained = viewport(tall).fitted(in: wide)
+    XCTAssertNil(DesktopTransition.Dissolve(from: retained, to: tall, at: 0))
+    retained.magnify(by: 2, at: .zero)
+    XCTAssertNil(DesktopTransition.Dissolve(from: retained, to: wide, at: 0))
   }
 
   func testEveryPanePairKeepsCornersAndPointerAlignedThroughReversal() {

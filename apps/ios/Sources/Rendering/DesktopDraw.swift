@@ -2,27 +2,30 @@ import MetalKit
 
 /// UIKit supplies the exact pixel dimensions of the current pane.
 struct DesktopDraw {
+  struct Outgoing {
+    let texture: any MTLTexture
+    let fit: SIMD4<Float>
+    let opacity: Float
+  }
+
   let queue: any MTLCommandQueue
   let pipeline: any MTLRenderPipelineState
   let texture: any MTLTexture
   let frame: DesktopTransition.Frame
+  let outgoing: Outgoing?
 
   func encode(into encoder: any MTLRenderCommandEncoder) {
     var rect = frame.rect
     encoder.setRenderPipelineState(pipeline)
     encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)
     encoder.setFragmentTexture(texture, index: 0)
-    var edges = SIMD4<Float>(0, 0, 1, 1)
-    if frame.layout.reveal != nil {
-      let visible = frame.layout.visibleDesktop
-      let desktop = frame.layout.desktopRect
-      edges = SIMD4(
-        Float((visible.minX - desktop.minX) / desktop.width),
-        Float((visible.minY - desktop.minY) / desktop.height),
-        Float((visible.maxX - desktop.minX) / desktop.width),
-        Float((visible.maxY - desktop.minY) / desktop.height))
+    if let outgoing {
+      var fit = outgoing.fit
+      var opacity = outgoing.opacity
+      encoder.setFragmentTexture(outgoing.texture, index: 1)
+      encoder.setFragmentBytes(&fit, length: MemoryLayout.size(ofValue: fit), index: 0)
+      encoder.setFragmentBytes(&opacity, length: MemoryLayout.size(ofValue: opacity), index: 1)
     }
-    encoder.setVertexBytes(&edges, length: MemoryLayout.size(ofValue: edges), index: 1)
     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
   }
 

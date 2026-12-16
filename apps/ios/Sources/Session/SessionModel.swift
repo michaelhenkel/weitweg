@@ -117,7 +117,6 @@ final class SessionModel: DesktopDisplayHost {
       renderer = active
       if status == .connected { send(.refresh) }
     }
-    active.awaitingResize = { [weak display] in display?.pendingMode != nil }
     active.permitsVideo = { [weak display] size in
       display?.permitsPicture(size) == true
     }

@@ -142,7 +142,6 @@ final class SessionDisplay {
       if matched { fittingPane = false }
       let backing = pendingMode?.pixels == picture ? pendingMode : confirmedMode
       let scale = backing?.pixels == picture ? backing?.backingScale ?? 1 : 1
-      renderer.backingScale = scale
       let matching = DesktopScale.matching(
         pixelsPerPoint: pane.presentationDensity(at: effectiveZoom) * scale)
       if trackingZoom == nil && (fittingPane || matched) {
@@ -151,7 +150,6 @@ final class SessionDisplay {
         mode = matching
       }
     } else {
-      renderer.backingScale = 1
       mode = .local(max(1, effectiveZoom))
     }
     renderer.viewport.resize(view: pane.size, remote: picture, displayScale: mode)

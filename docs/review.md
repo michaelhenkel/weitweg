@@ -1,5 +1,23 @@
 # Weitweg engineering review
 
+## Keep the desktop centered after a turn
+
+| Files under `apps/ios` | Rules | Review |
+| --- | --- | --- |
+| `Sources/Models/Viewport.swift`, `Sources/Input/InputSurface.swift`, `Sources/Rendering/DesktopSurface.swift` | 1, 7, 8, 9 | Remove the corner offset, moving crop and separate hit rectangle. Use the fitted desktop for both rendering and input through a reversal. |
+| `Sources/Session/SessionDisplay.swift`, `Sources/Session/SessionModel.swift` | 1, 6, 10, 13 | Remove presentation hooks for request timing and density. Preserve display negotiation and the session lifecycle. |
+| `Sources/Rendering/DesktopTransition.swift`, `Sources/Rendering/DesktopRenderer.swift` | 3, 4, 7, 8, 10, 14 | Keep the outgoing geometry fixed. Hold at most one previous texture outside the recycle pool. Drop it on interruption or session reset. Retain the existing display link, picture admission checks and media accounting. |
+| `Sources/Rendering/Desktop.metal`, `Sources/Rendering/DesktopDraw.swift` | 4, 7, 13 | Use the destination texture at full extent from the first draw. Change opacity only. Keep the ordinary one-texture shader outside the transition. |
+| `Tests/DesktopTransitionTests.swift`, `Tests/RenderingTests.swift`, `LiveTests/MacSessionTests.swift`, [display transitions](display-transitions.md) | 5, 7, 8, 11, 12 | Check both centers, all four destination corners, delayed replies and the first matching rectangle. Remove the assertion that required the old image to drift. Keep private input frames out of the repository. |
+
+The Duo simulator passed 99 tests. The live suite built for the simulator.
+An offline Metal check used the recorded portrait and landscape pictures.
+The signed device Release build passed signature and bundle identifier checks.
+The workspace check passed formatting, strict Swift lint, Clippy and 85 Rust
+tests with two ignored. The audit retained two existing advisories for
+`basic-toml` and `pin-utils`. Xcode skipped metadata extraction for targets
+without App Intents. This revision has no physical rotation measurement.
+
 ## Render through the wait for a new Mac picture
 
 | Files under `apps/ios` | Rules | Review |

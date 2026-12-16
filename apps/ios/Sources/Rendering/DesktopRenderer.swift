@@ -7,12 +7,9 @@ final class DesktopRenderer: NSObject {
   let device: any MTLDevice
   private let queue: any MTLCommandQueue
   private let pipeline: any MTLRenderPipelineState
+  private let dissolvePipeline: any MTLRenderPipelineState
+  private var outgoing: (texture: any MTLTexture, dissolve: DesktopTransition.Dissolve)?
   private var followingBounds = false
-  private var alignment: DesktopAlignment?
-  var awaitingResize: (() -> Bool)?
-  private var handoff: DesktopHandoff?
-  private var pictureDensity: CGFloat = 1
-  var backingScale: CGFloat = 1
   private let converter: VideoTextureConverter
   private var uploader: FramebufferUploader
   private var texture: (any MTLTexture)?
@@ -67,14 +64,9 @@ final class DesktopRenderer: NSObject {
   var viewport = Viewport() {
     didSet {
       guard viewport != oldValue else { return }
-      if viewport.viewSize != oldValue.viewSize, let last = presentedViewport,
-        last.displayScale == .retaining, last.remoteSize == viewport.remoteSize,
-        last.reveal != nil || last.center != CGPoint(x: 0.5, y: 0.5)
-      {
-        view?.interruptedLayout = last
+      if viewport.viewSize != oldValue.viewSize || viewport.zoom != 1 {
+        outgoing = nil
       }
-      alignment = nil
-      if handoff?.destination != viewport { handoff = nil }
       view?.remoteSize = viewport.remoteSize
       view?.retaining = viewport.displayScale == .retaining
       view?.fullSourceSize = viewport.drawsFullSource ? viewport.remoteSize : nil
@@ -98,6 +90,8 @@ final class DesktopRenderer: NSObject {
     self.queue = queue
     self.uploader = FramebufferUploader(queue: queue)
     self.pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    descriptor.fragmentFunction = library.makeFunction(name: "desktopDissolve")
+    self.dissolvePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
     super.init()
     attach(to: view)
   }
@@ -156,6 +150,10 @@ final class DesktopRenderer: NSObject {
   }
 
   func prioritizeRemoteInput() {
+    if outgoing != nil {
+      outgoing = nil
+      redraw()
+    }
     interactiveUntil = CACurrentMediaTime() + 0.25
     video.prioritizeInput(until: interactiveUntil)
     updateDisplayLink()
@@ -183,9 +181,7 @@ final class DesktopRenderer: NSObject {
   }
 
   private func endTransition() {
-    view?.interruptedLayout = nil
-    alignment = nil
-    handoff = nil
+    outgoing = nil
     view?.rotation = nil
     followingBounds = false
     presentedDuringMotion = false
@@ -253,7 +249,7 @@ final class DesktopRenderer: NSObject {
       isCurrent: { self.viewerVisible && self.uploader === uploader && acceptsPicture() },
       committed: { target in
         let remoteSize = CGSize(width: Int(frame.width), height: Int(frame.height))
-        texture = target
+        replaceTexture(with: target, size: remoteSize)
         pictureID &+= 1
         displayedPlayback = nil
         frameReceived = received
@@ -270,6 +266,23 @@ final class DesktopRenderer: NSObject {
       })
   }
 
+  private func replaceTexture(with next: any MTLTexture, size: CGSize) {
+    defer { texture = next }
+    guard let current = texture, current !== next else { return }
+    if size != viewport.remoteSize {
+      outgoing = nil
+      if let prior = presentedViewport, prior.remoteSize == viewport.remoteSize,
+        prior.viewSize == viewport.viewSize, !UIAccessibility.isReduceMotionEnabled,
+        let dissolve = DesktopTransition.Dissolve(from: prior, to: size, at: CACurrentMediaTime())
+      {
+        // The converter must not recycle a texture still sampled by the next draw.
+        outgoing = (current, dissolve)
+        return
+      }
+    }
+    video.recycle(current, replacedBy: next)
+  }
+
   private func redraw() {
     drawing.request(queuedAt: CACurrentMediaTime())
     updateDisplayLink()
@@ -277,7 +290,7 @@ final class DesktopRenderer: NSObject {
 
   private func updateDisplayLink() {
     let pending =
-      handoff != nil || !video.isEmpty || drawing.hasWork || followingBounds
+      outgoing != nil || !video.isEmpty || drawing.hasWork || followingBounds
       || view?.rotation != nil
       || video.isActive(at: CACurrentMediaTime())
     view?.setDisplayActive(canDraw && hasContent && pending)
@@ -302,8 +315,7 @@ final class DesktopRenderer: NSObject {
         updateDisplayLink()
         return
       }
-      if let texture { video.recycle(texture, replacedBy: next.texture) }
-      texture = next.texture
+      replaceTexture(with: next.texture, size: next.desktopSize)
       if viewport.remoteSize != next.desktopSize || startsMode {
         viewport.resize(view: viewport.viewSize, remote: next.desktopSize)
         videoSizeChanged?(next.desktopSize)
@@ -320,18 +332,10 @@ final class DesktopRenderer: NSObject {
       #endif
     }
     let wasAnimating = followingBounds
-    let moving = visible != viewport.viewSize || view.rotation != nil || view.isMoving
-    if !moving || view.interruptedLayout?.remoteSize != viewport.remoteSize {
-      view.interruptedLayout = nil
-    }
-    let transition = transitionLayout(at: target, moving: moving)
-    pictureDensity = backingScale
-    let aligning = alignment?.isMoving(at: target) == true
     followingBounds =
-      (handoff != nil || aligning || moving)
-      && viewport.zoom == 1
+      (visible != viewport.viewSize || view.rotation != nil || view.isMoving) && viewport.zoom == 1
       && (viewport.displayScale == .retaining || viewport.drawsFullSource)
-    if wasAnimating || followingBounds || view.isMoving {
+    if wasAnimating || followingBounds || view.isMoving || outgoing != nil {
       revision &+= 1
       drawing.request(queuedAt: now)
     }
@@ -340,52 +344,39 @@ final class DesktopRenderer: NSObject {
       return
     }
     let frame: DesktopTransition.Frame
-    if let transition {
-      frame = DesktopTransition.frame(for: transition, visible: transition.viewSize)
-    } else if let layout = view.motionLayout(for: viewport) {
+    if let layout = view.motionLayout(for: viewport) {
       let backing = view.retainedBacking.map { viewport.fitted(in: $0) } ?? viewport
       let image = DesktopTransition.frame(for: backing, visible: backing.viewSize)
       frame = DesktopTransition.Frame(layout: layout, rect: image.rect)
     } else {
       frame = DesktopTransition.frame(
         for: viewport, visible: followingBounds ? visible : viewport.viewSize,
-        projection: followingBounds ? view.projection : nil, interrupted: view.interruptedLayout)
+        projection: followingBounds ? view.projection : nil)
     }
     draw(drawable, texture: texture, frame: frame, target: target, acquired: now)
   }
 
-  private func transitionLayout(at time: TimeInterval, moving: Bool) -> Viewport? {
-    guard !moving, viewport.zoom == 1, !UIAccessibility.isReduceMotionEnabled else {
-      alignment = nil
-      handoff = nil
+  private func outgoingPicture(at time: TimeInterval, layout: Viewport) -> DesktopDraw.Outgoing? {
+    guard let previous = outgoing else { return nil }
+    let opacity = previous.dissolve.opacity(at: time)
+    guard opacity > 0, !followingBounds, layout.drawsFullSource,
+      !UIAccessibility.isReduceMotionEnabled
+    else {
+      outgoing = nil
       return nil
     }
-    if viewport.displayScale == .retaining, awaitingResize?() == true {
-      if alignment == nil {
-        alignment = DesktopAlignment(pane: viewport, start: time)
-      }
-      return alignment?.layout(at: time)
-    }
-    alignment = nil
-    if handoff == nil, let prior = presentedViewport, prior.remoteSize != viewport.remoteSize {
-      handoff = DesktopHandoff(
-        from: prior, to: viewport, oldDensity: pictureDensity, newDensity: backingScale, at: time)
-    }
-    guard let incoming = handoff?.layout(at: time) else {
-      handoff = nil
-      return nil
-    }
-    return incoming
+    return DesktopDraw.Outgoing(
+      texture: previous.texture, fit: previous.dissolve.fit, opacity: opacity)
   }
 
   private func draw(
     _ drawable: any CAMetalDrawable, texture: any MTLTexture,
     frame: DesktopTransition.Frame, target: TimeInterval, acquired: TimeInterval
   ) {
+    let fading = outgoingPicture(at: target, layout: frame.layout)
     let draw = DesktopDraw(
-      queue: queue, pipeline: pipeline,
-      texture: texture, frame: frame
-    )
+      queue: queue, pipeline: fading == nil ? pipeline : dissolvePipeline,
+      texture: texture, frame: frame, outgoing: fading)
     let layout = frame.layout
     let moving = followingBounds
     let presented = presentationHandler(layout: layout, moving: moving, queued: drawing.queuedAt)

@@ -126,7 +126,6 @@ struct Viewport: Equatable {
   var viewSize = CGSize(width: 1, height: 1)
   private(set) var zoom: CGFloat = 1
   private(set) var presentationScale: CGFloat = 1
-  private(set) var reveal: CGRect?
   private(set) var center = CGPoint(x: 0.5, y: 0.5)
 
   private(set) var displayScale = DesktopScale.local(1)
@@ -160,29 +159,6 @@ struct Viewport: Equatable {
     copy.presentationScale = scale
     copy.resize(view: pane, remote: remoteSize, displayScale: .retaining)
     return copy
-  }
-
-  /// The Mac menu starts at the same corner in both layouts. Move that
-  /// corner without moving any part of the fitted desktop out of the pane.
-  func placing(at origin: CGPoint, scale: CGFloat = 1) -> Viewport {
-    var copy = fitted(in: viewSize, scale: scale)
-    let size = copy.desktopRect.size
-    let left = min(origin.x, max(0, viewSize.width - size.width))
-    let top = min(origin.y, max(0, viewSize.height - size.height))
-    copy.center.x = (viewSize.width / 2 - left) / size.width
-    copy.center.y = (viewSize.height / 2 - top) / size.height
-    return copy
-  }
-
-  func revealing(in opening: CGRect, scale: CGFloat) -> Viewport {
-    var copy = placing(at: opening.origin, scale: scale)
-    copy.reveal = opening
-    return copy
-  }
-
-  var visibleDesktop: CGRect {
-    guard let reveal else { return desktopRect }
-    return reveal.intersection(desktopRect)
   }
 
   /// Keep every corner accessible until the Mac supplies the new layout.
@@ -259,7 +235,6 @@ struct Viewport: Equatable {
   mutating func resize(view: CGSize, remote: CGSize, displayScale: DesktopScale? = nil) {
     guard view.width > 0, view.height > 0, remote.width > 0, remote.height > 0 else { return }
     if let displayScale { self.displayScale = displayScale }
-    reveal = nil
     viewSize = view
     remoteSize = remote
     constrain()

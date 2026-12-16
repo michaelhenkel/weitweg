@@ -27,21 +27,34 @@ drawable before applying aspect fit. It keeps the previous drawable's extent
 when the pane returns to the original desktop before a reply. Pointer input
 reads the moving layout. The arrow keys enter from the desktop's lower edge.
 
-Only the confirmed destination can trigger a remote resize. If the Mac has
-not replied when the system motion ends, Metal keeps the entire accepted
-picture at its fitted scale. It moves the menu bar's left corner toward the
-destination origin with a critically damped curve. Each draw uses the display
-link's presentation timestamp. The movement ends within a tenth of a point of
-the origin or when the Mac replies. A longer wait leaves the desktop there.
+Only the confirmed destination can trigger a remote resize. The system turn
+or keyboard spring controls geometry. When it ends, the last accepted desktop
+stays centered at the largest scale that fits all four corners. If its aspect
+differs from the pane, Metal shades the uncovered area. Elapsed time waiting
+for Screen Sharing never changes the desktop's position or magnification.
 
-The first accepted new picture takes over at the last presented rectangle.
-The renderer accounts for the old and new backing densities, then opens the
-remaining edges over 240 ms. It draws one texture per frame. Metal shades
-the unused area and direct touches only hit visible content. A reversal
-starts at the last visible rectangle and follows the returning pane's actual
-size. Reduce Motion skips the extra movement. Local redraws do not advance
-the media clock or count as new video frames. The Mac still determines when
-new pixels arrive and where each application lays out its windows.
+The first matching picture uses the full destination rectangle immediately.
+For a late reply, Metal fades out the centered previous texture over 100 ms.
+The two rectangles stay fixed. The renderer excludes the previous texture
+from recycling until the fade ends. New input, a new pane, local zoom,
+Reduce Motion or detachment cancels the fade. Direct touches use the newly
+presented layout. Redrawing for opacity does not advance the media clock.
+The Mac controls when a new picture arrives and where its windows move.
+
+### Corner drift regression
+
+In a recording of the previous build, the portrait desktop moved left after
+the rotation had finished. The first landscape picture at 0.783 s appeared
+in the upper left with its right edge clipped. Its menu bar reached the full
+width about 240 ms later. The old test rewarded movement during the wait,
+so it counted the drift as a success.
+
+The new checks assert centering, fit and a full first destination rectangle.
+The GPU tests check four distinct corner values while opacity changes.
+An offline check on the Mac used two recorded desktop frames in both orders.
+Across 13 samples per direction the largest difference from the fixed
+rectangle blend was one 8-bit channel level. This checks shader output only.
+It does not measure network latency or the phone's compositor.
 
 ### Live rotation trace
 
@@ -54,7 +67,7 @@ about 222 pixels. Both turns, keyboard opening and dismissal reached their
 requested pane ratios. This run verified the rotation correction before the
 additional movement during the server wait. It did not measure a physical turn.
 
-### Physical Duo with a live Mac
+### Earlier physical Duo measurements with the drifting build
 
 The cover ran the app's viewer over High Performance with its saved zoom.
 The test collected distinct layouts in Metal presentation callbacks, starting
@@ -67,9 +80,9 @@ the opening of the new desktop. Neither count is a video frame rate.
 | Show keyboard | 466 × 365 | 239 | 29 | 33.34 ms | 2.190 s | 2.431 s |
 | Hide keyboard | 466 × 678 | 154 | 28 | 25.00 ms | 1.743 s | 1.977 s |
 
-These measurements cover one round trip with the corrected alignment. They
-exclude the interval before the first matching pane. They do not establish
-frame-by-frame smoothness on every display or a subsecond remote resize.
+These measurements cover one round trip before the drift correction. They
+exclude the interval before the first matching pane. The counts include
+unwanted movement and are unsuitable as a quality metric.
 
 ### How to verify a transition
 
