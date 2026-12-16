@@ -81,6 +81,7 @@ final class CanvasContainer: UIView {
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
+  private var settling: Task<Void, Never>?
   private var lift = DesktopLift()
   /// The window without the trackpad. The docked keyboard can cover its bottom.
   private var desktopPane = CGRect.zero
@@ -112,10 +113,7 @@ final class CanvasContainer: UIView {
     keyboard.typed = { [weak self] in self?.renderer?.expectTyping() }
     addInteraction(
       UIHingeInteraction { [weak self] _, update in
-        guard let self else { return }
-        transition.hingeChanged(closed: update.hinge.map { $0.status == .closed })
-        if !transition.hasDestination { session.display.beginLayoutChange() }
-        setNeedsLayout()
+        self?.hingeChanged(closed: update.hinge.map { $0.status == .closed })
       })
     NotificationCenter.default.addObserver(
       self, selector: #selector(keyboardWillMove(_:)),
@@ -355,9 +353,40 @@ final class CanvasContainer: UIView {
     return CGRect(origin: pane.origin, size: CGSize(width: pane.width, height: height))
   }
 
+  func hingeChanged(closed: Bool?) {
+    transition.hingeChanged(closed: closed)
+    if !transition.hasDestination {
+      session.display.beginLayoutChange()
+      if settling == nil { limitTransition() }
+    }
+    setNeedsLayout()
+  }
+
+  /// A phone folded while the app is hidden can report its hinge after the
+  /// window already has its new size. That fold has no transition to wait for.
+  func visibilityChanged() {
+    transition.detach()
+    setNeedsLayout()
+  }
+
+  /// The Mac gets no display request while a layout is pending. Without a limit,
+  /// a fold that never resizes this window would keep a new session from opening.
+  private func limitTransition() {
+    settling?.cancel()
+    settling = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+      guard let self else { return }
+      settling = nil
+      guard !transition.hasDestination else { return }
+      transition.settle()
+      setNeedsLayout()
+    }
+  }
+
   func beginTransition(to size: CGSize) -> UUID {
     keyboardAnimation = nil
     session.display.beginLayoutChange()
+    limitTransition()
     return transition.begin(to: size)
   }
 

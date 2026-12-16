@@ -373,6 +373,7 @@ final class SessionModel: DesktopDisplayHost {
     connection?.setViewerVisible(visible: visible)
     renderer?.setViewerVisible(visible)
     media.setViewerVisible(visible)
+    canvas?.visibilityChanged()
     hiddenLimit?.cancel()
     if visible {
       backgroundTime.end()

@@ -104,6 +104,38 @@ final class ViewportTests: XCTestCase {
     XCTAssertTrue(transition.hasDestination)
   }
 
+  /// Without a pane the app asks for no display and waits for a picture forever.
+  @MainActor func testFoldWithoutAResizeStillRequestsADisplay() async throws {
+    let session = SessionModel(store: ProfileStore())
+    let canvas = CanvasContainer(
+      session: session, configuration: CanvasConfiguration(session: session))
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.addSubview(canvas)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    canvas.frame = window.bounds
+    canvas.layoutIfNeeded()
+    let mode = try XCTUnwrap(session.display.initialMode)
+
+    // The phone opens while the app is hidden, and the hinge reports it late.
+    canvas.hingeChanged(closed: true)
+    session.setViewerVisible(false)
+    session.setViewerVisible(true)
+    canvas.hingeChanged(closed: false)
+    canvas.layoutIfNeeded()
+    XCTAssertEqual(session.display.initialMode, mode)
+
+    // A fold on the visible screen waits for its transition, but not forever.
+    canvas.hingeChanged(closed: true)
+    canvas.layoutIfNeeded()
+    XCTAssertNil(session.display.initialMode)
+    try await Task.sleep(for: .seconds(1.8))
+    canvas.layoutIfNeeded()
+    XCTAssertEqual(session.display.initialMode, mode)
+  }
+
   func testOutgoingHingeCannotDivideTheIncomingCover() {
     let hinge = CGRect(x: 0, y: 455, width: 669, height: 41)
     XCTAssertFalse(CanvasLayout.accepts(hinge, in: CGRect(x: 0, y: 0, width: 466, height: 678)))

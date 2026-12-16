@@ -319,6 +319,13 @@ struct CanvasTransition {
     retiringScreen = false
     coverActive = nil
   }
+
+  /// Accept the current bounds when the expected layout never arrives.
+  mutating func settle() {
+    active = nil
+    destinationBounds = nil
+    retiringScreen = false
+  }
 }
 
 enum CanvasLayout {

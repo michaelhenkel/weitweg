@@ -1,5 +1,22 @@
 # Weitweg engineering review
 
+## Open the desktop after folding a hidden phone
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Models/Viewport.swift`, `Sources/Input/DesktopCanvas.swift`, `Sources/Session/SessionModel.swift` | 1, 8, 9 | A hinge report that arrived after the window had its new size left the canvas waiting for another transition. The session then connected without requesting a display and stayed at "Opening desktop…". Forget the hinge state when the app is hidden or shown again. Accept the current bounds 1.5 seconds after a fold or turn that brings no new layout. |
+| `Tests/ViewportTests.swift` | 9, 11 | Report a fold after the app returns, and a fold on the visible screen without a transition. The test fails without the change. |
+| `Info.plist` | 5, 12 | Build 45 keeps the same bundle ID and marketing version. |
+
+The Mac's log showed two returns after a fold that connected without a display
+request, and one return without a fold that resumed normally. The workspace
+check passed formatting, strict Swift lint, Clippy and 86 Rust tests with two
+ignored. The audit retained two existing advisories. All 94 unit tests passed in
+the Duo simulator, and the live and interaction test targets compiled. The
+signed Release archive contains build 45 and passed signature verification. Its
+file list, entitlements, privacy manifest and Rust notices match build 44.
+**Folding a hidden phone has not been repeated on a physical device.**
+
 ## Add Escape, Tab, Option and Command to the arrow keys
 
 | Files | Rules | Review |
