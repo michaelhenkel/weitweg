@@ -19,6 +19,7 @@ pub struct Session {
     visible: watch::Sender<bool>,
     commands: mpsc::Sender<WriteCommand>,
     input: Arc<crate::input::InputQueue>,
+    unicode_clipboard: bool,
     cancellation: CancellationToken,
     stopped: CancellationToken,
 }
@@ -58,6 +59,7 @@ impl Session {
         {
             mode.logical_size.validate_apple_display()?;
         }
+        let unicode_clipboard = config.security == crate::config::Security::Apple;
         let (commands, receiver) = mpsc::channel(128);
         let (events, updates) = mpsc::channel(2);
         let cancellation = CancellationToken::new();
@@ -106,6 +108,7 @@ impl Session {
                 visible,
                 commands,
                 input,
+                unicode_clipboard,
                 cancellation,
                 stopped,
             },
@@ -125,7 +128,9 @@ impl Session {
             Command::Clipboard(text) if text.len() > crate::model::MAX_TEXT_BYTES => {
                 return Err(Error::Limit);
             }
-            Command::Clipboard(text) if text.chars().any(|ch| u32::from(ch) > 255) => {
+            Command::Clipboard(text)
+                if !self.unicode_clipboard && text.chars().any(|ch| u32::from(ch) > 255) =>
+            {
                 return Err(Error::InvalidCommand);
             }
             Command::Resize(size) => {
@@ -216,6 +221,7 @@ async fn run(
             let virtual_display = apple.is_some_and(|viewer| viewer.capabilities.virtual_display);
             let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
             let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
+            let pasteboard = apple.is_some_and(|viewer| viewer.capabilities.pasteboard);
             let requested = initial_desktop.filter(|mode| {
                 virtual_display
                     && media_peer.is_some()
@@ -270,6 +276,7 @@ async fn run(
                 media_peer,
                 virtual_display,
                 auto_updates,
+                pasteboard,
                 finishing: CancellationToken::new(),
             };
             let connected_at = tokio::time::Instant::now();

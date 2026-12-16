@@ -27,6 +27,7 @@ not replace the review.
    desktop traffic. Never downgrade to plaintext, anonymous TLS, or input-only
    encryption. Store saved credentials and pinned identities in Keychain.
    Do not log credentials, desktop pixels, clipboard contents, or server strings.
+   Never fetch clipboard data that its owner marked as concealed.
    Discovery is untrusted metadata, never authorization. Do not open router ports.
 6. **Protocol.** Implement the published RFB wire formats. Cite the primary
    interoperability reference for Apple's undocumented extensions. Advertise only

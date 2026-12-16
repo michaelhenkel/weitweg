@@ -14,6 +14,9 @@ class RemoteKeyResponder: UIView {
     for press in presses {
       guard let key = press.key, let symbol = KeyMap.keysym(key) else { continue }
       pressedKeys[key.keyCode] = symbol
+      if key.modifierFlags.contains(.command) {
+        session?.prepareClipboard(forCommand: key.charactersIgnoringModifiers)
+      }
       session?.send(.key(keysym: symbol, pressed: true))
     }
   }

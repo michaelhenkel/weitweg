@@ -162,6 +162,20 @@ contact before it could send the close, the Mac can still report High
 Performance as busy. Weitweg retries without disconnecting another viewer.
 Only the Mac can grant a new stream. See [High Performance recovery](high-performance-recovery.md) for the protocol details and test results.
 
+## Shared clipboard
+
+With **Share clipboard** on, a copy on the Mac replaces the phone's clipboard.
+A copy that arrives while Weitweg is hidden is applied when you return, unless
+you copied something on the phone in the meantime. Text that was already on the
+Mac when you connect does not replace the phone's clipboard, except when you
+have copied nothing on the phone since the last exchange. **Copy remote text**
+under **Shortcuts** copies it at any time.
+
+Command-V sends the phone's clipboard first if you copied something there since
+the last exchange. Command-C and Command-X mark the Mac's copy as the newer one.
+Weitweg compares the phone's change counter to decide this and reads the text
+only when it sends it. It stores the counter, not the text.
+
 ## Compatibility
 
 | Capability | Current behavior |
@@ -176,7 +190,8 @@ Only the Mac can grant a new stream. See [High Performance recovery](high-perfor
 | Encodings | RGB888 or RGB565 with Raw, CopyRect, Zlib and ZRLE; DesktopSize, LastRect and ExtendedDesktopSize |
 | Display changes | Match the Duo canvas using Apple dynamic resolution on a compatible Mac. Generic VNC uses ExtendedDesktopSize after the server advertises a single screen. |
 | Local view | Uniform aspect fill, anchored pinch zoom, pan and shared pointer mapping. The settings slider adjusts the negotiated display when matching is enabled. |
-| Clipboard | User-initiated sending and copying of classic RFB Latin-1 text; unsupported characters are rejected visibly |
+| Mac clipboard | Unicode text in both directions, up to 1 MiB. The viewer asks for the flavor names first and fetches data only when they include text that is not marked as concealed. Automatic copies on the phone stay out of Universal Clipboard. |
+| Generic VNC clipboard | User-initiated sending and copying of classic RFB Latin-1 text; unsupported characters are rejected visibly |
 | Bonjour | Native `_rfb._tcp` browsing and resolution; confirmed against the local Mac |
 | Fold layout | Local view geometry and UIKit division reserved regions; desktop and a relative trackpad occupy separate regions |
 | Switching apps | Keep the live connection across ordinary switches. Reconnect the saved computer when iOS restores an interrupted window. |

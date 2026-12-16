@@ -132,7 +132,7 @@ async fn authenticated_viewer(
         let mut info = [0; 66];
         socket.read_exact(&mut info).await?;
         assert_eq!(info, crate::media::viewer_info());
-        assert_eq!(&info[34..37], &[0xb0, 0, 0x08]);
+        assert_eq!(&info[34..38], &[0xb0, 0, 0x08, 0x01]);
     }
     let mut encryption = [0; 12];
     socket.read_exact(&mut encryption).await?;
@@ -217,11 +217,18 @@ async fn renewed_request(stream: &mut ViewerSocket, command: u8) -> TestResult {
 
 async fn close_observed(mut previous: ViewerSocket) -> TestResult {
     // The peer still owns the slot until it actually processes the close.
-    // Consume only the initial subscription, if it reached the socket.
-    if let Some(record) = previous.next().await {
-        assert_eq!(record?.first(), Some(&AppleCommand::AutomaticUpdates.id()));
-        assert!(previous.next().await.is_none());
+    // Consume only the initial subscriptions, if they reached the socket.
+    for expected in [
+        AppleCommand::AutomaticUpdates,
+        AppleCommand::MonitorPasteboard,
+        AppleCommand::FetchPasteboard,
+    ] {
+        let Some(record) = previous.next().await else {
+            return Ok(());
+        };
+        assert_eq!(record?.first(), Some(&expected.id()));
     }
+    assert!(previous.next().await.is_none());
     Ok(())
 }
 
@@ -284,14 +291,15 @@ async fn recover_high_performance(recovery: Recovery) -> TestResult {
                         MEDIA_PACING_MS,
                     );
                     if matches!(recovery, Recovery::Replace) {
-                        if let Some(record) = stream.next().await {
-                            assert_eq!(record?[..], subscription);
-                            assert!(stream.next().await.is_none());
-                        }
+                        close_observed(stream).await?;
                         continue;
                     }
                     let subscribed = stream.next().await.ok_or("missing subscription")??;
                     assert_eq!(subscribed[..], subscription);
+                    for expected in [[21, 0, 0, 1, 0, 0, 0, 0], [11, 1, 0, 0, 0, 0, 0, 1]] {
+                        let request = stream.next().await.ok_or("missing pasteboard request")??;
+                        assert_eq!(request[..], expected);
+                    }
                     renewed_request(&mut stream, 4).await?;
                     stream.send(Bytes::from(busy)).await?;
                     if matches!(recovery, Recovery::Relaunch) {
@@ -620,6 +628,7 @@ async fn native_capture_requests_a_snapshot_until_every_pixel_arrives() -> TestR
                 media_peer: None,
                 virtual_display: true,
                 auto_updates: false,
+                pasteboard: false,
                 visibility: tokio::sync::watch::channel(true).1,
                 finishing: tokio_util::sync::CancellationToken::new(),
             },
@@ -677,6 +686,7 @@ async fn advertised_auto_updates_subscribe_once_after_full_pixels() -> TestResul
                 apple: true,
                 media_peer: None,
                 auto_updates: true,
+                pasteboard: false,
                 virtual_display: false,
                 visibility: tokio::sync::watch::channel(true).1,
                 finishing: tokio_util::sync::CancellationToken::new(),
@@ -778,6 +788,7 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         media_peer: None,
         virtual_display: true,
         auto_updates: false,
+        pasteboard: false,
         visibility: tokio::sync::watch::channel(true).1,
         finishing: tokio_util::sync::CancellationToken::new(),
     };

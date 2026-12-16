@@ -316,13 +316,23 @@ struct SessionDrawer: View {
   }
 
   @ViewBuilder private var shortcuts: some View {
-    Section("Clipboard") {
+    let mac = session.profile?.security == .apple
+    Section {
+      if mac { Toggle("Share clipboard", isOn: $session.sharesClipboard) }
       Button("Copy remote text", systemImage: "doc.on.doc") {
-        UIPasteboard.general.string = session.remoteClipboard
-      }.disabled(session.remoteClipboard.isEmpty)
+        session.copyRemoteText()
+      }.disabled(session.clipboard.remote.isEmpty)
       PasteButton(payloadType: String.self) { values in
-        if let text = values.first { session.paste(text) }
+        guard let text = values.first else { return }
+        session.paste(text)
+        if mac { session.press([DesktopModifier.command.keysym, 0x76]) }
       }.buttonStyle(.borderless)
+    } header: {
+      Text("Clipboard")
+    } footer: {
+      if mac {
+        Text("Text you copy on the Mac is copied here too. ⌘V pastes your latest copy from either.")
+      }
     }
     Section("Keys and shortcuts") {
       ForEach(Self.keys(forMac: session.profile?.security == .apple), id: \.0) { label, keys in

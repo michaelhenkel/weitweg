@@ -45,16 +45,22 @@ pub(crate) enum AppleCommand {
     AutomaticUpdates = 9,
     /// Shares control with the Mac's local input or takes absolute control.
     ControlMode = 10,
+    /// Requests the pasteboard's flavor names or its data.
+    FetchPasteboard = 11,
     /// Carries one AES-128 encrypted key or pointer event.
     EncryptedInput = 16,
     /// Requests stream encryption and later marks the viewer's input encrypted.
     SetEncryption = 18,
+    /// Starts or stops change notices for the Mac's pasteboard.
+    MonitorPasteboard = 21,
     /// Carries a phased, precise scroll-wheel event.
     PreciseScroll = 23,
     /// Offers the native media receivers and their SRTP keys.
     MediaConfiguration = 28,
     /// Configures a virtual display.
     ConfigureDisplay = 29,
+    /// Carries pasteboard contents in either direction.
+    SendPasteboard = 31,
     /// Describes the viewer and the server messages it accepts.
     ViewerInfo = 33,
 }
@@ -186,6 +192,7 @@ pub(crate) struct AppleCapabilities {
     pub(crate) auto_updates: bool,
     pub(crate) media_peer: Option<std::net::SocketAddr>,
     pub(crate) absolute_control: bool,
+    pub(crate) pasteboard: bool,
 }
 
 /// Command 23 layout: type, padding and a 54-byte payload length, then the
@@ -424,6 +431,9 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
             virtual_display: capabilities.supports(AppleCommand::ConfigureDisplay),
             absolute_control: capabilities.permits_absolute_control(),
             precise_scroll: capabilities.supports(AppleCommand::PreciseScroll),
+            // Every macOS release with High Performance accepts these commands.
+            pasteboard: config.high_performance
+                || capabilities.supports(AppleCommand::MonitorPasteboard),
         },
     };
     let codec = RecordCodec::new(&stream_key, &iv);

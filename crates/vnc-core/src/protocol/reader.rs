@@ -8,6 +8,7 @@ use crate::{
     error::Error,
     media::Media,
     model::{Event, Frame, MAX_COMPRESSED_BYTES, MAX_TEXT_BYTES, Patch, Rect, Size},
+    pasteboard::{self, Contents, Pasteboard},
     pixel::PixelFormat,
 };
 use std::time::Duration;
@@ -52,6 +53,7 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         surface: Some(surface),
         can_resize: viewer.virtual_display,
         subscription: None,
+        pasteboard: viewer.pasteboard.then(Pasteboard::default),
     };
     loop {
         // An idle desktop can remain silent indefinitely. Only a complete first
@@ -74,13 +76,21 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         match kind {
             server::FRAMEBUFFER_UPDATE => updates.framebuffer_update(&mut message).await?,
             server::BELL => updates.publish(Event::Bell).await?,
-            server::APPLE_STATUS if viewer.media_peer.is_some() => {
+            server::APPLE_STATUS if viewer.media_peer.is_some() || viewer.pasteboard => {
                 let status = message.apple_status().await?;
+                if let Some(pasteboard) = &mut updates.pasteboard
+                    && let Some(records) = pasteboard.on_status(status)
+                {
+                    updates.send(WriteCommand::Pasteboard(records)).await?;
+                }
                 if let Some(media) = &mut updates.media
                     && let Some(request) = media.on_status(status, updates.size)?
                 {
                     updates.send(WriteCommand::Media(request)).await?;
                 }
+            }
+            server::APPLE_PASTEBOARD if viewer.pasteboard => {
+                updates.receive_pasteboard(&mut message).await?;
             }
             server::SERVER_CUT_TEXT => {
                 updates
@@ -151,6 +161,29 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
             return Err(Error::Limit);
         }
         Ok(self.bytes(len).await?.into_iter().map(char::from).collect())
+    }
+    async fn pasteboard(&mut self) -> Result<(pasteboard::Reply, Vec<u8>), Error> {
+        let mut header = [0; pasteboard::Reply::HEADER_BYTES];
+        self.budget
+            .read(self.reader.read_exact(&mut header))
+            .await?;
+        let reply = pasteboard::Reply::parse(&header);
+        let mut body = Vec::new();
+        let mut part = vec![0; 32 * 1024];
+        let mut remaining = reply.compressed_bytes;
+        while remaining > 0 {
+            let count = remaining.min(part.len());
+            self.budget
+                .read(self.reader.read_exact(&mut part[..count]))
+                .await?;
+            self.budget.renew();
+            // Read past contents that are too large to keep.
+            if reply.fits() {
+                body.extend_from_slice(&part[..count]);
+            }
+            remaining -= count;
+        }
+        Ok((reply, body))
     }
     async fn pixels(
         &mut self,
@@ -261,6 +294,7 @@ struct FramebufferUpdates<'a> {
     viewer: &'a Viewer,
     media: Option<Media>,
     surface: Option<Surface>,
+    pasteboard: Option<Pasteboard>,
 }
 
 impl FramebufferUpdates<'_> {
@@ -269,6 +303,30 @@ impl FramebufferUpdates<'_> {
     }
     async fn publish(&self, event: Event) -> Result<(), Error> {
         self.events.send(event).await.map_err(|_| Error::Closed)
+    }
+    async fn receive_pasteboard<R: AsyncRead + Unpin>(
+        &mut self,
+        msg: &mut Message<'_, R>,
+    ) -> Result<(), Error> {
+        let (reply, body) = msg.pasteboard().await?;
+        if self
+            .pasteboard
+            .as_ref()
+            .is_some_and(|pasteboard| pasteboard.is_outdated(&reply))
+        {
+            return Ok(());
+        }
+        let contents = tokio::task::spawn_blocking(move || reply.contents(&body))
+            .await
+            .map_err(|_| Error::Worker)?;
+        match contents {
+            Contents::TextAvailable => {
+                self.send(WriteCommand::Pasteboard(pasteboard::fetch_data()))
+                    .await
+            }
+            Contents::Text(text) => self.publish(Event::Clipboard(text)).await,
+            Contents::NoText => self.publish(Event::Clipboard(String::new())).await,
+        }
     }
     fn covered(&self) -> bool {
         self.surface.as_ref().is_some_and(|s| s.coverage.is_none())
@@ -470,6 +528,13 @@ impl FramebufferUpdates<'_> {
             if self.subscription != Some(self.size) || (!media && layout_changed) {
                 self.send(WriteCommand::Subscribe(self.size)).await?;
                 self.subscription = Some(self.size);
+                if let Some(mut records) = self.pasteboard.as_mut().and_then(Pasteboard::start) {
+                    if !media {
+                        // Standard setup omits the viewer description that status records need.
+                        records.insert(0, crate::media::viewer_info().to_vec());
+                    }
+                    self.send(WriteCommand::Pasteboard(records)).await?;
+                }
             }
         } else if layout_changed || !pipelined {
             self.subscription = None;

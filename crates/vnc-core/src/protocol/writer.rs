@@ -17,6 +17,7 @@ use crate::{
         Command, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons, ScrollPhase,
         Size,
     },
+    pasteboard,
 };
 
 /// RFB wheel buttons for the plain pointer fallback.
@@ -155,6 +156,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
                 let _ = done.send(());
             }
             WriteCommand::Media(data) => self.writer.write_all(&data).await?,
+            WriteCommand::Pasteboard(records) => self.write_records(&records).await?,
             WriteCommand::Request {
                 size: updated,
                 incremental,
@@ -371,15 +373,27 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         if text.len() > MAX_TEXT_BYTES {
             return Err(Error::Limit);
         }
+        if self.capabilities.pasteboard {
+            return self.write_records(&pasteboard::replace(text)?).await;
+        }
+        // An old Mac without pasteboard commands takes Latin-1 only. The session
+        // rejects other characters for servers that are not Macs.
         let bytes = text
             .chars()
-            .map(|c| u8::try_from(u32::from(c)).map_err(|_| Error::Unsupported))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+            .collect::<Vec<_>>();
         let length = u32::try_from(bytes.len()).map_err(|_| Error::Limit)?;
         self.writer
             .write_all(&message::client_cut_text_header(length))
             .await?;
         self.writer.write_all(&bytes).await?;
+        Ok(())
+    }
+    async fn write_records(&mut self, records: &[Vec<u8>]) -> Result<(), Error> {
+        const PART_BYTES: usize = 32 * 1024;
+        for part in records.iter().flat_map(|record| record.chunks(PART_BYTES)) {
+            self.writer.write_all(part).await?;
+        }
         Ok(())
     }
     async fn resize(&mut self, requested: Size) -> Result<(), Error> {

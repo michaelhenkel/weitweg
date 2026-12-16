@@ -69,7 +69,15 @@ final class SessionModel: DesktopDisplayHost {
   private func applyAudioPreference() {
     media.setMuted(!soundEnabled)
   }
-  private(set) var remoteClipboard = ""
+  var clipboard: ClipboardOrder {
+    didSet {
+      if clipboard.seen != oldValue.seen { preferences.seenClipboard = clipboard.seen }
+    }
+  }
+  var sharesClipboard: Bool {
+    get { preferences.sharesClipboard }
+    set { preferences.sharesClipboard = newValue }
+  }
   private(set) var notice: String?
   var trustFingerprint: String?
   var showKeyboard = false
@@ -107,6 +115,7 @@ final class SessionModel: DesktopDisplayHost {
     self.connections = connections
     bookmarks = SessionBookmarks(defaults: defaults)
     preferences = SessionPreferences(defaults: defaults)
+    clipboard = ClipboardOrder(seen: preferences.seenClipboard)
     display = SessionDisplay(preferences: preferences)
     display.host = self
   }
@@ -253,10 +262,18 @@ final class SessionModel: DesktopDisplayHost {
   }
   /// Press a complete shortcut, independent of modifiers tapped on screen.
   func press(_ keys: [UInt32]) {
+    if keys.count == 2, keys[0] == DesktopModifier.command.keysym,
+      let key = Unicode.Scalar(keys[1])
+    {
+      prepareClipboard(forCommand: String(key))
+    }
     for key in keys { send(.key(keysym: key, pressed: true)) }
     for key in keys.reversed() { send(.key(keysym: key, pressed: false)) }
   }
-  func type(_ text: String) { modifiers.apply(toText: text).forEach(send) }
+  func type(_ text: String) {
+    if modifiers.modifiers.contains(.command) { prepareClipboard(forCommand: text) }
+    modifiers.apply(toText: text).forEach(send)
+  }
   func click(x: UInt16, y: UInt16, button: PointerButton) {
     modifiers.apply(to: [.click(x: x, y: y, button: button)]).forEach(send)
   }
@@ -299,9 +316,6 @@ final class SessionModel: DesktopDisplayHost {
       connection.disconnect()
     }
     return false
-  }
-  func paste(_ text: String) {
-    send(.clipboard(text: text))
   }
   func trustComputer(fingerprint: String) {
     guard let profile else { return }
@@ -366,7 +380,7 @@ final class SessionModel: DesktopDisplayHost {
     laptopInput = nil
     controlsVisible = false
     pointer = DesktopPointer()
-    remoteClipboard = ""
+    clipboard.disconnected()
     display.reset()
     desktopReady = false
     renderer?.clear()
@@ -379,6 +393,7 @@ final class SessionModel: DesktopDisplayHost {
     renderer?.setViewerVisible(visible)
     media.setViewerVisible(visible)
     canvas?.visibilityChanged()
+    clipboardVisibilityChanged()
     hiddenLimit?.cancel()
     if visible {
       backgroundTime.end()
@@ -437,7 +452,7 @@ final class SessionModel: DesktopDisplayHost {
       break
     case .frame(let frame):
       try await receive(frame, generation: generation)
-    case .clipboard(let text): remoteClipboard = text
+    case .clipboard(let text): receiveClipboard(text)
     case .bell:
       UIAccessibility.post(
         notification: .announcement, argument: String(localized: "Remote computer alert"))
@@ -457,6 +472,7 @@ final class SessionModel: DesktopDisplayHost {
     case .connecting: status = .connecting
     case .connected:
       connectionGeneration += 1
+      clipboard.connected()
       if status != .waitingForMedia { status = .connected }
     case .reconnecting, .waitingForMedia:
       if status == .disconnecting {

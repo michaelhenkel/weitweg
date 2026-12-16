@@ -14,6 +14,8 @@ final class SessionPreferences {
     static let touchMode = "remote.desktopTouchMode"
     static let lastDisplay = "remote.lastDisplayMode"
     static let fps = "remote.showFPS"
+    static let sharesClipboard = "remote.sharesClipboard"
+    static let seenClipboard = "remote.seenClipboard"
   }
   private let defaults: UserDefaults
   var touchMode: DesktopTouchMode {
@@ -22,6 +24,11 @@ final class SessionPreferences {
   var audioMuted: Bool { didSet { defaults.set(audioMuted, forKey: Key.mute) } }
   var zoom: CGFloat { didSet { defaults.set(zoom, forKey: Key.zoom) } }
   var showFPS: Bool { didSet { defaults.set(showFPS, forKey: Key.fps) } }
+  var sharesClipboard: Bool {
+    didSet { defaults.set(sharesClipboard, forKey: Key.sharesClipboard) }
+  }
+  /// The change count of the phone's clipboard, never its contents.
+  var seenClipboard: Int? { didSet { defaults.set(seenClipboard, forKey: Key.seenClipboard) } }
 
   /// Remember accepted backing densities for the most recently connected Mac.
   /// A cold launch can then request a known mode in the initial handshake.
@@ -60,5 +67,7 @@ final class SessionPreferences {
     let stored = CGFloat(defaults.double(forKey: Key.zoom))
     zoom = DesktopPane.supportedZoom.contains(stored) ? stored : 1
     showFPS = FrameRate.isSupported && defaults.bool(forKey: Key.fps)
+    sharesClipboard = defaults.object(forKey: Key.sharesClipboard) as? Bool ?? true
+    seenClipboard = defaults.object(forKey: Key.seenClipboard) as? Int
   }
 }

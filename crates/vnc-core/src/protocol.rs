@@ -36,6 +36,7 @@ pub(crate) struct Viewer {
     pub media_peer: Option<std::net::SocketAddr>,
     pub virtual_display: bool,
     pub auto_updates: bool,
+    pub pasteboard: bool,
     pub finishing: tokio_util::sync::CancellationToken,
 }
 
@@ -43,6 +44,7 @@ pub(crate) enum WriteCommand {
     Input(Command),
     Close(tokio::sync::oneshot::Sender<()>),
     Media(zeroize::Zeroizing<Vec<u8>>),
+    Pasteboard(crate::pasteboard::Records),
     Subscribe(Size),
     Request {
         size: Size,

@@ -1,5 +1,26 @@
 # Weitweg engineering review
 
+## Share the clipboard with a Mac
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `crates/vnc-core/src/pasteboard.rs` (new), `apple.rs`, `protocol/message.rs` | 2, 5, 7 | Encode and parse the Mac's pasteboard records. Ask for flavor names before data. Bound compressed and expanded sizes. Treat concealed, damaged or oversized contents as having no text. |
+| `protocol/reader.rs`, `protocol/writer.rs`, `protocol/deadline.rs`, `protocol.rs`, `session.rs` | 2, 3, 7 | Start monitoring once per connection and again for another Mac user. Require progress for each part of a long reply. Accept Unicode for Macs. Generic VNC keeps its Latin-1 check. |
+| `apps/ios/Sources/Session/SharedClipboard.swift` (new), `SessionModel.swift`, `SessionPreferences.swift` | 1, 5, 9 | Decide which device holds the newer copy from the phone's change count. Store the count, not the text. Keep automatic copies out of Universal Clipboard. |
+| `Sources/Input/DesktopKeyboard.swift`, `Sources/UI/SessionDrawer.swift`, `Localizable.xcstrings` | 1, 8, 9 | Send a new phone copy before Command-V. Add the **Share clipboard** switch. **Paste** now also pastes on a Mac. |
+| `pasteboard/tests.rs`, `apple/tests.rs`, `Tests/SessionControlTests.swift` | 11 | Decode a reply recorded from a Mac. Check both directions, stale and oversized replies, passwords, UTF-16, the handshake order and which copy wins. |
+| `Info.plist` | 5, 12 | Build 47 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), [privacy policy](index.html), `README.md`, `THIRD_PARTY_NOTICES.md` | 5, 12 | Describe what is shared, how to turn it off and the sources of the record formats. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 91 Rust
+tests with two ignored. The audit retained two existing advisories. All 99 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. The signed Release archive contains build 47 and passed signature
+verification. Its file list, entitlements, privacy manifest and Rust notices
+match build 46. The Screen Sharing service in macOS 26.7.3 contains handlers for
+these records. **Clipboard sharing has not run against a live Mac or on a
+physical device.**
+
 ## Add Control, locked modifiers and three-finger swipes
 
 | Files | Rules | Review |

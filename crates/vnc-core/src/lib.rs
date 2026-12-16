@@ -12,6 +12,7 @@ mod coverage;
 mod decode;
 mod input;
 mod media;
+mod pasteboard;
 mod protocol;
 mod transport;
 

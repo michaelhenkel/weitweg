@@ -39,6 +39,11 @@ pub(super) struct PeerBudget<'a> {
 }
 
 impl PeerBudget<'_> {
+    /// A long transfer needs steady progress rather than a fixed total time.
+    pub(super) fn renew(&mut self) {
+        self.remaining = self.deadline.duration;
+    }
+
     pub(super) async fn read<T>(
         &mut self,
         operation: impl Future<Output = std::io::Result<T>>,

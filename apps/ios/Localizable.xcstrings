@@ -516,6 +516,12 @@
     },
     "Swipe left or right" : {
 
+    },
+    "Share clipboard" : {
+
+    },
+    "Text you copy on the Mac is copied here too. ⌘V pastes your latest copy from either." : {
+
     }
   },
   "version" : "1.0"

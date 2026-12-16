@@ -562,6 +562,61 @@ final class SessionControlTests: XCTestCase {
     }
   }
 
+  func testNewestCopyWinsInEitherDirection() {
+    var order = ClipboardOrder(seen: nil)
+    // Text that was already on the Mac must not replace the phone's clipboard.
+    XCTAssertFalse(order.received("old", phone: 5, visible: true))
+    XCTAssertEqual(order.remote, "old")
+    XCTAssertTrue(order.isNewOnPhone(5))
+    XCTAssertTrue(order.received("copied now", phone: 5, visible: true))
+    order.markSeen(6)
+    XCTAssertFalse(order.isNewOnPhone(6))
+    // The Mac repeats its contents and this phone's own text.
+    XCTAssertFalse(order.received("copied now", phone: 6, visible: true))
+    XCTAssertTrue(order.isNewOnPhone(7))
+    order.sent("from the phone", phone: 7)
+    XCTAssertFalse(order.received("from the phone", phone: 7, visible: true))
+    // A picture or a password clears the text that can be copied by hand.
+    XCTAssertFalse(order.received("", phone: 7, visible: true))
+    XCTAssertEqual(order.remote, "")
+  }
+
+  func testCopyWhileHiddenKeepsANewerPhoneClipboard() {
+    var order = ClipboardOrder(seen: 3)
+    XCTAssertFalse(order.received("first", phone: 4, visible: true))
+    for (phone, replaced) in [(4, true), (5, false)] {
+      order.hid(phone: 4)
+      XCTAssertFalse(order.received("while away \(phone)", phone: 4, visible: false))
+      XCTAssertEqual(order.returned(phone: phone), replaced)
+      XCTAssertFalse(order.returned(phone: phone))
+    }
+    // A new connection fills in only for a phone clipboard the Mac already had.
+    order.markSeen(8)
+    order.connected()
+    XCTAssertTrue(order.received("after reconnecting", phone: 8, visible: true))
+    order.connected()
+    XCTAssertFalse(order.received("after reconnecting again", phone: 9, visible: true))
+    order.disconnected()
+    XCTAssertEqual(order.remote, "")
+    XCTAssertEqual(order.seen, 8)
+  }
+
+  @MainActor
+  func testClipboardPreferencesPersistWithoutItsContents() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let session = SessionModel(store: ProfileStore(suiteName: name), defaults: defaults)
+    XCTAssertTrue(session.sharesClipboard)
+    session.sharesClipboard = false
+    session.clipboard.sent("private text", phone: 12)
+    let restored = SessionPreferences(defaults: defaults)
+    XCTAssertFalse(restored.sharesClipboard)
+    XCTAssertEqual(restored.seenClipboard, 12)
+    let saved = defaults.persistentDomain(forName: name) ?? [:]
+    XCTAssertFalse(String(describing: saved).contains("private text"))
+  }
+
   func testCommandRejectionAndFatalFailuresKeepTheirCategory() {
     let command = Command.clipboard(text: "界")
     XCTAssertNotNil(Failure.InvalidCommand.notice(for: command))
