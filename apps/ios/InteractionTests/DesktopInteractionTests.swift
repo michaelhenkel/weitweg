@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-/// Requires the project's two-color click target running on the saved Mac.
+/// Uses a saved computer. Input tests require the corresponding Mac fixture.
 @MainActor
 final class DesktopInteractionTests: XCTestCase {
   private func configureSimulatorProfile(in app: XCUIApplication) {
@@ -16,6 +16,42 @@ final class DesktopInteractionTests: XCTestCase {
   }
 
   #if REMOTE_MEASUREMENT
+    /// Terminate the app with a bookmarked Mac. Open that Mac on a separate
+    /// viewer, then interrupt its route once the phone reports the refusal.
+    func testRestoredDesktopWaitsForMediaOnItsFirstConnection() throws {
+      try XCTSkipUnless(
+        ProcessInfo.processInfo.environment["REMOTE_TEST_OCCUPIED"] == "1",
+        "Requires a separate High Performance viewer on the selected Mac.")
+      continueAfterFailure = false
+      let app = XCUIApplication()
+      configureSimulatorProfile(in: app)
+      app.launchArguments.append("--measure-app-switch")
+      let start = ContinuousClock.now
+      app.launch()
+      let busy = app.descendants(matching: .any)["waiting-for-media"]
+      XCTAssertTrue(busy.waitForExistence(timeout: 15))
+      let desktop = app.descendants(matching: .any)["remote-input-surface"]
+      XCTAssertFalse(desktop.isHittable)
+      let refused = ContinuousClock.now
+      print("DUO_STREAM occupied")
+      let live = XCTNSPredicateExpectation(
+        predicate: NSPredicate(
+          format: "exists == YES AND hittable == YES AND value ENDSWITH ' live'"),
+        object: desktop)
+      XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 90), .completed)
+      let presented = ContinuousClock.now
+      let fields = try XCTUnwrap(desktop.value as? String).split(separator: " ")
+      XCTAssertEqual(fields.count, 3)
+      XCTAssertTrue(fields[0].hasSuffix("/1"))
+      XCTAssertFalse(busy.exists)
+      print(
+        "DUO_STREAM firstLogin=true wait=\(refused.duration(to: presented)) total=\(start.duration(to: presented))"
+      )
+      try revealControls(in: app, surface: desktop)
+      tapDisconnect(in: app)
+      XCTAssertTrue(app.buttons["Reconnect"].waitForExistence(timeout: 10))
+    }
+
     func testAppSwitchKeepsTheAuthenticatedDesktop() throws {
       continueAfterFailure = false
       let app = XCUIApplication()
@@ -53,8 +89,59 @@ final class DesktopInteractionTests: XCTestCase {
       }
       try revealControls(in: app)
       tapDisconnect(in: app)
+      XCTAssertTrue(app.buttons["Reconnect"].waitForExistence(timeout: 10))
     }
   #endif
+
+  func testRelaunchRestoresDesktopUnlessDisconnected() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    configureSimulatorProfile(in: app)
+    app.launch()
+    try connectSavedMac(in: app, revealControls: false)
+    let surface = app.descendants(matching: .any)["remote-input-surface"]
+    let ready = NSPredicate(format: "exists == YES AND hittable == YES")
+    func waitForDesktop() {
+      let desktop = XCTNSPredicateExpectation(predicate: ready, object: surface)
+      XCTAssertEqual(XCTWaiter.wait(for: [desktop], timeout: 25), .completed)
+    }
+
+    func background() {
+      let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+      settings.activate()
+      XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+      let backgroundState = NSPredicate(
+        format: "state IN %@",
+        [
+          XCUIApplication.State.runningBackground.rawValue,
+          XCUIApplication.State.runningBackgroundSuspended.rawValue,
+        ])
+      let hidden = XCTNSPredicateExpectation(predicate: backgroundState, object: app)
+      XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 10), .completed)
+    }
+
+    waitForDesktop()
+    background()
+    app.activate()
+    waitForDesktop()
+    print("DUO_WINDOW resumed")
+    background()
+    app.terminate()
+    app.launch()
+    waitForDesktop()
+    print("DUO_WINDOW restored after termination")
+    try revealControls(in: app, surface: surface, timeout: 25)
+    tapDisconnect(in: app)
+    XCTAssertTrue(app.buttons["Reconnect"].waitForExistence(timeout: 10))
+    background()
+    app.terminate()
+    app.launch()
+    let saved = app.descendants(matching: .any).matching(identifier: "saved-computer").firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    XCTAssertTrue(saved.isHittable)
+    XCTAssertFalse(surface.isHittable)
+    print("DUO_WINDOW saved computers after disconnect")
+  }
 
   func testSessionDrawerKeepsControlsAndDetailsInOnePane() throws {
     continueAfterFailure = false

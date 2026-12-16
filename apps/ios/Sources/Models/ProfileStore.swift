@@ -81,13 +81,27 @@ actor ProfileStore {
 
   func password(for profile: ComputerProfile) throws -> String { try access(for: profile).password }
 
-  private func access(for profile: ComputerProfile) throws -> Access {
+  /// A missing Keychain record is different from an intentionally empty password.
+  func connectionAccess(for profile: ComputerProfile, restoring: Bool) throws -> (
+    password: String, trustedKey: String?
+  ) {
+    let access = try access(for: profile, required: restoring)
+    let trustedKey = try trustedKey(for: profile)
+    if restoring && profile.security == .apple && trustedKey == nil {
+      throw StoreError.keychain(errSecItemNotFound)
+    }
+    return (access.password, trustedKey)
+  }
+
+  private func access(for profile: ComputerProfile, required: Bool = false) throws -> Access {
     var query = query(for: profile)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
-    if status == errSecItemNotFound { return Access(password: "", certificate: profile.caPEM) }
+    if status == errSecItemNotFound && !required {
+      return Access(password: "", certificate: profile.caPEM)
+    }
     guard status == errSecSuccess else { throw StoreError.keychain(status) }
     guard let data = result as? Data else { throw StoreError.invalidData }
     if data.starts(with: Access.marker) {

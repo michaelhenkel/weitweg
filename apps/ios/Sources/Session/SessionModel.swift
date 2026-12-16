@@ -27,7 +27,16 @@ final class SessionModel: DesktopDisplayHost {
     }
   }
 
-  private(set) var status: Status = .disconnected
+  private(set) var status: Status = .disconnected {
+    didSet { if !viewing { bookmark = nil } }
+  }
+  private(set) var bookmark: SessionBookmark? {
+    didSet {
+      if let windowID { bookmarks[windowID] = bookmark?.data }
+    }
+  }
+  @ObservationIgnored private let bookmarks: SessionBookmarks
+  @ObservationIgnored private var windowID: String?
   private(set) var viewerVisible = true
   private(set) var profile: ComputerProfile?
   private(set) var videoPixels: CGSize?
@@ -78,14 +87,20 @@ final class SessionModel: DesktopDisplayHost {
   @ObservationIgnored private weak var canvas: CanvasContainer?
   @ObservationIgnored private var connection: Connection?
   @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private let connections: SessionConnections
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private let store: ProfileStore
   @ObservationIgnored private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Session")
 
   private let preferences: SessionPreferences
-  init(store: ProfileStore, defaults: UserDefaults = .standard) {
+  init(
+    store: ProfileStore, defaults: UserDefaults = .standard,
+    connections: SessionConnections = SessionConnections()
+  ) {
     self.store = store
+    self.connections = connections
+    bookmarks = SessionBookmarks(defaults: defaults)
     preferences = SessionPreferences(defaults: defaults)
     display = SessionDisplay(preferences: preferences)
     display.host = self
@@ -112,6 +127,7 @@ final class SessionModel: DesktopDisplayHost {
     active.layoutPresented = { [weak self] _, _ in
       guard let self, status == .connected, !desktopReady else { return }
       desktopReady = true
+      bookmark = profile.map(SessionBookmark.init)
     }
     active.setViewerVisible(viewerVisible)
     active.frameRate.enabled = showFPS
@@ -120,19 +136,47 @@ final class SessionModel: DesktopDisplayHost {
     return active
   }
 
+  /// Attach the model to this window before resolving any saved computer.
+  func bindWindow(_ id: String) {
+    windowID = id
+    if profile != nil { bookmarks[id] = bookmark?.data }
+  }
+
+  /// Window attachment, activation and profile loading may arrive in any order.
+  /// Assign the profile synchronously before starting any asynchronous work.
+  func restore(from profiles: [ComputerProfile]?) {
+    guard viewerVisible, profile == nil, let windowID, let profiles else { return }
+    guard let data = bookmarks[windowID] else {
+      if bookmark != nil { forgetComputer() }
+      return
+    }
+    guard let saved = SessionBookmark.resolve(data, in: profiles) else {
+      forgetComputer()
+      return
+    }
+    open(saved, restoring: true)
+  }
+
   func connect(_ profile: ComputerProfile) {
-    disconnect()
+    guard !viewing || self.profile != profile else { return }
+    open(profile, restoring: false)
+  }
+
+  private func open(_ profile: ComputerProfile, restoring: Bool) {
+    resetSession()
     display.connected(to: profile.id)
     self.profile = profile
+    bookmark = restoring ? SessionBookmark(profile) : nil
     audioInterrupted = false
     status = .connecting
     notice = nil
     let generation = self.generation
-    task = Task { [weak self, store] in
+    task = connections.start(for: profile) { [weak self, store] in
+      var opened: Connection?
       do {
         try Task.checkCancellation()
-        let password = try await store.password(for: profile)
-        let trustedKey = try await store.trustedKey(for: profile)
+        let access = try await store.connectionAccess(for: profile, restoring: restoring)
+        try Task.checkCancellation()
         let initialMode = profile.usesMacMedia ? self?.display.initialMode : nil
         let config = ConnectionConfig(
           host: profile.host, port: profile.port,
@@ -144,35 +188,38 @@ final class SessionModel: DesktopDisplayHost {
               retina: $0.retina)
           },
           pixelFormat: profile.pixelFormat,
-          trustedServerKey: trustedKey,
+          trustedServerKey: access.trustedKey,
           username: profile.username,
-          password: password, caPem: profile.caPEM,
+          password: access.password, caPem: profile.caPEM,
           connectTimeoutMs: 10_000, messageTimeoutMs: 30_000)
         let connection = try await Task.detached { try Connection(configuration: config) }.value
-        guard let media = self?.attach(connection, generation: generation) else {
-          connection.disconnect()
-          return
-        }
-        while !Task.isCancelled {
-          let event = try await media.nextEvent(from: connection)
-          guard let self, self.generation == generation else { return }
-          guard try await self.receive(event, from: connection, generation: generation) else {
-            return
+        opened = connection
+        if let media = self?.attach(connection, generation: generation) {
+          while !Task.isCancelled {
+            let event = try await media.nextEvent(from: connection)
+            guard let self, self.generation == generation,
+              try await self.receive(event, from: connection, generation: generation)
+            else { break }
           }
+        } else {
+          connection.disconnect()
         }
       } catch {
-        guard let self, self.generation == generation, !Task.isCancelled else { return }
-        self.stopMedia()
-        self.status = .failed(SessionFailure(error))
-        self.connection?.disconnect()
-        self.connection = nil
-        if let failure = error as? Failure {
-          self.logger.error("Connection failed: \(String(describing: failure), privacy: .public)")
-        } else {
-          self.logger.error("Connection failed")
+        if let self, self.generation == generation, !Task.isCancelled {
+          self.stopMedia()
+          self.status = .failed(SessionFailure(error))
+          self.connection = nil
+          if let failure = error as? Failure {
+            self.logger.error("Connection failed: \(String(describing: failure), privacy: .public)")
+          } else {
+            self.logger.error("Connection failed")
+          }
         }
       }
+      // Cancellation of the viewer must not cancel the teardown acknowledgement.
+      if let opened { await Task { await opened.releaseAndDisconnect() }.value }
     }
+    if task == nil { status = .failed(.setup(.alreadyViewing)) }
   }
 
   private func attach(_ connection: Connection, generation: UUID) -> SessionMedia? {
@@ -271,6 +318,23 @@ final class SessionModel: DesktopDisplayHost {
     media.stop()
   }
   func disconnect() {
+    resetSession()
+    status = .disconnected
+  }
+
+  /// The system may reclaim a hidden scene. Keep its bookmark, not a second socket.
+  func relinquishHiddenSession() {
+    guard !viewerVisible, viewing else { return }
+    guard bookmark != nil else {
+      disconnect()
+      return
+    }
+    resetSession()
+    profile = nil
+    status = .reconnecting
+  }
+
+  private func resetSession() {
     stopMedia()
     // End the input session while the canvas is still visible. Hiding a
     // first responder during SwiftUI reconciliation can stall the main thread.
@@ -280,7 +344,6 @@ final class SessionModel: DesktopDisplayHost {
     task = nil
     connection?.disconnect()
     connection = nil
-    status = .disconnected
     trustFingerprint = nil
     showKeyboard = false
     laptopInput = nil

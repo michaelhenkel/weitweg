@@ -1,5 +1,54 @@
 # Weitweg engineering review
 
+## Window restoration and High Performance ownership
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `App/WeitwegApp.swift`, `Session/SessionRecovery.swift`, `Session/SessionModel.swift`, `UI/RootView.swift` | 1, 3, 5, 8–10, 13 | A UIKit scene identifier scopes each window's bookmark. The first presented picture establishes the destination. Window attachment, activation and profile loading can arrive in any order. One main-actor owner serializes High Performance attempts per saved profile. A cancelled replacement waits for its predecessor. A live app switch keeps the session. Hidden windows release the connection on system reclamation signals. |
+| `Models/ProfileStore.swift` | 1, 5, 10 | Restoring a window requires saved Keychain access and, for a Mac, the existing server pin. The bookmark stores only a profile UUID, security mode and media choice. The Rust handshake still verifies the peer before authentication. |
+| `Session/ConnectionErrorMessage.swift`, `Localizable.xcstrings` | 5, 9, 10 | A duplicate window has a distinct local error. A busy reply from the Mac provides no identity. Standard remains an explicit choice. |
+| `crates/vnc-core/src/session.rs` | 1–4, 10, 13 | Cancellation and completion have separate signals. Async close waits for the owner of the control transport to finish. A refusal no longer starts a sequence of new logins. The public API and generated bindings are unchanged. |
+| `protocol.rs`, `protocol/message.rs`, `protocol/reader.rs`, `media/mod.rs`, `THIRD_PARTY_NOTICES.md` | 1–6, 10–14 | ViewerInfo subscribes to framed, encrypted status messages. Length and version validation precede dispatch. A busy viewer can have one media request outstanding. A repeated request preserves the cipher, display and credentials. The request count and the silent-peer deadline bound the exchange. |
+| `crates/vnc-core/src/apple/tests.rs`, `crates/vnc-core/tests/session_tls.rs` | 3, 5, 6, 10, 11 | Encrypted fixtures exercise delayed observation of a socket close, a busy stream, cancellation, fragmented status messages and an explicit grant without another login. A cancelled TLS handshake closes its socket before the replacement proceeds. |
+| `LiveTests/MacSessionTests.swift` | 3, 5, 10, 11, 14 | The first-attempt check requires a decoded picture. The two-viewer check releases its own stream only after the waiting viewer reports a refusal and rejects a second login. Both use pinned Keychain access. |
+| `SessionRecoveryTests.swift`, `DesktopInteractionTests.swift`, `duo-recovery-ui.txt` | 5, 8–12, 14 | Covered all six orders of the three readiness signals with duplicate events, missing credentials and trust, discarded windows, removal, explicit disconnect and cancelled replacements. The phone UI tests distinguish app switching, process termination and a Mac that declines the first stream request. Only relative times, control names and test events appear in the trace. |
+| `guide.md`, `index.html`, `high-performance-recovery.md`, `review.md` | 5, 9–12, 14 | The documentation distinguishes restoring the selected computer, closing the local socket and receiving a new media grant. The [incident analysis](high-performance-recovery.md) records the host evidence, protocol limits and required test for immediate recovery. |
+
+Rust formatting, Clippy with warnings denied and strict Swift formatting passed.
+The Rust workspace passed 85 tests with two environment-dependent tests ignored.
+The dependency audit reported the two existing allowed advisories for
+`basic-toml` and `pin-utils`. The unsigned iOS Release build succeeded.
+Xcode skipped App Intents metadata extraction because the app has no App Intents dependency.
+
+All 86 app tests passed on the iPhone Duo simulator and all 87 device tests
+passed on the physical Duo. Two consecutive UI runs
+against a loopback TLS RFB server produced four connections and four closes.
+Each run connected once on selection and once after process termination.
+Switching apps kept the connection. Relaunch after explicit disconnect kept
+the computer list open. These tests exercise local ownership and restoration.
+
+The physical Duo's first-attempt check failed with `MediaInUse` while
+the original stream existed. After the host logged a peer reset, the
+physical first-picture test took 1.015 s. A controlled owner release
+delivered a replacement picture after 3.422 s on the waiting login.
+With an actual network cut and process death on the simulator, the phone
+observed a fresh, interactive picture 26.25 s after detecting the refusal.
+That test passed automatic recovery and failed the immediate-access goal.
+See the [network experiment](high-performance-recovery.md) for timing boundaries.
+
+The [physical Duo UI trace](duo-recovery-ui.txt) covers a brief app
+switch, 45 seconds in Settings, process termination with a live desktop,
+relaunch after Disconnect and the session drawer in laptop posture. The
+first run found that the Duo could start with the computer list hidden
+after Disconnect. The split view now requests the list only after resolving
+an empty return destination. A second run exposed a test ending before
+Disconnect finished, leaving an active bookmark for the following test.
+The app-switch check now waits for the Reconnect action. The relaunch check
+requires a hittable saved computer after an explicit disconnect.
+
+The development-signed Release build retains the bundle identifier and build
+number. Nothing was uploaded.
+
 ## Display transitions in build 36
 
 | Files | Rules | Review |

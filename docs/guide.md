@@ -53,9 +53,13 @@ The Mac and Duo must be able to exchange UDP directly over the connected network
 
 Weitweg starts native video in the 333 kb/s–6 Mb/s HEVC range on every connection. During playback it estimates available bandwidth from kernel UDP arrival timestamps on iOS, delivered bytes, confirmed loss and queue delay. Sustained headroom lets the Mac switch to its 20–60 Mb/s range. A healthy stream running near the lower range’s ceiling can also try the full range. Sustained congestion or insufficient measured capacity moves video back down. The Mac acknowledges a new media configuration on the existing encrypted connection at the current desktop size. While an answer is outstanding, the viewer continues displaying the current stream and processing input. These rules apply equally to Wi-Fi, cellular and Tailscale. [Mac encoder ranges](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleMediaBandwidthProfile.swift)
 
-After a network outage, the Mac can still reserve High Performance for the previous viewer. Weitweg waits and retries automatically when the Mac reports the stream is in use. It allows three minutes of backoff, with at most 30 seconds between attempts. Each attempt authenticates to the saved Mac. The user can cancel or select **Use Standard mode** during the wait. If another viewer is actively using the Mac, it keeps its session.
-
-Reclaiming an unreachable viewer requires detection on the Mac. On the tested host, the Screen Sharing server socket had keepalive disabled. Administrators can configure host-wide TCP keepalive to probe unreachable peers. This also changes idle-connection behavior for other TCP services. Tailscale must be connected and authorized before the Duo can make a new connection.
+Weitweg asks the Mac for status messages so the Mac keeps sending data even on
+an idle desktop. If the viewer disappears, those writes give the Mac a way to
+detect the broken connection. A network outage can still leave the Mac holding
+the previous stream. When the Mac reports High Performance is busy, Weitweg
+stays signed in and requests the stream again on the same connection as the
+Mac sends status updates. If the Mac stops responding or keeps refusing, the
+app reports the busy session. Standard mode requires your selection.
 
 A displayed HEVC picture acknowledges its media generation. During startup the receiver requests an intra frame if needed. Decoder loss, failure, or continued picture arrivals without presentation start recovery. After ten seconds without a first or recovery picture, the viewer requests a new media stream over the existing encrypted connection. A second startup failure offers Standard mode. A still desktop can stay connected indefinitely. Touch-down wakes the display link and shortens the packet-repair budget to 40 ms during interaction. The media actor releases queued compressed video in decode order and bypasses audio pacing for that interaction.
 
@@ -133,11 +137,23 @@ or a three-second deadline, then closes the socket. The native media session clo
 Apple dynamic resolution uses one SDR virtual display. An existing extended
 desktop can also be resized over standard RFB when the server supports it.
 
-Switching apps keeps the current session, virtual display and zoom. The viewer
-releases held input and pauses sound and drawing. Returning requests updated
-pixels from the Mac. If the network connection closes, the viewer can reconnect.
-If iOS terminates the app, reopening the desktop starts a new session.
-See [Apple’s background lifecycle guide](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background).
+When you switch apps, Weitweg releases held keys and buttons and pauses sound
+and drawing. Returning to a live session requests a fresh picture from the
+same connection. If iOS reclaims a hidden window, sends a background memory
+warning or locks protected data, Weitweg closes the local connection.
+
+After you see the desktop, Weitweg saves the computer’s ID and connection
+mode for that window. If iOS restores the window after ending the app, Weitweg
+reconnects once the window is active and the saved computers have loaded. A Mac
+still needs its saved password record and trusted identity. **Cancel**,
+**Disconnect**, a failed connection, removing the computer or discarding the
+window clears the return destination. New windows start with the computer list.
+
+Only one window at a time can start High Performance for the same saved Mac.
+A replacement waits for the local connection to close. If the phone lost
+contact before it could send the close, the Mac can still report High
+Performance as busy. Weitweg retries without disconnecting another viewer.
+Only the Mac can grant a new stream. See [High Performance recovery](high-performance-recovery.md) for the protocol details and test results.
 
 ## Compatibility
 
@@ -156,7 +172,7 @@ See [Apple’s background lifecycle guide](https://developer.apple.com/documenta
 | Clipboard | User-initiated sending and copying of classic RFB Latin-1 text; unsupported characters are rejected visibly |
 | Bonjour | Native `_rfb._tcp` browsing and resolution; confirmed against the local Mac |
 | Fold layout | Local view geometry and UIKit division reserved regions; desktop and a relative trackpad occupy separate regions |
-| Switching apps | Retain the authenticated desktop and zoom. Release held keys and buttons and pause sound and drawing. Request a fresh picture on return. |
+| Switching apps | Keep the live connection across ordinary switches. Reconnect the saved computer when iOS restores an interrupted window. |
 
 The viewer supports one SDR display. HDR, multiple simultaneous virtual displays, monitor selection, file transfer, rich clipboard and session rekeying are outside its supported feature set. Native Mac connections require security type 33 and full-stream encryption.
 

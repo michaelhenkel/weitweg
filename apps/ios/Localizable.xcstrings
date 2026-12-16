@@ -16,9 +16,6 @@
     "Allow local network access in Settings to find nearby computers." : {
 
     },
-    "Another session is using High Performance on this Mac. Disconnect that session or use Standard mode." : {
-
-    },
     "Back" : {
 
     },
@@ -149,6 +146,12 @@
 
     },
     "High Performance audio and video" : {
+
+    },
+    "High Performance is busy. The previous session may still be closing. Weitweg will retry automatically." : {
+
+    },
+    "High Performance is still busy. Reconnect after the Mac releases the previous session or use Standard mode." : {
 
     },
     "Hold its title bar, then drag" : {
@@ -319,9 +322,6 @@
     "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu." : {
 
     },
-    "The Mac is still serving another session. Weitweg will retry automatically." : {
-
-    },
     "The certificate could not be imported. Choose a PEM certificate file." : {
 
     },
@@ -380,6 +380,9 @@
 
     },
     "There is not enough memory to display this desktop." : {
+
+    },
+    "This Mac is open in another Weitweg window." : {
 
     },
     "This computer cannot apply that input or display setting." : {

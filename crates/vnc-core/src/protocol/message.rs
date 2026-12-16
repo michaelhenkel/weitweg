@@ -20,7 +20,10 @@ pub(crate) mod server {
     pub(crate) const FRAMEBUFFER_UPDATE: u8 = 0;
     pub(crate) const BELL: u8 = 2;
     pub(crate) const SERVER_CUT_TEXT: u8 = 3;
-    pub(crate) const ACCEPTED: [u8; 3] = [FRAMEBUFFER_UPDATE, BELL, SERVER_CUT_TEXT];
+    /// ViewerInfo bit 20 enables server-originated control traffic even on
+    /// a motionless desktop. See iShareScreen, apple_vnc_rfc.md §8.2.1.
+    pub(crate) const APPLE_STATUS: u8 = 20;
+    pub(crate) const ACCEPTED: [u8; 4] = [FRAMEBUFFER_UPDATE, BELL, SERVER_CUT_TEXT, APPLE_STATUS];
 }
 
 /// FramebufferUpdateRequest for the whole desktop.

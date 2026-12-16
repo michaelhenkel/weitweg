@@ -484,6 +484,107 @@ final class MacSessionTests: XCTestCase {
     try await wait { session.status == .disconnected }
   }
 
+  /// The initial request must yield a native video picture without retries.
+  @MainActor
+  func testHighPerformanceFirstAttempt() async throws {
+    var config = try await savedMac()
+    config.highPerformance = true
+    try await firstPicture(config, releasing: nil)
+  }
+
+  /// Keep a real stream on the Mac until it declines the second request.
+  /// The waiting viewer must decode after release without another login.
+  @MainActor
+  func testHighPerformanceReturnsOnSameControlConnection() async throws {
+    var config = try await savedMac()
+    config.highPerformance = true
+    let owner = try await Task.detached { [config] in try Connection(configuration: config) }.value
+    defer { owner.disconnect() }
+    try await withThrowingTaskGroup(of: Void.self) { tasks in
+      let (started, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      tasks.addTask {
+        defer { ready.finish() }
+        while !Task.isCancelled {
+          switch try await owner.nextEvent() {
+          case .mediaPackets(.video, _): ready.yield(())
+          case .state(.waitingForMedia): throw Failure.MediaInUse
+          case .state(.disconnected): return
+          case .state(.reconnecting): throw Failure.Closed
+          case .failed(let failure): throw failure
+          default: continue
+          }
+        }
+      }
+      tasks.addTask {
+        try await Task.sleep(for: .seconds(35))
+        ready.finish()
+        throw Failure.Timeout
+      }
+      defer {
+        tasks.cancelAll()
+        owner.disconnect()
+      }
+      for await _ in started {
+        try await firstPicture(config, releasing: owner)
+        return
+      }
+      try await tasks.next()
+      throw Failure.Closed
+    }
+  }
+
+  @MainActor
+  private func firstPicture(_ config: ConnectionConfig, releasing owner: Connection?) async throws {
+    let started = ContinuousClock.now
+    let decoder = try MacMediaPlayback(muted: true)
+    let connection = try await Task.detached { [config] in try Connection(configuration: config) }
+      .value
+    do {
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask {
+          var waiting = false
+          while !Task.isCancelled {
+            switch try await connection.nextEvent() {
+            case .mediaStarted(let width, let height, let tiles, _, let feedback):
+              if owner != nil && !waiting { throw Failure.InvalidMessage }
+              await decoder.start(width: width, height: height, tiles: tiles, playback: feedback)
+            case .mediaPackets(.video, let batch):
+              try await decoder.receive(batch.datagrams(), kind: .video)
+            case .state(.waitingForMedia):
+              guard let owner, !waiting else { throw Failure.MediaInUse }
+              waiting = true
+              await owner.releaseAndDisconnect()
+            case .state(.reconnecting), .state(.disconnected): throw Failure.Closed
+            case .failed(let failure): throw failure
+            default: continue
+            }
+          }
+          throw CancellationError()
+        }
+        group.addTask {
+          for await image in decoder.images where CVPixelBufferGetWidth(image.buffer) > 0 {
+            print("DUO_NATIVE_RETURN firstDecoded=\(started.duration(to: .now))")
+            return
+          }
+          throw Failure.Closed
+        }
+        group.addTask {
+          try await Task.sleep(for: .seconds(25))
+          throw Failure.Timeout
+        }
+        defer {
+          group.cancelAll()
+          connection.disconnect()
+        }
+        try await group.next()
+      }
+    } catch {
+      await decoder.stop()
+      throw error
+    }
+    await decoder.stop()
+  }
+
   /// Discard the initial bootstrap and let the real Mac answer the media recovery offer.
   @MainActor
   func testLostVideoBootstrapRecoversOnOriginalConnection() async throws {

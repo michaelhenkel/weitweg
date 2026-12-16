@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     error::Error,
-    model::{Event, MediaKind, Size},
+    model::{ConnectionState, Event, MediaKind, Size},
 };
 use offer::{MediaKeys, Offer};
 use profile::{PathSample, ProfileSelection};
@@ -66,6 +66,8 @@ enum Presentation {
 enum Negotiation {
     #[default]
     AwaitingPorts,
+    Occupied,
+    Renewing,
     Offered([u16; 2]),
     Acknowledged(Option<[u16; 2]>),
 }
@@ -73,7 +75,7 @@ enum Negotiation {
 impl Negotiation {
     fn ports(self) -> Option<[u16; 2]> {
         match self {
-            Self::AwaitingPorts => None,
+            Self::AwaitingPorts | Self::Occupied | Self::Renewing => None,
             Self::Offered(ports) => Some(ports),
             Self::Acknowledged(ports) => ports,
         }
@@ -81,6 +83,10 @@ impl Negotiation {
 
     fn answered(self) -> bool {
         matches!(self, Self::Acknowledged(_))
+    }
+
+    fn waiting(self) -> bool {
+        matches!(self, Self::Occupied | Self::Renewing)
     }
 }
 
@@ -91,6 +97,7 @@ pub(crate) struct Media {
     handoff: Handoff,
     pending_offer: Option<Offer>,
     negotiation: Negotiation,
+    renewals: u8,
     selection: ProfileSelection,
     path: Option<mpsc::Receiver<PathSample>>,
     startup_timeout: Duration,
@@ -114,6 +121,7 @@ impl Media {
             handoff: Handoff::default(),
             pending_offer: None,
             negotiation: Negotiation::AwaitingPorts,
+            renewals: 0,
             selection: ProfileSelection::new(time::Instant::now()),
             path: None,
             startup_timeout,
@@ -127,6 +135,38 @@ impl Media {
 
     pub(crate) fn set_resize_capability(&mut self, supported: bool) {
         self.can_resize = supported;
+    }
+
+    pub(crate) fn waiting_for_media(&self) -> bool {
+        self.negotiation.waiting()
+    }
+
+    /// The Mac sends periodic status over the encrypted TCP stream. A status
+    /// gives us an opportunity to ask again, never permission to use a stream.
+    /// Only one request may be outstanding as replies have no transaction ID.
+    pub(crate) fn on_status(
+        &mut self,
+        status: u16,
+        size: Size,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
+        // macOS 26.7.3 sends 4. Other captures report 12 (see THIRD_PARTY_NOTICES).
+        const PERIODIC_STATUS: u16 = 4;
+        const HEARTBEAT: u16 = 12;
+        if !matches!(status, PERIODIC_STATUS | HEARTBEAT)
+            || self.negotiation != Negotiation::Occupied
+            || !*self.visibility.borrow()
+        {
+            return Ok(None);
+        }
+        let mut request = crate::protocol::media_encodings()?;
+        request.extend_from_slice(&crate::protocol::message::framebuffer_update_request(
+            size, false,
+        ));
+        self.negotiation = Negotiation::Renewing;
+        self.deadline = time::Instant::now() + self.startup_timeout;
+        self.renewals += 1;
+        tracing::debug!(event = "vnc_media_requested_again", attempt = self.renewals);
+        Ok(Some(Zeroizing::new(request)))
     }
 
     pub(crate) async fn negotiate(
@@ -154,7 +194,24 @@ impl Media {
                 return Err(Error::InvalidMessage);
             }
             if body[8..12] == 1_u32.to_be_bytes() && body[12..16] == 1_u32.to_be_bytes() {
-                return Err(Error::MediaInUse);
+                // Bound work even if a peer sends a continuous sequence of
+                // statuses and refusals. Never infer release from this count.
+                const MAX_RENEWALS: u8 = 90;
+                if self.renewals >= MAX_RENEWALS || self.negotiation.ports().is_some() {
+                    return Err(Error::MediaInUse);
+                }
+                if !self.negotiation.waiting() {
+                    events
+                        .send(Event::State(ConnectionState::WaitingForMedia))
+                        .await
+                        .map_err(|_| Error::Closed)?;
+                    tracing::info!(event = "vnc_waiting_for_media");
+                }
+                if self.negotiation != Negotiation::Occupied {
+                    self.deadline = time::Instant::now() + self.startup_timeout;
+                    self.negotiation = Negotiation::Occupied;
+                }
+                return Ok(None);
             }
             return Err(Error::MediaUnavailable);
         }
@@ -162,6 +219,9 @@ impl Media {
         tracing::debug!(event = "vnc_media_negotiation", kind);
         match kind {
             CONFIGURATION_ANSWER => {
+                if self.negotiation.waiting() {
+                    return Err(Error::InvalidMessage);
+                }
                 if word(8)? == 0 || word(10)? == 0 {
                     if self.pending_offer.take().is_some() {
                         self.handoff.staging.send_replace(false);
@@ -309,6 +369,9 @@ impl Media {
                     }
                 }
                 () = time::sleep_until(self.deadline), if visible && self.presentation != Presentation::Playing => {
+                    if self.negotiation.waiting() {
+                        return Err(Error::MediaInUse);
+                    }
                     if self.presentation == Presentation::RestartRequested || !self.negotiation.answered() {
                         return Err(Error::MediaUnavailable);
                     }
@@ -474,9 +537,10 @@ mod tests {
             height: 430,
         };
         let mut refusal = [0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+        assert!(media.negotiate(&refusal, size, &events).await?.is_none());
         assert!(matches!(
-            media.negotiate(&refusal, size, &events).await,
-            Err(Error::MediaInUse)
+            output.try_recv(),
+            Ok(Event::State(ConnectionState::WaitingForMedia))
         ));
         refusal[15] = 2;
         assert!(matches!(
@@ -488,11 +552,66 @@ mod tests {
             Err(Error::InvalidMessage)
         ));
         assert!(media.tasks.is_empty());
-        assert!(media.negotiation == Negotiation::AwaitingPorts);
+        assert!(media.negotiation == Negotiation::Occupied);
         assert!(matches!(
             output.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn status_only_renews_one_visible_occupied_request_at_a_time() -> Result<(), Error> {
+        let (visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::from_secs(5),
+            visible,
+        );
+        let (events, mut output) = mpsc::channel(2);
+        let size = Size {
+            width: 1300,
+            height: 920,
+        };
+        let busy = [0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
+        assert!(media.on_status(4, size)?.is_none());
+        assert!(media.negotiate(&busy, size, &events).await?.is_none());
+        assert!(matches!(
+            output.try_recv(),
+            Ok(Event::State(ConnectionState::WaitingForMedia))
+        ));
+        visibility.send_replace(false);
+        assert!(media.on_status(12, size)?.is_none());
+        visibility.send_replace(true);
+        for status in [2, 11, u16::MAX] {
+            assert!(media.on_status(status, size)?.is_none());
+        }
+        for _ in 1..90 {
+            assert!(media.on_status(4, size)?.is_some());
+            assert!(media.on_status(4, size)?.is_none());
+            assert!(media.negotiate(&busy, size, &events).await?.is_none());
+        }
+        assert!(media.on_status(12, size)?.is_some());
+        assert!(matches!(
+            media.negotiate(&busy, size, &events).await,
+            Err(Error::MediaInUse)
+        ));
+        assert!(output.is_empty());
+        assert!(media.tasks.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_status_does_not_create_another_login_or_assume_availability() -> Result<(), Error> {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::ZERO,
+            visible,
+        );
+        media.negotiation = Negotiation::Occupied;
+        assert!(matches!(media.next_request().await, Err(Error::MediaInUse)));
+        assert!(media.tasks.is_empty());
         Ok(())
     }
 

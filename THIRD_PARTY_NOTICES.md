@@ -2,6 +2,11 @@
 
 The app bundle includes RustLicenses.html with license texts and links to the exact Rust crate sources used in the build.
 
+The control status record and ViewerInfo capability follow
+[iShareScreen's protocol notes, sections 5.5 and 8.2.1](https://github.com/renegadelink/iShareScreen/blob/9ab40d3a3151524f954cff9d6239d891197c1705/docs/apple_vnc_rfc.md).
+For requesting media again within an authenticated session, see
+[MyVNC's RetryHighPerformance](https://github.com/si-mods/MyVNC/blob/932d4b206a80a1548c5b8d7e7bcbade90c39199d/rfb/hp.go).
+
 The Apple wire-format implementation was informed by the `MacAuthenticator`,
 `AppleComCryptionChannel`, `AppleEncryptedInput`, `AppleServerCapabilities`,
 `AppleDisplayConfiguration`, `AppleControlModeProtocol`, and session negotiation code in

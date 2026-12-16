@@ -73,11 +73,7 @@ pub(crate) async fn read_server_init<S: AsyncRead + Unpin>(
     Ok((size, name))
 }
 
-pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
-    stream: &mut S,
-    size: Size,
-    requested: Option<DisplayMode>,
-) -> Result<Size, Error> {
+pub(crate) fn media_encodings() -> Result<Vec<u8>, Error> {
     let mut encodings = vec![crate::media::ENCODING];
     encodings.extend(PIXEL_ENCODINGS);
     encodings.extend([
@@ -86,7 +82,15 @@ pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
         crate::apple_display::DISPLAY_INFO,
     ]);
     encodings.extend(encoding::MEDIA_NOTIFICATIONS);
-    stream.write_all(&set_encodings(&encodings)?).await?;
+    set_encodings(&encodings)
+}
+
+pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    size: Size,
+    requested: Option<DisplayMode>,
+) -> Result<Size, Error> {
+    stream.write_all(&media_encodings()?).await?;
     if let Some(mode) = requested {
         let configuration = if mode.retina {
             crate::apple_display::retina_configuration(mode.logical_size)?

@@ -3,19 +3,21 @@ import SwiftUI
 
 struct RootView: View {
   @Environment(\.scenePhase) private var scenePhase
+  @EnvironmentObject private var scene: DesktopScene
   @State private var browser = BonjourBrowser()
   @State private var session: SessionModel
-  @State private var profiles: [ComputerProfile] = []
+  @State private var savedProfiles: [ComputerProfile]?
+  private var profiles: [ComputerProfile] { savedProfiles ?? [] }
   @State private var selection: UUID?
   @State private var columns = NavigationSplitViewVisibility.automatic
   @State private var editing: ComputerProfile?
   @State private var error: SessionFailure?
   private let store: ProfileStore
 
-  init() {
+  init(connections: SessionConnections) {
     let store = ProfileStore.shared
     self.store = store
-    _session = SwiftUI.State(initialValue: SessionModel(store: store))
+    _session = SwiftUI.State(initialValue: SessionModel(store: store, connections: connections))
   }
 
   var body: some View {
@@ -80,6 +82,12 @@ struct RootView: View {
         edit: { if let profile = session.profile { editing = profile } })
     }
     .navigationSplitViewStyle(.balanced)
+    .onChange(of: scene.identifier, initial: true) { _, id in
+      guard let id else { return }
+      scene.viewer = session
+      session.bindWindow(id)
+      restoreDesktop()
+    }
     .onChange(of: selection) { _, id in
       guard session.profile?.id != id else { return }
       if let profile = profiles.first(where: { $0.id == id }) { session.connect(profile) }
@@ -101,11 +109,12 @@ struct RootView: View {
     .task {
       do {
         for await current in try await store.updates() {
-          profiles = current
+          savedProfiles = current
           if let id = session.profile?.id, !current.contains(where: { $0.id == id }) {
             session.forgetComputer()
             selection = nil
           }
+          restoreDesktop()
         }
       } catch { self.error = SessionFailure(error) }
     }
@@ -136,15 +145,42 @@ struct RootView: View {
       else { return }
       session.setAudioMuted(true)
     }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+    ) { _ in
+      if scenePhase == .background { session.relinquishHiddenSession() }
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+    ) { _ in
+      session.relinquishHiddenSession()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) {
+      _ in
+      session.relinquishHiddenSession()
+    }
     .onChange(of: scenePhase, initial: true) { _, phase in
       session.setViewerVisible(phase == .active)
       if phase == .background {
         browser.stop()
       }
       if phase == .active {
+        restoreDesktop()
         browser.start()
       }
     }
+  }
+
+  private func restoreDesktop() {
+    guard scenePhase == .active, scene.identifier != nil, let savedProfiles,
+      session.profile == nil
+    else { return }
+    session.restore(from: savedProfiles)
+    selection = session.profile?.id
+    // The Duo can restore a detail-only split view even after Disconnect.
+    // Resolve the bookmark first so an active desktop never opens the list.
+    if session.profile == nil { columns = .all }
   }
 
   private var nearby: [ComputerProfile] {
@@ -216,8 +252,11 @@ private struct SessionView: View {
       case .waitingForMedia:
         VStack(spacing: 12) {
           ProgressView("Waiting for High Performance…")
-          Text("The Mac is still serving another session. Weitweg will retry automatically.")
-            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .accessibilityIdentifier("waiting-for-media")
+          Text(
+            "High Performance is busy. The previous session may still be closing. Weitweg will retry automatically."
+          )
+          .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
           standardModeButton
         }
         .padding()

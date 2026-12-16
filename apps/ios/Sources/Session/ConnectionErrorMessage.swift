@@ -26,6 +26,7 @@ extension StoreError: LocalizedError {
 /// Problems found before a session starts: form validation, certificate
 /// import and computer discovery.
 enum SetupFailure: Error, Equatable {
+  case alreadyViewing
   case invalidPort
   case vncPassword
   case credentials
@@ -37,6 +38,7 @@ enum SetupFailure: Error, Equatable {
 extension SetupFailure: LocalizedError {
   var errorDescription: String? {
     switch self {
+    case .alreadyViewing: String(localized: "This Mac is open in another Weitweg window.")
     case .invalidPort: String(localized: "Enter a port from 1 to 65535.")
     case .vncPassword: String(localized: "Use a VNC password of up to eight ASCII characters.")
     case .credentials: String(localized: "Check the username and password for this connection.")
@@ -98,7 +100,7 @@ extension Failure {
       case .MediaUnavailable:
         "Mac audio and video could not start. Reconnect or use Standard mode."
       case .MediaInUse:
-        "Another session is using High Performance on this Mac. Disconnect that session or use Standard mode."
+        "High Performance is still busy. Reconnect after the Mac releases the previous session or use Standard mode."
       case .Timeout: "The computer did not respond in time."
       case .Network, .Closed: "The connection was lost. Check your network and reconnect."
       case .Backpressure: "The computer is catching up. Repeat the last input."

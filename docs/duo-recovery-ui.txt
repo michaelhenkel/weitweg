@@ -1,0 +1,64 @@
+Weitweg on the physical iPhone Duo, December 15, 2026
+Selected XCUITest actions with labels shortened. Times restart for each test.
+Indented DUO events are test output without XCUITest timestamps.
+
+testAppSwitchKeepsTheAuthenticatedDesktop
+    0.01s  Open Weitweg
+    5.16s  Tap saved computer
+   11.22s  Press Home
+   16.70s  Open Settings
+   16.80s  Open Weitweg
+           DUO_APP_SWITCH sameSession=true freshPicture=true
+   18.95s  Press Home
+   24.44s  Open Settings
+           DUO_AWAY Settings foreground for 45 seconds
+   69.57s  Open Weitweg
+           DUO_APP_SWITCH sameSession=true freshPicture=true
+   74.07s  Swipe from the right edge of the desktop
+   77.29s  Tap Disconnect
+   80.06s  Passed
+
+testRelaunchRestoresDesktopUnlessDisconnected
+    0.03s  Open Weitweg
+    4.98s  Tap saved computer
+   10.10s  Open Settings
+   11.30s  Open Weitweg
+           DUO_WINDOW resumed
+   12.47s  Open Settings
+   13.63s  Terminate Weitweg
+   14.70s  Open Weitweg
+           DUO_WINDOW restored after termination
+   22.79s  Swipe from the right edge of the desktop
+   26.01s  Tap Disconnect
+   28.63s  Open Settings
+   29.85s  Terminate Weitweg
+   30.90s  Open Weitweg
+           DUO_WINDOW saved computers after disconnect
+   34.06s  Passed
+
+testRestoredDesktopWaitsForMediaOnItsFirstConnection
+    0.02s  Open Weitweg
+           DUO_STREAM occupied
+           DUO_STREAM firstLogin=true wait=26.251855125 seconds total=30.650784625 seconds
+   32.01s  Swipe from the right edge of the desktop
+   35.28s  Tap Disconnect
+   37.93s  Passed
+
+testSessionDrawerKeepsControlsAndDetailsInOnePane
+    0.03s  Open Weitweg
+    5.15s  Tap saved computer
+   11.37s  Swipe from the right edge of the desktop
+   15.41s  Tap Display
+   17.10s  Tap Back
+   17.67s  Tap Shortcuts
+   19.35s  Tap Back
+   19.93s  Tap Gestures
+   21.60s  Tap Back
+   22.09s  Tap Trackpad
+   24.87s  Swipe from the right edge of the trackpad
+   26.66s  Tap Keyboard
+   29.90s  Swipe from the right edge of the desktop
+   32.05s  Tap Close menu
+   35.18s  Swipe from the right edge of the desktop
+   38.33s  Tap Disconnect
+   40.98s  Passed

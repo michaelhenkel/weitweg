@@ -285,6 +285,30 @@ async fn closing_flushes_held_keys_and_pointer_after_a_unicode_insertion() -> Te
 }
 
 #[tokio::test]
+async fn replacement_waits_for_socket_teardown_even_during_handshake() -> TestResult {
+    timeout(Duration::from_secs(5), async {
+        let (listener, _, config) = fixture(true).await?;
+        let (session, events) = Session::start(config)?;
+        let (mut peer, _) = listener.accept().await?;
+        let mut byte = [0];
+        peer.read_exact(&mut byte).await?;
+        session.disconnect();
+        session.release_and_disconnect().await;
+        assert!(events.is_closed());
+        session.release_and_disconnect().await;
+        // The incomplete TLS handshake must no longer hold the socket.
+        let mut remaining = Vec::new();
+        match peer.read_to_end(&mut remaining).await {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn app_switch_releases_input_and_refreshes_over_the_original_tls_stream() -> TestResult {
     timeout(Duration::from_secs(5), async {
         let (listener, acceptor, config) = fixture(true).await?;

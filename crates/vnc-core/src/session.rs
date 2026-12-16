@@ -20,6 +20,7 @@ pub struct Session {
     commands: mpsc::Sender<WriteCommand>,
     input: Arc<crate::input::InputQueue>,
     cancellation: CancellationToken,
+    stopped: CancellationToken,
 }
 
 impl Session {
@@ -60,12 +61,17 @@ impl Session {
         let (commands, receiver) = mpsc::channel(128);
         let (events, updates) = mpsc::channel(2);
         let cancellation = CancellationToken::new();
+        let stopped = CancellationToken::new();
+        let completion = stopped.clone().drop_guard();
         let token = cancellation.clone();
         let writer = commands.clone();
         let input = Arc::new(crate::input::InputQueue::default());
         let queued = input.clone();
         let (visible, visibility) = watch::channel(true);
         runtime.spawn(async move {
+            // A cancellation request can precede the drop of the socket by a
+            // scheduler turn. A replacement viewer waits for the latter.
+            let _completion = completion;
             tokio::select! {
                 biased;
                 () = token.cancelled() => {},
@@ -93,6 +99,7 @@ impl Session {
                     _ = events.send(disconnected) => {},
                 }
             }
+            drop(events);
         });
         Ok((
             Self {
@@ -100,6 +107,7 @@ impl Session {
                 commands,
                 input,
                 cancellation,
+                stopped,
             },
             updates,
         ))
@@ -134,15 +142,19 @@ impl Session {
         self.input.push(command)
     }
 
-    /// Flush delivered keys and buttons before explicitly closing the transport.
+    /// Flush held input and wait for the control transport to drop. This does
+    /// not imply the host has finished releasing its virtual display.
     pub async fn release_and_disconnect(&self) {
-        let (done, flushed) = tokio::sync::oneshot::channel();
-        let _ = timeout(Duration::from_millis(500), async {
-            self.commands.send(WriteCommand::Close(done)).await.ok()?;
-            flushed.await.ok()
-        })
-        .await;
-        self.disconnect();
+        if !self.cancellation.is_cancelled() {
+            let (done, flushed) = tokio::sync::oneshot::channel();
+            let _ = timeout(Duration::from_millis(500), async {
+                self.commands.send(WriteCommand::Close(done)).await.ok()?;
+                flushed.await.ok()
+            })
+            .await;
+            self.disconnect();
+        }
+        self.stopped.cancelled().await;
     }
 
     pub fn disconnect(&self) {
@@ -160,7 +172,6 @@ impl Drop for Session {
 #[derive(Default)]
 struct RetryBudget {
     attempts: u32,
-    media_attempts: usize,
 }
 
 impl RetryBudget {
@@ -176,15 +187,6 @@ impl RetryBudget {
         }
         self.attempts += 1;
         Some(self.attempts)
-    }
-
-    fn next_media_delay(&mut self) -> Option<Duration> {
-        // A previous viewer can still own the stream after its route disappears.
-        // Give the host three minutes of backoff to release it.
-        const DELAYS_SECS: [u64; 9] = [2, 4, 8, 16, 30, 30, 30, 30, 30];
-        let seconds = *DELAYS_SECS.get(self.media_attempts)?;
-        self.media_attempts += 1;
-        Some(Duration::from_secs(seconds))
     }
 }
 
@@ -292,9 +294,7 @@ async fn run(
                 result = read => result,
                 result = write => result,
             };
-            if !matches!(result, Err(Error::MediaInUse)) {
-                retries.record_session(connected_at.elapsed());
-            }
+            retries.record_session(connected_at.elapsed());
             if viewer.finishing.is_cancelled() {
                 Ok(())
             } else {
@@ -303,15 +303,6 @@ async fn run(
         }
         .await;
         match attempt {
-            Err(Error::MediaInUse) => {
-                let delay = retries.next_media_delay().ok_or(Error::MediaInUse)?;
-                events
-                    .send(Event::State(ConnectionState::WaitingForMedia))
-                    .await
-                    .map_err(|_| Error::Closed)?;
-                tracing::info!(event = "vnc_waiting_for_media", ?delay);
-                sleep(delay).await;
-            }
             Err(error) if error.retryable() => {
                 let Some(attempt) = retries.next() else {
                     return Err(error);
@@ -334,20 +325,6 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn occupied_stream_retries_outlast_host_probes_and_remain_bounded() {
-        let mut retries = RetryBudget::default();
-        let delays: Vec<_> = std::iter::from_fn(|| retries.next_media_delay()).collect();
-        assert_eq!(delays.len(), 9);
-        assert_eq!(
-            delays.into_iter().sum::<Duration>(),
-            Duration::from_secs(180)
-        );
-        assert_eq!(retries.next(), Some(1));
-        retries.record_session(Duration::from_secs(30));
-        assert_eq!(retries.next_media_delay(), Some(Duration::from_secs(2)));
-    }
 
     #[test]
     fn sustained_service_replenishes_retries_but_rapid_disconnects_do_not() {

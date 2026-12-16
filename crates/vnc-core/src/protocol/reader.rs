@@ -74,6 +74,14 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         match kind {
             server::FRAMEBUFFER_UPDATE => updates.framebuffer_update(&mut message).await?,
             server::BELL => updates.publish(Event::Bell).await?,
+            server::APPLE_STATUS if viewer.media_peer.is_some() => {
+                let status = message.apple_status().await?;
+                if let Some(media) = &mut updates.media
+                    && let Some(request) = media.on_status(status, updates.size)?
+                {
+                    updates.send(WriteCommand::Media(request)).await?;
+                }
+            }
             server::SERVER_CUT_TEXT => {
                 updates
                     .publish(Event::Clipboard(message.clipboard().await?))
@@ -124,6 +132,17 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
     async fn apple_record(&mut self) -> Result<Vec<u8>, Error> {
         let len = self.u16().await?;
         self.bytes(len.into()).await
+    }
+    // MiscStatus is a server message, not a framebuffer rectangle.
+    async fn apple_status(&mut self) -> Result<u16, Error> {
+        self.byte().await?;
+        if self.u16().await? != 4 {
+            return Err(Error::InvalidMessage);
+        }
+        if self.u16().await? != 1 {
+            return Err(Error::Unsupported);
+        }
+        self.u16().await
     }
     async fn clipboard(&mut self) -> Result<String, Error> {
         self.skip_padding().await?;
@@ -415,6 +434,11 @@ impl FramebufferUpdates<'_> {
         .await
         .map_err(|_| Error::Worker)??;
         self.surface = Some(surface);
+        // Keep compressed dictionaries in sync without publishing Standard
+        // pixels when the Mac has declined the High Performance stream.
+        if self.media.as_ref().is_some_and(Media::waiting_for_media) {
+            return Ok(());
+        }
         if let Some(patch) = patch {
             if batch.bytes + patch.pixels.len() > MAX_BATCH_BYTES {
                 self.flush(batch).await?;
@@ -457,6 +481,40 @@ impl FramebufferUpdates<'_> {
             })
             .await?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn status(mut data: &[u8]) -> Result<u16, Error> {
+        let (_visible, visibility) = tokio::sync::watch::channel(true);
+        let mut deadline = MessageDeadline::new(Duration::from_secs(1), visibility);
+        Message {
+            reader: &mut data,
+            budget: deadline.budget(),
+        }
+        .apple_status()
+        .await
+    }
+
+    #[tokio::test]
+    async fn status_requires_complete_version_one_framing() -> Result<(), Error> {
+        let body = [0, 0, 4, 0, 1, 0, 4];
+        for len in 0..body.len() {
+            assert!(matches!(status(&body[..len]).await, Err(Error::Network(_))));
+        }
+        assert!(matches!(
+            status(&[0, 0, 5, 0, 1, 0, 4, 0]).await,
+            Err(Error::InvalidMessage)
+        ));
+        assert!(matches!(
+            status(&[0, 0, 4, 0, 2, 0, 4]).await,
+            Err(Error::Unsupported)
+        ));
+        assert_eq!(status(&body).await?, 4);
         Ok(())
     }
 }

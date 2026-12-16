@@ -132,6 +132,7 @@ async fn authenticated_viewer(
         let mut info = [0; 66];
         socket.read_exact(&mut info).await?;
         assert_eq!(info, crate::media::viewer_info());
+        assert_eq!(&info[34..37], &[0xb0, 0, 0x08]);
     }
     let mut encryption = [0; 12];
     socket.read_exact(&mut encryption).await?;
@@ -175,7 +176,56 @@ async fn write_server_init(socket: &mut TcpStream) -> TestResult {
 }
 
 #[tokio::test]
-async fn high_performance_reconnects_when_the_mac_releases_its_stream() -> TestResult {
+async fn occupied_stream_recovers_on_the_authenticated_socket() -> TestResult {
+    recover_high_performance(Recovery::Renew).await
+}
+
+#[tokio::test]
+async fn relaunched_viewer_waits_for_the_peer_to_observe_old_socket_closure() -> TestResult {
+    recover_high_performance(Recovery::Relaunch).await
+}
+
+#[tokio::test]
+async fn replacement_viewer_cancels_an_occupied_stream_retry_before_reopening() -> TestResult {
+    recover_high_performance(Recovery::Replace).await
+}
+
+#[derive(Clone, Copy)]
+enum Recovery {
+    Renew,
+    Replace,
+    Relaunch,
+}
+
+type ViewerSocket = Framed<TcpStream, RecordCodec>;
+
+async fn renewed_request(stream: &mut ViewerSocket, command: u8) -> TestResult {
+    // A status can cross encrypted record boundaries. A second one arriving
+    // before an answer must not queue another request.
+    stream.send(Bytes::from_static(&[20, 0, 0])).await?;
+    stream
+        .send(Bytes::from(vec![
+            4, 0, 1, 0, command, 20, 0, 0, 4, 0, 1, 0, command,
+        ]))
+        .await?;
+    let request = stream.next().await.ok_or("missing in-session request")??;
+    let mut expected = protocol::media_encodings()?;
+    expected.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 2, 0, 1]);
+    assert_eq!(request[..], expected);
+    Ok(())
+}
+
+async fn close_observed(mut previous: ViewerSocket) -> TestResult {
+    // The peer still owns the slot until it actually processes the close.
+    // Consume only the initial subscription, if it reached the socket.
+    if let Some(record) = previous.next().await {
+        assert_eq!(record?.first(), Some(&AppleCommand::AutomaticUpdates.id()));
+        assert!(previous.next().await.is_none());
+    }
+    Ok(())
+}
+
+async fn recover_high_performance(recovery: Recovery) -> TestResult {
     let private =
         tokio::task::spawn_blocking(|| PrivateKey::new(&mut getrandom::SysRng, 2048)).await??;
     let der = private
@@ -185,11 +235,17 @@ async fn high_performance_reconnects_when_the_mac_releases_its_stream() -> TestR
         .to_vec();
     let fingerprint = format!("{:x}", Sha256::digest(&der));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let mut configuration = config(listener.local_addr()?.port(), Some(fingerprint))?;
-    configuration.high_performance = true;
+    let port = listener.local_addr()?.port();
+    let open = || {
+        let mut configuration = config(port, Some(fingerprint.clone()))?;
+        configuration.high_performance = true;
+        Session::start(configuration)
+    };
     timeout(Duration::from_secs(15), async {
+        let (sent, received_offer) = tokio::sync::oneshot::channel();
         let server = async move {
-            // The TCP connection drops before macOS releases its media session.
+            let mut first_offer = Some(sent);
+            let mut previous = None;
             for occupied in [false, true, false] {
                 let mut stream =
                     authenticated_viewer(&listener, private.clone(), &der, true).await?;
@@ -213,45 +269,88 @@ async fn high_performance_reconnects_when_the_mac_releases_its_stream() -> TestR
                     );
                 }
                 assert_eq!(received[..], initialization);
-                let mut body = [0u8; 16];
-                body[2..4].copy_from_slice(&1u16.to_be_bytes());
-                if occupied {
-                    body[0..2].copy_from_slice(&3u16.to_be_bytes());
-                    body[8..12].copy_from_slice(&1u32.to_be_bytes());
-                    body[12..16].copy_from_slice(&1u32.to_be_bytes());
-                } else {
-                    let audio = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
-                    let video = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
-                    body[0..2].copy_from_slice(&1u16.to_be_bytes());
-                    body[8..10].copy_from_slice(&audio.local_addr()?.port().to_be_bytes());
-                    body[14..16].copy_from_slice(&video.local_addr()?.port().to_be_bytes());
-                }
                 let mut rectangle = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
                 rectangle.extend_from_slice(&crate::media::ENCODING.to_be_bytes());
                 rectangle.extend_from_slice(&16u16.to_be_bytes());
+                if occupied {
+                    let mut busy = rectangle.clone();
+                    busy.extend_from_slice(&[0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]);
+                    stream.send(Bytes::from(busy.clone())).await?;
+                    let subscription = automatic_updates(
+                        crate::model::Size {
+                            width: 2,
+                            height: 1,
+                        },
+                        MEDIA_PACING_MS,
+                    );
+                    if matches!(recovery, Recovery::Replace) {
+                        if let Some(record) = stream.next().await {
+                            assert_eq!(record?[..], subscription);
+                            assert!(stream.next().await.is_none());
+                        }
+                        continue;
+                    }
+                    let subscribed = stream.next().await.ok_or("missing subscription")??;
+                    assert_eq!(subscribed[..], subscription);
+                    renewed_request(&mut stream, 4).await?;
+                    stream.send(Bytes::from(busy)).await?;
+                    if matches!(recovery, Recovery::Relaunch) {
+                        close_observed(previous.take().ok_or("missing previous socket")?).await?;
+                    }
+                    renewed_request(&mut stream, 12).await?;
+                }
+                let audio = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+                let video = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+                let mut body = [0u8; 16];
+                body[0..2].copy_from_slice(&1u16.to_be_bytes());
+                body[2..4].copy_from_slice(&1u16.to_be_bytes());
+                body[8..10].copy_from_slice(&audio.local_addr()?.port().to_be_bytes());
+                body[14..16].copy_from_slice(&video.local_addr()?.port().to_be_bytes());
                 rectangle.extend_from_slice(&body);
                 stream.send(Bytes::from(rectangle)).await?;
+                let offer = stream.next().await.ok_or("missing native media offer")??;
+                assert_eq!(offer.first(), Some(&28));
+                if matches!(recovery, Recovery::Relaunch)
+                    && let Some(signal) = first_offer.take()
+                {
+                    previous = Some(stream);
+                    signal.send(()).map_err(|_| "viewer closed before offer")?;
+                }
                 if occupied {
-                    assert!(stream.next().await.is_none());
-                } else {
-                    let offer = stream.next().await.ok_or("missing native media offer")??;
-                    assert_eq!(offer.first(), Some(&28));
+                    break;
                 }
             }
             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         };
-        let (session, mut events) = Session::start(configuration)?;
+        let (mut session, mut events) = open()?;
         let client = async {
+            let mut first_offer = Some(received_offer);
             let mut streams = 0;
             let mut waiting = false;
             while let Some(event) = events.recv().await {
                 match event {
                     Event::State(crate::model::ConnectionState::WaitingForMedia) => {
                         assert_eq!(streams, 1);
+                        assert!(!waiting);
                         waiting = true;
+                        if matches!(recovery, Recovery::Replace) {
+                            session.disconnect();
+                            session.release_and_disconnect().await;
+                            assert!(events.is_closed());
+                            (session, events) = open()?;
+                        }
                     }
                     Event::MediaStarted { .. } => {
                         streams += 1;
+                        if matches!(recovery, Recovery::Relaunch)
+                            && let Some(signal) = first_offer.take()
+                        {
+                            signal.await?;
+                            session.set_viewer_visible(false);
+                            session.disconnect();
+                            session.release_and_disconnect().await;
+                            (session, events) = open()?;
+                        }
                         if streams == 2 && waiting {
                             return Ok(());
                         }
