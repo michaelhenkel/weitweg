@@ -483,6 +483,39 @@
     },
     "Command" : {
 
+    },
+    "Control" : {
+
+    },
+    "Lock" : {
+
+    },
+    "Locked" : {
+
+    },
+    "Mission Control" : {
+
+    },
+    "Three fingers" : {
+
+    },
+    "Windows of this app" : {
+
+    },
+    "Switch Space" : {
+
+    },
+    "Move a zoomed desktop" : {
+
+    },
+    "Swipe up" : {
+
+    },
+    "Swipe down" : {
+
+    },
+    "Swipe left or right" : {
+
     }
   },
   "version" : "1.0"

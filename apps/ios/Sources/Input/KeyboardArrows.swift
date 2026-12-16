@@ -25,10 +25,11 @@ enum DesktopArrow: String, CaseIterable {
 
 struct ArrowKeyRow: View {
   var includesReturn = false
+  var minimumWidth: CGFloat = 44
   let press: (UInt32) -> Void
 
   var body: some View {
-    HStack(spacing: 2) {
+    HStack(spacing: minimumWidth < 44 ? 0 : 2) {
       ForEach(DesktopArrow.allCases, id: \.self) { arrow in
         key("arrow.\(arrow.rawValue)", label: arrow.label, symbol: arrow.keysym)
           .buttonRepeatBehavior(.enabled)
@@ -45,20 +46,21 @@ struct ArrowKeyRow: View {
       press(symbol)
     } label: {
       Image(systemName: image)
-        .frame(minWidth: 44, maxWidth: 64, minHeight: 44)
+        .frame(minWidth: minimumWidth, maxWidth: 64, minHeight: 44)
         .contentShape(Rectangle())
     }.accessibilityLabel(Text(label))
   }
 }
 
 /// Escape, Tab and modifiers that the iOS keyboard lacks. A tapped modifier
-/// stays highlighted until the next key or click uses it.
+/// stays highlighted until the next key or click uses it. A line marks a lock.
 struct SpecialKeyRow: View {
   let session: SessionModel
+  var minimumWidth: CGFloat = 44
   let press: (UInt32) -> Void
 
   var body: some View {
-    HStack(spacing: 2) {
+    HStack(spacing: minimumWidth < 44 ? 0 : 2) {
       key("Escape") {
         press(0xff1b)
       } caption: {
@@ -71,14 +73,20 @@ struct SpecialKeyRow: View {
       }
       ForEach(DesktopModifier.allCases, id: \.self) { modifier in
         let held = session.modifiers.modifiers.contains(modifier)
-        key(modifier == .option ? "Option" : "Command") {
-          session.modifiers.toggle(modifier)
+        let locked = session.modifiers.locked.contains(modifier)
+        key(modifier.label) {
+          session.modifiers.tap(modifier, at: CACurrentMediaTime())
         } caption: {
           Image(systemName: modifier.rawValue)
+            .overlay(alignment: .bottom) {
+              if locked { Capsule().frame(width: 18, height: 2).offset(y: 6) }
+            }
         }
         .foregroundStyle(held ? Color(uiColor: .systemBackground) : .primary)
         .background(held ? Color.primary : .clear, in: .rect(cornerRadius: 8).inset(by: 4))
         .accessibilityAddTraits(held ? .isSelected : [])
+        .accessibilityValue(locked ? Text("Locked") : Text(verbatim: ""))
+        .accessibilityAction(named: Text("Lock")) { session.modifiers.lock(modifier) }
       }
     }
     .buttonStyle(.borderless)
@@ -93,28 +101,31 @@ struct SpecialKeyRow: View {
     Button(action: action) {
       caption()
         .lineLimit(1).minimumScaleFactor(0.5)
-        .frame(minWidth: 44, maxWidth: 64, minHeight: 44, maxHeight: 44)
+        .frame(minWidth: minimumWidth, maxWidth: 64, minHeight: 44, maxHeight: 44)
         .contentShape(Rectangle())
     }.accessibilityLabel(Text(label))
   }
 }
 
-/// All keys in one line. A narrow window scrolls them instead of shrinking the targets.
+/// All keys in one line. A narrow phone closes the gaps between them, and a
+/// narrower window scrolls.
 struct KeyboardKeyRow: View {
+  static let compactWidth: CGFloat = 41
   let session: SessionModel
   let press: (UInt32) -> Void
 
   var body: some View {
     ViewThatFits(in: .horizontal) {
-      keys
-      ScrollView(.horizontal) { keys }.scrollIndicators(.hidden)
+      keys()
+      keys(minimumWidth: Self.compactWidth)
+      ScrollView(.horizontal) { keys() }.scrollIndicators(.hidden)
     }
   }
 
-  private var keys: some View {
-    HStack(spacing: 2) {
-      SpecialKeyRow(session: session, press: press)
-      ArrowKeyRow(press: press)
+  private func keys(minimumWidth: CGFloat = 44) -> some View {
+    HStack(spacing: minimumWidth < 44 ? 0 : 2) {
+      SpecialKeyRow(session: session, minimumWidth: minimumWidth, press: press)
+      ArrowKeyRow(minimumWidth: minimumWidth, press: press)
     }.environment(\.layoutDirection, .leftToRight)
   }
 }

@@ -69,6 +69,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   }
   private var swipeRoute = DesktopSwipe()
   private var edgeHandled = false
+  private var spaceSwipe: SpaceSwipe?
   private var pinchMidpoint: CGPoint?
   private var hold: HeldPointer?
   private var scrollRemainder = CGPoint.zero
@@ -103,7 +104,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     wheel.allowedScrollTypesMask = .all
     let drag = UIPanGestureRecognizer(target: self, action: #selector(mouseDrag(_:)))
     drag.allowedTouchTypes = mouse
-    let pan = UIPanGestureRecognizer(target: self, action: #selector(panView(_:)))
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(threeFingers(_:)))
     pan.allowedTouchTypes = touch
     pan.minimumNumberOfTouches = 3
     pan.maximumNumberOfTouches = 3
@@ -356,7 +357,23 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     }
   }
 
-  @objc private func panView(_ gesture: UIPanGestureRecognizer) {
+  /// Three fingers move a desktop that extends past the screen. One that fits
+  /// has nothing to move, so they reach Mission Control and Spaces instead.
+  @objc private func threeFingers(_ gesture: UIPanGestureRecognizer) {
+    if gesture.state == .began {
+      let fits = !coveredByKeyboard && renderer?.viewport.isMagnified != true
+      spaceSwipe = fits && session?.profile?.security == .apple ? SpaceSwipe() : nil
+    }
+    guard spaceSwipe != nil else {
+      panView(gesture)
+      return
+    }
+    if let arrow = spaceSwipe?.arrow(for: gesture.translation(in: self)) {
+      session?.press([DesktopModifier.control.keysym, arrow.keysym])
+    }
+  }
+
+  private func panView(_ gesture: UIPanGestureRecognizer) {
     panned?(gesture.translation(in: self))
     gesture.setTranslation(.zero, in: self)
   }

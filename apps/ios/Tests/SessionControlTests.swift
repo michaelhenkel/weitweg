@@ -439,18 +439,18 @@ final class SessionControlTests: XCTestCase {
     ]
     var latch = ModifierLatch()
     XCTAssertEqual(latch.apply(to: escape), escape)
-    latch.toggle(.option)
-    latch.toggle(.command)
+    latch.tap(.option, at: 1)
+    latch.tap(.command, at: 1.1)
     XCTAssertEqual(
       latch.apply(to: escape),
       [.key(keysym: option, pressed: true), .key(keysym: command, pressed: true)] + escape
         + [.key(keysym: command, pressed: false), .key(keysym: option, pressed: false)])
     XCTAssertEqual(latch.apply(to: escape), escape)
     // A second tap takes the modifier back.
-    latch.toggle(.command)
-    latch.toggle(.command)
+    latch.tap(.command, at: 2)
+    latch.tap(.command, at: 3)
     XCTAssertEqual(latch.apply(toText: "c"), [.insertText(text: "c")])
-    latch.toggle(.command)
+    latch.tap(.command, at: 4)
     XCTAssertEqual(
       latch.apply(toText: "c"),
       [
@@ -458,22 +458,65 @@ final class SessionControlTests: XCTestCase {
         .key(keysym: command, pressed: false),
       ])
     // Dictated words must not become shortcuts, now or with the next letter.
-    latch.toggle(.command)
+    latch.tap(.command, at: 5)
     XCTAssertEqual(latch.apply(toText: "hello"), [.insertText(text: "hello")])
     XCTAssertEqual(latch.apply(toText: "w"), [.insertText(text: "w")])
+  }
+
+  func testDoubleTapLocksAModifierUntilItIsTappedAgain() {
+    let letter: [Command] = [
+      .key(keysym: 0xffe3, pressed: true), .insertText(text: "c"),
+      .key(keysym: 0xffe3, pressed: false),
+    ]
+    var latch = ModifierLatch()
+    latch.tap(.control, at: 1)
+    latch.tap(.control, at: 1.2)
+    XCTAssertEqual(latch.locked, [.control])
+    latch.tap(.command, at: 1.3)
+    XCTAssertEqual(latch.apply(to: []).count, 4)
+    XCTAssertEqual(latch.modifiers, [.control])
+    XCTAssertEqual(latch.apply(toText: "c"), letter)
+    // Dictation stays plain without giving up the lock.
+    XCTAssertEqual(latch.apply(toText: "hello"), [.insertText(text: "hello")])
+    XCTAssertEqual(latch.apply(toText: "c"), letter)
+    latch.tap(.control, at: 9)
+    XCTAssertEqual(latch.apply(toText: "c"), [.insertText(text: "c")])
+    // Two quick uses of the same modifier are not a double tap.
+    latch.tap(.control, at: 10)
+    XCTAssertEqual(latch.apply(toText: "c"), letter)
+    latch.tap(.control, at: 10.2)
+    XCTAssertTrue(latch.locked.isEmpty)
+    latch.lock(.option)
+    latch.clear()
+    XCTAssertTrue(latch.modifiers.isEmpty && latch.locked.isEmpty)
+  }
+
+  func testThreeFingerSwipePressesOneArrow() {
+    for (travel, expected) in [
+      (CGPoint(x: -60, y: 10), DesktopArrow.right), (CGPoint(x: 60, y: 10), .left),
+      (CGPoint(x: 10, y: -60), .up), (CGPoint(x: 10, y: 60), .down),
+    ] {
+      var swipe = SpaceSwipe()
+      XCTAssertNil(swipe.arrow(for: CGPoint(x: travel.x / 3, y: travel.y / 3)))
+      XCTAssertEqual(swipe.arrow(for: travel), expected)
+      XCTAssertNil(swipe.arrow(for: CGPoint(x: -travel.x * 3, y: -travel.y * 3)))
+    }
   }
 
   @MainActor
   func testKeyboardKeysFitTheNarrowestPaneAndReleaseWithTheKeyboard() {
     let session = SessionModel(store: ProfileStore())
-    let special = UIHostingController(rootView: SpecialKeyRow(session: session) { _ in })
-    let arrows = UIHostingController(rootView: ArrowKeyRow { _ in })
     let narrow = CGSize(width: 1, height: 48)
-    let width =
-      special.sizeThatFits(in: narrow).width + 2 + arrows.sizeThatFits(in: narrow).width
-    XCTAssertLessThanOrEqual(width, 375)
-    XCTAssertGreaterThanOrEqual(width, 8 * 44)
-    session.modifiers.toggle(.command)
+    for (minimum, gap, pane) in [(CGFloat(44), CGFloat(2), CGFloat(466)), (41, 0, 375)] {
+      let special = UIHostingController(
+        rootView: SpecialKeyRow(session: session, minimumWidth: minimum) { _ in })
+      let arrows = UIHostingController(rootView: ArrowKeyRow(minimumWidth: minimum) { _ in })
+      let width =
+        special.sizeThatFits(in: narrow).width + gap + arrows.sizeThatFits(in: narrow).width
+      XCTAssertLessThanOrEqual(width, pane)
+      XCTAssertGreaterThanOrEqual(width, 9 * minimum)
+    }
+    session.modifiers.lock(.command)
     let keyboard = DesktopKeyboard()
     keyboard.session = session
     keyboard.releasePressedKeys()

@@ -1,5 +1,24 @@
 # Weitweg engineering review
 
+## Add Control, locked modifiers and three-finger swipes
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/ModifierLatch.swift`, `Sources/Input/KeyboardArrows.swift` | 1, 8, 9 | Add Control. Lock a modifier with a double tap and mark it with a line. Offer **Lock** to VoiceOver. Close the gaps between keys on a narrow phone so that all nine stay visible. |
+| `Sources/Input/DesktopRecognizers.swift`, `Sources/Input/InputSurface.swift`, `Sources/Input/DesktopKeyboard.swift` | 1, 8, 9 | Press Control with one arrow for each three-finger swipe while the whole Mac desktop is visible. Keep panning otherwise. Turn off the iOS editing gestures that use three fingers. |
+| `Sources/Session/SessionModel.swift`, `Sources/UI/SessionDrawer.swift`, `Localizable.xcstrings` | 1, 9 | Share one function for complete shortcuts. Add Mission Control to Shortcuts and the swipes to the Gestures page. |
+| `Tests/SessionControlTests.swift`, `InteractionTests/DesktopInteractionTests.swift` | 9, 11 | Check locking, unlocking, dictation with a lock, two quick uses, all four swipe directions and the row width at 375 and 466 points. |
+| `Info.plist` | 5, 12 | Build 46 keeps the same bundle ID and marketing version. |
+| [Coding rules](coding-style.md), [guide](guide.md), `README.md` | 8, 12 | Describe the keys and swipes. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 86 Rust
+tests with two ignored. The audit retained two existing advisories. All 96 unit
+tests passed in the Duo simulator, and the live and interaction test targets
+compiled. A rendered key row was inspected at 393 and 466 points. The signed
+Release archive contains build 46 and passed signature verification. Its file
+list, entitlements, privacy manifest and Rust notices match build 45. **The
+swipes and keys have not run against a Mac or on a physical device.**
+
 ## Open the desktop after folding a hidden phone
 
 | Files | Rules | Review |

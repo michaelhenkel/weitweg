@@ -283,7 +283,8 @@ final class DesktopInteractionTests: XCTestCase {
     XCTAssertFalse(arrows.exists)
     try revealControls(in: app)
     for label in [
-      "Escape", "Tab", "Option", "Command", "Left arrow", "Up arrow", "Down arrow", "Right arrow",
+      "Escape", "Tab", "Control", "Option", "Command", "Left arrow", "Up arrow", "Down arrow",
+      "Right arrow",
       "Return",
     ] {
       let key = app.buttons[label]

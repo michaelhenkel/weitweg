@@ -3,6 +3,8 @@ import UIKit
 class RemoteKeyResponder: UIView {
   weak var session: SessionModel?
   override var canBecomeFirstResponder: Bool { true }
+  /// Three fingers control the Mac here, not iOS undo and copy.
+  override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
   private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     guard session?.controlsVisible == false else {

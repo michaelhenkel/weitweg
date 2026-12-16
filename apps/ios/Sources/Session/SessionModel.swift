@@ -251,6 +251,11 @@ final class SessionModel: DesktopDisplayHost {
       .key(keysym: keysym, pressed: true), .key(keysym: keysym, pressed: false),
     ]).forEach(send)
   }
+  /// Press a complete shortcut, independent of modifiers tapped on screen.
+  func press(_ keys: [UInt32]) {
+    for key in keys { send(.key(keysym: key, pressed: true)) }
+    for key in keys.reversed() { send(.key(keysym: key, pressed: false)) }
+  }
   func type(_ text: String) { modifiers.apply(toText: text).forEach(send) }
   func click(x: UInt16, y: UInt16, button: PointerButton) {
     modifiers.apply(to: [.click(x: x, y: y, button: button)]).forEach(send)

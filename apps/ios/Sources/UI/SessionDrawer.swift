@@ -327,8 +327,7 @@ struct SessionDrawer: View {
     Section("Keys and shortcuts") {
       ForEach(Self.keys(forMac: session.profile?.security == .apple), id: \.0) { label, keys in
         Button(label) {
-          for key in keys { session.send(.key(keysym: key, pressed: true)) }
-          for key in keys.reversed() { session.send(.key(keysym: key, pressed: false)) }
+          session.press(keys)
         }
       }
     }
@@ -347,7 +346,10 @@ struct SessionDrawer: View {
       ("Switch app", [mac ? command : alt, tab]),
     ]
     if mac {
-      keys += [("Spotlight", [command, 0x20]), ("Force Quit", [command, alt, escape])]
+      keys += [
+        ("Mission Control", [control, DesktopArrow.up.keysym]),
+        ("Spotlight", [command, 0x20]), ("Force Quit", [command, alt, escape]),
+      ]
     }
     keys.append(("Control-Alt-Delete", [control, alt, 0xffff]))
     return keys.map { (String(localized: $0.0), $0.1) }
@@ -361,6 +363,14 @@ struct SessionDrawer: View {
     Section("Left edge") {
       gesture("Switch trackpad and direct touch", "Swipe in from the upper half")
       gesture("Switch keyboard and trackpad", "Half folded, swipe in from the lower half")
+    }
+    if session.profile?.security == .apple {
+      Section("Three fingers") {
+        gesture("Mission Control", "Swipe up")
+        gesture("Windows of this app", "Swipe down")
+        gesture("Switch Space", "Swipe left or right")
+        gesture("Move a zoomed desktop", "Drag")
+      }
     }
     Section("Direct touch") {
       gesture("Click", "Tap")
