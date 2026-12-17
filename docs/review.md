@@ -1,5 +1,20 @@
 # Weitweg engineering review
 
+## Keep the extra keys readable
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/KeyboardArrows.swift` | 1, 8, 9 | Draw the special and arrow keys on their own solid bar. In dark appearance they were white without a background and disappeared on a white page. |
+| `Tests/SessionControlTests.swift` | 11 | Check the bar over a white desktop in dark appearance and a black one in light appearance. Both checks fail without the bar. |
+| `Info.plist` | 5, 12 | Build 48 keeps the same bundle ID and marketing version. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 91 Rust
+tests with two ignored. The audit retained two existing advisories. All 100 unit
+tests passed in the Duo simulator. A rendered bar was inspected in dark
+appearance over white. The signed Release archive contains build 48 and passed
+signature verification. Its file list, entitlements, privacy manifest and Rust
+notices match build 47. **The bar has not been seen on a physical device.**
+
 ## Share the clipboard with a Mac
 
 | Files | Rules | Review |

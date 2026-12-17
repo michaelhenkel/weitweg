@@ -130,13 +130,25 @@ struct KeyboardKeyRow: View {
   }
 }
 
+/// The row lies on the desktop, outside the iOS keyboard. Its own background
+/// keeps the keys readable whatever the remote computer shows.
+struct KeyboardKeyBar: View {
+  let session: SessionModel
+  let press: (UInt32) -> Void
+
+  var body: some View {
+    KeyboardKeyRow(session: session, press: press)
+      .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+  }
+}
+
 @MainActor
 final class KeyboardArrows: UIInputView {
   static let height: CGFloat = 48
 
   init(session: SessionModel, press: @escaping (UInt32) -> Void) {
     super.init(frame: .zero, inputViewStyle: .keyboard)
-    let row = UIHostingConfiguration { KeyboardKeyRow(session: session, press: press) }
+    let row = UIHostingConfiguration { KeyboardKeyBar(session: session, press: press) }
       .margins(.all, 0).makeContentView()
     row.translatesAutoresizingMaskIntoConstraints = false
     addSubview(row)

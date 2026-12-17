@@ -524,6 +524,27 @@ final class SessionControlTests: XCTestCase {
   }
 
   @MainActor
+  func testKeyboardKeysStayReadableOnAnyDesktop() throws {
+    let session = SessionModel(store: ProfileStore())
+    for (scheme, desktop) in [(ColorScheme.dark, Color.white), (.light, .black)] {
+      let bar = KeyboardKeyBar(session: session) { _ in }
+        .frame(width: 667, height: KeyboardArrows.height)
+        .background(desktop)
+        .environment(\.colorScheme, scheme)
+      let image = try XCTUnwrap(ImageRenderer(content: bar).cgImage)
+      // Sample above the symbols in the middle of the row.
+      let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: 333, y: 6, width: 1, height: 1)))
+      var value: UInt8 = 0
+      let context = try XCTUnwrap(
+        CGContext(
+          data: &value, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      if scheme == .dark { XCTAssertLessThan(value, 80) } else { XCTAssertGreaterThan(value, 200) }
+    }
+  }
+
+  @MainActor
   func testScreenDefaultsToTrackpadAndRestoresTheSavedTouchMode() throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
