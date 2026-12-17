@@ -36,7 +36,9 @@ becomes usable.
 
 ## Connecting away from home
 
-Connect the Mac and the Duo to the same Tailscale network. In **Computers**,
+Weitweg contains no VPN and connects only to the address of the saved computer.
+If you use the separate Tailscale app, connect the Mac and the Duo to the same
+Tailscale network. In **Computers**,
 hold the saved Mac, choose **Edit**, enter its Tailscale IP or MagicDNS name
 under **Computer address**, and tap **Connect**. Built-in Screen Sharing uses
 TCP port 5900. The tailnet policy must allow the Duo to reach that port.
@@ -217,7 +219,7 @@ independent cryptographic review here.
 
 The core implementation is Rust, including the Apple cryptography and frame
 decoders. It does not wrap a C VNC client. The complete dependency graph is not
-exclusively Rust: the workspace's rustls AWS-LC provider includes native
+exclusively Rust: the workspace's rustls `ring` provider includes native
 cryptographic code, and iOS presentation calls platform frameworks.
 
 Passwords, imported CA certificates and pinned identities use device-local,

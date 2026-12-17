@@ -136,7 +136,10 @@ pub fn tls_config(ca_pem: &[u8]) -> Result<Arc<ClientConfig>, Error> {
     if !ca_pem.is_empty() && count == 0 {
         return Err(Error::Certificate);
     }
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    // AWS-LC would add post-quantum key exchange, but its certificate table puts
+    // IPsec names into the app, which has no VPN. Only generic VNC uses TLS.
+    #[expect(deprecated, reason = "ring has no post-quantum key exchange")]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|_| Error::Configuration)?

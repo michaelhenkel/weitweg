@@ -37,7 +37,7 @@ Select a screenshot to see the desktop at a larger size.
 2. On the same network, open Weitweg and allow local network access. Select your Mac under **Nearby**. If it isn’t listed, choose **Add computer** and enter its hostname or IP address.
 3. Enter your **Mac username and password**, then tap **Connect**. On the first connection, verify the Mac’s key fingerprint before choosing **Trust and connect**. Next time, open the Mac under **Saved**.
 
-**Away from home?** Connect both devices to the same VPN. With Tailscale, use **Add computer** and enter the Mac’s MagicDNS name or Tailscale address. Nearby discovery uses Bonjour on the local network.
+**Away from home?** Weitweg contains no VPN. It connects directly to the address you enter, so the phone must already be able to reach the Mac. If both devices use the separate Tailscale app, choose **Add computer** and enter the Mac’s MagicDNS name or Tailscale address. Nearby discovery uses Bonjour on the local network.
 
 Weitweg requires iOS or iPadOS 27.1 or later. An Apple silicon Mac running macOS Sonoma 14 or later supports High Performance screen sharing. [Apple’s screen sharing requirements](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
 
@@ -69,7 +69,7 @@ A hardware keyboard can send Command, Option, Control and Shift. **Shortcuts** i
 
 | Server or mode | Picture | Audio |
 | --- | --- | --- |
-| **Mac · High Performance** | Virtual Mac display with hardware-decoded HEVC. Quality adapts to measured network conditions on LAN, cellular and VPN connections. | Stereo Mac audio. Use **Mac audio** in the drawer to mute it. |
+| **Mac · High Performance** | Virtual Mac display with hardware-decoded HEVC. Quality adapts to measured network conditions on Wi-Fi and cellular connections. | Stereo Mac audio. Use **Mac audio** in the drawer to mute it. |
 | **Mac · Standard** | Encrypted desktop updates over TCP. Choose **Use Standard mode** if High Performance cannot connect. | Silent |
 | **VNC with TLS or VeNCrypt** | Encrypted VNC. A server that supports single-screen resizing can follow the phone’s display area. | Silent |
 

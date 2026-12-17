@@ -23,7 +23,7 @@ final class AppBundleTests: XCTestCase {
     XCTAssertNotNil(app.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
     let rust = try XCTUnwrap(app.url(forResource: "RustLicenses", withExtension: "html"))
     let licenses = try String(contentsOf: rust, encoding: .utf8)
-    for crate in ["rustls", "rustls-webpki", "aws-lc-sys", "uniffi_core"] {
+    for crate in ["rustls", "rustls-webpki", "ring", "uniffi_core"] {
       XCTAssertTrue(licenses.contains("https://crates.io/crates/\(crate)/"), crate)
     }
     XCTAssertNotNil(app.url(forResource: "LICENSE", withExtension: nil))

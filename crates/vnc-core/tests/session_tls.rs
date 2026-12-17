@@ -26,7 +26,8 @@ async fn fixture(
     } else {
         String::new()
     };
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    #[expect(deprecated, reason = "matches the provider that the viewer uses")]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()

@@ -1,5 +1,27 @@
 # Weitweg engineering review
 
+## Remove everything that resembles a VPN
+
+App Review's automated check reported VPN functionality in version 1.0. The app
+has none: it uses no Network Extension and has no VPN entitlement. The store
+description said "over your VPN", and the binary contained IPsec names from the
+certificate object table in AWS-LC, the default rustls cryptography library.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `Cargo.toml`, `Cargo.lock`, `crates/vnc-core/src/config.rs`, `tests/session_tls.rs` | 4, 5, 7 | Use rustls with `ring`. This removes AWS-LC and its build tools. Generic VNC over TLS no longer offers the post-quantum key exchange or accepts P-521 certificates. rustls marks this provider as deprecated for the first reason, so two narrow lint exceptions name it. Connections to Macs do not use rustls. |
+| [Privacy policy](index.html), [support page](support/index.html), [guide](guide.md), `README.md` | 12 | State that Weitweg connects directly and contains no VPN. |
+| `apps/ios/Tests/AppBundleTests.swift` | 11, 12 | Expect the `ring` license in the bundled notices. |
+| `Info.plist` | 5, 12 | Build 49 keeps the same bundle ID and marketing version. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 91 Rust
+tests with two ignored, including the TLS session tests. The audit retained two
+existing advisories. All 100 unit tests passed in the Duo simulator. The signed
+Release archive contains build 49 and passed signature verification. A search of
+every file in the app found no VPN, IPsec or tunnel names. Its file list,
+entitlements and privacy manifest match build 48. The Rust notices now list
+`ring` instead of AWS-LC. **The new build has not run on a physical device.**
+
 ## Keep the extra keys readable
 
 | Files | Rules | Review |
