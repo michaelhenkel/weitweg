@@ -1,5 +1,11 @@
 # Weitweg engineering review
 
+## State that Weitweg is open source
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `README.md` | 12 | Say at the top that the app is open source and needs nothing installed on the Mac. The licenses of all Rust packages and of the Swift rendering package were checked. Text only, no new build. |
+
 ## Keep the view still while typing
 
 The view moved to every change within a second of a keystroke. On a magnified

@@ -4,6 +4,8 @@
 
 Use your Mac from an iPhone or iPad with the Screen Sharing service built into macOS. Weitweg also connects to computers running an encrypted VNC server.
 
+**100% open source. Nothing to install on your Mac.**
+
 [Connect to your Mac](#connect-to-your-mac) · [Touch controls](#touch-controls) · [Support](https://michaelhenkel.github.io/weitweg/support/) · [Privacy](https://michaelhenkel.github.io/weitweg/)
 
 ## iPhone Duo
