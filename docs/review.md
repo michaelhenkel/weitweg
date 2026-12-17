@@ -20,8 +20,14 @@ The workspace check passed formatting, strict Swift lint, Clippy and 92 Rust
 tests with two ignored. The audit retained two existing advisories. All 103 unit
 tests passed in the Duo simulator. The signed Release archive contains build 52
 and passed signature verification. Its file list, entitlements and privacy
-manifest match build 51. The simulator did not pass text between apps, so **the
-permission question and the exchange with a live Mac were not exercised.**
+manifest match build 51.
+
+Build 52 ran on a physical iPhone Duo with iOS 27.3, unfolded, in a High
+Performance session with a Mac on macOS 26.7.3. Text copied in another app was on
+the Mac's clipboard after the return, once the iOS question was allowed. From the
+key row, Command-V arrived as Command and pasted into a Mac text window.
+Command-A and Command-C then changed the Mac's clipboard. **A declined question,
+a hardware keyboard and the half-folded posture were not tested.**
 
 ## Send Command as Command
 
