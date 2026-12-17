@@ -6,6 +6,8 @@ The control status record and ViewerInfo capability follow
 [iShareScreen's protocol notes, sections 5.5 and 8.2.1](https://github.com/renegadelink/iShareScreen/blob/9ab40d3a3151524f954cff9d6239d891197c1705/docs/apple_vnc_rfc.md).
 The pasteboard records follow section 8.12 of the same notes and
 [OrchardScreen's clipboard messages](https://github.com/shenxianovo/OrchardScreen/blob/d282e0d1d93a9f5a2e12b53b7e0b3d6000b10e90/src/OrchardScreen.Client/Pasteboard.cs).
+The key codes that macOS reads as Command and Option follow that project's
+[PhysicalKeys.cs](https://github.com/shenxianovo/OrchardScreen/blob/d282e0d1d93a9f5a2e12b53b7e0b3d6000b10e90/src/OrchardScreen.Desktop/Input/PhysicalKeys.cs).
 A Rust test includes the Mac reply recorded in that project's tests. OrchardScreen
 is Copyright (c) 2026 shenxianovo and uses the MIT License reproduced below.
 For requesting media again within an authenticated session, see

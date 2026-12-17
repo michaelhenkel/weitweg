@@ -75,11 +75,11 @@ final class DesktopKeyboard: RemoteKeyResponder, UIKeyInput, UITextInputTraits {
   }
   static func keysym(code: UIKeyboardHIDUsage, characters: String) -> UInt32? {
     switch code {
-    case .keyboardLeftGUI: return 0xffe7
-    case .keyboardRightGUI: return 0xffe8
-    case .keyboardLeftAlt: return 0xffe9
+    case .keyboardLeftGUI: return DesktopModifier.command.keysym
+    case .keyboardRightGUI: return 0xffec
+    case .keyboardLeftAlt: return DesktopModifier.option.keysym
     case .keyboardRightAlt: return 0xffea
-    case .keyboardLeftControl: return 0xffe3
+    case .keyboardLeftControl: return DesktopModifier.control.keysym
     case .keyboardRightControl: return 0xffe4
     case .keyboardLeftShift: return 0xffe1
     case .keyboardRightShift: return 0xffe2

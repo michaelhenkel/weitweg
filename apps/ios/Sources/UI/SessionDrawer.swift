@@ -344,9 +344,9 @@ struct SessionDrawer: View {
   }
 
   static func keys(forMac mac: Bool) -> [(String, [UInt32])] {
-    let command: UInt32 = 0xffe7
-    let control: UInt32 = 0xffe3
-    let alt: UInt32 = 0xffe9
+    let command = DesktopModifier.command.keysym
+    let control = DesktopModifier.control.keysym
+    let alt = DesktopModifier.option.keysym
     let escape: UInt32 = 0xff1b
     let tab: UInt32 = 0xff09
     let modifier = mac ? command : control

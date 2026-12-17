@@ -487,6 +487,66 @@ fn pointer_message_uses_negotiated_cipher_and_native_button_order() -> TestResul
     Ok(())
 }
 
+/// A Mac reads Meta as Option and Super as Command. Other servers get Alt.
+#[tokio::test]
+async fn modifiers_reach_a_mac_as_command_and_option() -> TestResult {
+    use crate::{model::Command, protocol::WriteCommand};
+    use tokio::{io::AsyncReadExt, sync::mpsc};
+    const COMMAND: u32 = 0xffeb;
+    const OPTION: u32 = 0xffe9;
+    const META: u32 = 0xffe7;
+    for (mac, option) in [(true, META), (false, OPTION)] {
+        let (mut reader, writer) = tokio::io::duplex(256);
+        let (tx, mut rx) = mpsc::channel(8);
+        let key = |keysym, pressed| WriteCommand::Input(Command::Key { keysym, pressed });
+        for command in [
+            key(COMMAND, true),
+            WriteCommand::Input(Command::InsertText("c".into())),
+            key(COMMAND, false),
+            key(OPTION, true),
+            WriteCommand::Input(Command::ReleaseInput),
+        ] {
+            tx.send(command).await?;
+        }
+        drop(tx);
+        let apple = mac.then(|| AppleSession {
+            input: InputCipher {
+                cipher: None,
+                last_pointer: None,
+            },
+            capabilities: AppleCapabilities::default(),
+        });
+        crate::protocol::write_loop(
+            writer,
+            &mut rx,
+            crate::model::Size {
+                width: 640,
+                height: 480,
+            },
+            message_deadline(Duration::from_secs(1)),
+            apple,
+            &tokio_util::sync::CancellationToken::new(),
+            &crate::input::InputQueue::default(),
+        )
+        .await?;
+        let mut actual = Vec::new();
+        reader.read_to_end(&mut actual).await?;
+        let mut expected = Vec::new();
+        for (keysym, pressed) in [
+            (COMMAND, true),
+            (0x63, true),
+            (0x63, false),
+            (COMMAND, false),
+            (option, true),
+            (option, false),
+        ] {
+            expected.extend_from_slice(&crate::protocol::message::key_event(keysym, pressed));
+        }
+        assert_eq!(&actual[..expected.len()], expected);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn first_click_scopes_native_control_to_one_ordered_button_sequence() -> TestResult {
     use crate::{model::Command, protocol::WriteCommand};

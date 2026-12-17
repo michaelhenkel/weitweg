@@ -3,11 +3,12 @@ import Foundation
 enum DesktopModifier: String, CaseIterable {
   case control, option, command
 
+  /// X11 Control, Alt and Super. The core translates Alt for a Mac.
   var keysym: UInt32 {
     switch self {
     case .control: 0xffe3
     case .option: 0xffe9
-    case .command: 0xffe7
+    case .command: 0xffeb
     }
   }
 

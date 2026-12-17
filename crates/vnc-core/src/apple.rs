@@ -265,6 +265,19 @@ impl AppleCapabilities {
 /// event. Both blocks carry 0xff before their key or button state.
 const INPUT_EVENT_TAG: u8 = 0xff;
 
+/// macOS reads X11 Meta as Option, and both Alt and Super as Command.
+pub(crate) fn mac_keysym(keysym: u32) -> u32 {
+    const ALT_LEFT: u32 = 0xffe9;
+    const ALT_RIGHT: u32 = 0xffea;
+    const META_LEFT: u32 = 0xffe7;
+    const META_RIGHT: u32 = 0xffe8;
+    match keysym {
+        ALT_LEFT => META_LEFT,
+        ALT_RIGHT => META_RIGHT,
+        other => other,
+    }
+}
+
 impl InputCipher {
     pub(crate) fn key(&self, keysym: u32, pressed: bool) -> Option<[u8; 18]> {
         // Tag, down flag and keysym. The time delta, keyboard type and key

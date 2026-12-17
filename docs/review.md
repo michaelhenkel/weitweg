@@ -1,5 +1,27 @@
 # Weitweg engineering review
 
+## Send Command as Command
+
+On a Mac, ⌘C and ⌘V did nothing. Weitweg sent Command as X11 Meta, which macOS
+reads as Option, and Option as Alt, which macOS reads as Command. The December
+code review had accepted Meta as correct. Three clients use Super for Command:
+OrchardScreen, which records this from a live Mac, rootshell-vnc and iShareScreen.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/ModifierLatch.swift`, `DesktopKeyboard.swift`, `UI/SessionDrawer.swift` | 6, 13 | Send Super for Command from the key row, hardware keyboards and drawer shortcuts. Name the codes once. |
+| `crates/vnc-core/src/apple.rs`, `protocol/writer.rs` | 6 | Translate Alt to Meta for Macs only, also when held keys are released. Other servers still receive Alt. |
+| `apple/tests.rs`, `Tests/SessionControlTests.swift` | 11 | Check the bytes of ⌘C and Option for a Mac and another server, and the codes of each input. |
+| `THIRD_PARTY_NOTICES.md` | 12 | Name the source of the modifier codes. |
+| `Info.plist` | 5, 12 | Build 51 keeps the same bundle ID and marketing version. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 92 Rust
+tests with two ignored. The audit retained two existing advisories. All 102 unit
+tests passed in the Duo simulator. The signed Release archive contains build 51
+and passed signature verification. Its file list, entitlements and privacy
+manifest match build 50. **Copy and paste have not been tried against a live Mac
+or on a physical device.**
+
 ## State that Weitweg is open source
 
 | Files | Rules | Review |

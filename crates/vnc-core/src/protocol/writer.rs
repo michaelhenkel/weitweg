@@ -430,9 +430,13 @@ async fn write_key<W: AsyncWrite + Unpin>(
     pressed: bool,
     apple: Option<&crate::apple::InputCipher>,
 ) -> Result<(), Error> {
-    if let Some(message) = apple.and_then(|input| input.key(key, pressed)) {
-        writer.write_all(&message).await?;
-        return Ok(());
+    let mut key = key;
+    if let Some(input) = apple {
+        key = crate::apple::mac_keysym(key);
+        if let Some(message) = input.key(key, pressed) {
+            writer.write_all(&message).await?;
+            return Ok(());
+        }
     }
     writer.write_all(&message::key_event(key, pressed)).await?;
     Ok(())

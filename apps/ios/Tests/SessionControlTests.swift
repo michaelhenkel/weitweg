@@ -433,7 +433,7 @@ final class SessionControlTests: XCTestCase {
 
   func testTappedModifiersApplyToOneKeyOrClick() {
     let option: UInt32 = 0xffe9
-    let command: UInt32 = 0xffe7
+    let command: UInt32 = 0xffeb
     let escape: [Command] = [
       .key(keysym: 0xff1b, pressed: true), .key(keysym: 0xff1b, pressed: false),
     ]
@@ -658,6 +658,9 @@ final class SessionControlTests: XCTestCase {
 
   @MainActor
   func testPhysicalKeysAndServerShortcuts() {
+    XCTAssertEqual(KeyMap.keysym(code: .keyboardLeftGUI, characters: ""), 0xffeb)
+    XCTAssertEqual(KeyMap.keysym(code: .keyboardRightGUI, characters: ""), 0xffec)
+    XCTAssertEqual(KeyMap.keysym(code: .keyboardLeftAlt, characters: ""), 0xffe9)
     XCTAssertEqual(KeyMap.keysym(code: .keyboardF1, characters: ""), 0xffbe)
     XCTAssertEqual(KeyMap.keysym(code: .keyboardF12, characters: ""), 0xffc9)
     XCTAssertEqual(KeyMap.keysym(code: .keypadEnter, characters: ""), 0xff8d)
@@ -665,7 +668,8 @@ final class SessionControlTests: XCTestCase {
     XCTAssertNil(KeyMap.keysym(code: .keyboardA, characters: "\u{1}"))
     let mac = Dictionary(uniqueKeysWithValues: SessionDrawer.keys(forMac: true))
     let generic = Dictionary(uniqueKeysWithValues: SessionDrawer.keys(forMac: false))
-    XCTAssertEqual(mac["Copy"], [0xffe7, 0x63])
+    XCTAssertEqual(mac["Copy"], [0xffeb, 0x63])
+    XCTAssertEqual(mac["Paste"], [0xffeb, 0x76])
     XCTAssertEqual(generic["Copy"], [0xffe3, 0x63])
     XCTAssertNil(generic["Spotlight"])
   }
