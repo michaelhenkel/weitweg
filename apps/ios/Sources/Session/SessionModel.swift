@@ -179,6 +179,7 @@ final class SessionModel: DesktopDisplayHost {
   private func open(_ profile: ComputerProfile, restoring: Bool) {
     resetSession()
     modifiers.clear()
+    if !restoring { clipboard.forgetPhoneCopy() }
     display.connected(to: profile.id)
     self.profile = profile
     bookmark = restoring ? SessionBookmark(profile) : nil

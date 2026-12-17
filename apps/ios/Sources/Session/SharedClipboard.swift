@@ -10,9 +10,14 @@ struct ClipboardOrder {
   /// The phone's copy that the Mac already has or has replaced.
   private(set) var seen: Int?
   private var current = false
+  /// The phone's copy when the app was last hidden or checked.
   private var hidden: Int?
   /// The phone's copy that a Mac copy may still replace when the app returns.
   private var replaceable: Int?
+  /// The phone's copy made in another app during this session.
+  private var copiedAway: Int?
+  /// Text read from the phone that has not reached the Mac yet.
+  private var waiting: (text: String, count: Int)?
 
   init(seen: Int?) { self.seen = seen }
 
@@ -22,6 +27,7 @@ struct ClipboardOrder {
   mutating func received(_ text: String, phone count: Int, visible: Bool) -> Bool {
     let first = !current
     current = true
+    hidden = hidden ?? count
     guard text != remote else { return false }
     remote = text
     replaceable = nil
@@ -38,6 +44,41 @@ struct ClipboardOrder {
   }
 
   mutating func hid(phone count: Int) { hidden = count }
+
+  /// Notice a copy made in another app. iOS can report it only after the return.
+  mutating func cameBack(phone count: Int) {
+    if let hidden, hidden != count, isNewOnPhone(count) { copiedAway = count }
+    hidden = count
+  }
+
+  /// Returns whether to read this copy now. The Mac must have reported its own
+  /// clipboard first. Each copy is read once, because iOS may ask the user.
+  mutating func shouldRead(phone count: Int) -> Bool {
+    guard current, let copy = copiedAway else { return false }
+    copiedAway = nil
+    return copy == count && isNewOnPhone(count)
+  }
+
+  /// Keep text until the Mac can take it. iOS makes the app inactive while it asks.
+  mutating func read(_ text: String, phone count: Int) { waiting = (text, count) }
+
+  /// Returns the text to send, unless the Mac already has it.
+  mutating func takeWaiting() -> String? {
+    guard let copy = waiting else { return nil }
+    waiting = nil
+    guard copy.text != remote else {
+      markSeen(copy.count)
+      return nil
+    }
+    return copy.text
+  }
+
+  /// Another computer must not receive text copied for this one.
+  mutating func forgetPhoneCopy() {
+    copiedAway = nil
+    waiting = nil
+  }
+
   mutating func connected() { current = false }
   mutating func disconnected() {
     remote = ""
@@ -46,10 +87,13 @@ struct ClipboardOrder {
   }
 
   func isNewOnPhone(_ count: Int) -> Bool { count != seen }
-  mutating func markSeen(_ count: Int) { seen = count }
+  mutating func markSeen(_ count: Int) {
+    seen = count
+    forgetPhoneCopy()
+  }
   mutating func sent(_ text: String, phone count: Int) {
     remote = text
-    seen = count
+    markSeen(count)
   }
 }
 
@@ -60,15 +104,24 @@ extension SessionModel {
     let count = UIPasteboard.general.changeCount
     let newest = clipboard.received(text, phone: count, visible: viewerVisible)
     if newest, sharing { copyRemoteText() }
+    shareNewCopy()
   }
 
   func clipboardVisibilityChanged() {
     let count = UIPasteboard.general.changeCount
-    if !viewerVisible {
+    guard viewerVisible else {
       clipboard.hid(phone: count)
-    } else if clipboard.returned(phone: count), sharing {
-      copyRemoteText()
+      return
     }
+    clipboard.cameBack(phone: count)
+    if clipboard.returned(phone: count), sharing { copyRemoteText() }
+    shareNewCopy()
+  }
+
+  func phoneClipboardChanged() {
+    guard viewerVisible else { return }
+    clipboard.cameBack(phone: UIPasteboard.general.changeCount)
+    shareNewCopy()
   }
 
   /// Universal Clipboard would send the text straight back to the Mac.
@@ -79,8 +132,34 @@ extension SessionModel {
     clipboard.markSeen(board.changeCount)
   }
 
+  /// Text copied in another app goes to the Mac as soon as the user returns, so
+  /// that the Mac's own Paste commands find it as well.
+  private func shareNewCopy() {
+    sendWaitingCopy()
+    guard sharing, status == .connected, viewerVisible else { return }
+    let count = UIPasteboard.general.changeCount
+    guard clipboard.shouldRead(phone: count), UIPasteboard.general.hasStrings else { return }
+    let computer = profile?.id
+    // Reading waits for the user's answer, so it must not block this thread.
+    Task { [weak self] in
+      let text = await Task.detached { UIPasteboard.general.string }.value
+      guard let self, let text, !text.isEmpty, computer == profile?.id,
+        clipboard.isNewOnPhone(count),
+        UIPasteboard.general.changeCount == count
+      else { return }
+      clipboard.read(text, phone: count)
+      sendWaitingCopy()
+    }
+  }
+
+  private func sendWaitingCopy() {
+    guard sharing, status == .connected, viewerVisible, let text = clipboard.takeWaiting()
+    else { return }
+    paste(text)
+  }
+
   func paste(_ text: String) {
-    send(.clipboard(text: text))
+    guard viewerVisible, status == .connected, write(.clipboard(text: text)) else { return }
     clipboard.sent(text, phone: UIPasteboard.general.changeCount)
   }
 
@@ -93,9 +172,14 @@ extension SessionModel {
     case "c", "x": clipboard.markSeen(board.changeCount)
     case "v":
       guard clipboard.isNewOnPhone(board.changeCount), board.hasStrings else { return }
-      let text = board.string
-      clipboard.markSeen(board.changeCount)
-      if let text, !text.isEmpty, text != clipboard.remote { paste(text) }
+      let count = board.changeCount
+      guard let text = board.string, !text.isEmpty else {
+        // The user declined. Do not ask again for the same copy.
+        clipboard.markSeen(count)
+        return
+      }
+      clipboard.read(text, phone: count)
+      sendWaitingCopy()
     default: break
     }
   }

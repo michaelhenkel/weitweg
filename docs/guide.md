@@ -173,8 +173,10 @@ Mac when you connect does not replace the phone's clipboard, except when you
 have copied nothing on the phone since the last exchange. **Copy remote text**
 under **Shortcuts** copies it at any time.
 
-Command-V sends the phone's clipboard first if you copied something there since
-the last exchange. Command-C and Command-X mark the Mac's copy as the newer one.
+Text you copy in another app during a session goes to the Mac as soon as you
+return, so the Mac's own Paste menus find it. Text you copied before connecting
+replaces the Mac's clipboard only when you press Command-V. iOS may ask before
+Weitweg reads the text. If you decline, Command-V asks once more. Command-C and Command-X mark the Mac's copy as the newer one.
 Weitweg compares the phone's change counter to decide this and reads the text
 only when it sends it. It stores the counter, not the text.
 

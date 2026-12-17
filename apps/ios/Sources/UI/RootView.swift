@@ -137,6 +137,11 @@ struct RootView: View {
       else { return }
       session.audioInterruption(began: false, resume: context.recommendation == .shouldResume)
     }
+    .onReceive(
+      // Wait until a copy made by this app has been recorded as its own.
+      NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)
+        .receive(on: RunLoop.main)
+    ) { _ in session.phoneClipboardChanged() }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) {
       note in
       guard session.status == .connected, session.profile?.usesMacMedia == true,

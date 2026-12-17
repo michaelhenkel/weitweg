@@ -622,6 +622,54 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(order.seen, 8)
   }
 
+  func testCopyMadeInAnotherAppReachesTheMacOnce() {
+    var order = ClipboardOrder(seen: 3)
+    order.connected()
+    // Returning without a new copy, or with the Mac's own, reads nothing.
+    order.hid(phone: 3)
+    order.cameBack(phone: 3)
+    XCTAssertFalse(order.received("on the Mac", phone: 3, visible: false))
+    XCTAssertFalse(order.shouldRead(phone: 3))
+    // After a reconnect, wait until the Mac has reported its clipboard.
+    order.hid(phone: 3)
+    order.disconnected()
+    order.cameBack(phone: 4)
+    XCTAssertFalse(order.shouldRead(phone: 4))
+    XCTAssertFalse(order.received("on the Mac", phone: 4, visible: true))
+    XCTAssertTrue(order.shouldRead(phone: 4))
+    XCTAssertFalse(order.shouldRead(phone: 4))
+    // The question from iOS hides the app before the text can be sent.
+    order.hid(phone: 4)
+    order.read("from Notes", phone: 4)
+    order.cameBack(phone: 4)
+    XCTAssertFalse(order.shouldRead(phone: 4))
+    XCTAssertEqual(order.takeWaiting(), "from Notes")
+    XCTAssertNil(order.takeWaiting())
+    order.sent("from Notes", phone: 4)
+    XCTAssertFalse(order.isNewOnPhone(4))
+    // iOS reports the next copy only after the return, and only once.
+    order.cameBack(phone: 5)
+    XCTAssertTrue(order.shouldRead(phone: 5))
+    order.cameBack(phone: 5)
+    XCTAssertFalse(order.shouldRead(phone: 5))
+    // Text that the Mac already has is not sent again.
+    order.read("from Notes", phone: 5)
+    XCTAssertNil(order.takeWaiting())
+    XCTAssertFalse(order.isNewOnPhone(5))
+    // A copy on the Mac or another computer discards what was waiting.
+    for discard in [
+      { (order: inout ClipboardOrder) in order.markSeen(6) }, { $0.forgetPhoneCopy() },
+    ] {
+      order.hid(phone: 5)
+      order.cameBack(phone: 6)
+      order.read("too late", phone: 6)
+      discard(&order)
+      XCTAssertNil(order.takeWaiting())
+      XCTAssertFalse(order.shouldRead(phone: 6))
+      order.markSeen(5)
+    }
+  }
+
   @MainActor
   func testClipboardPreferencesPersistWithoutItsContents() throws {
     let name = UUID().uuidString

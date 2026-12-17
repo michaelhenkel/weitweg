@@ -1,5 +1,28 @@
 # Weitweg engineering review
 
+## Send the phone's copy to the Mac on return
+
+Pasting phone text on the Mac failed on a physical Duo with build 51. The Mac's
+log showed no clipboard message from the phone. Weitweg sent text only with a
+Command-V keystroke, so the Mac's Paste menus never had it. It also recorded text
+as sent before sending it, and dropped it while iOS asked for permission to paste.
+Which of the last two broke Command-V is not known.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Session/SharedClipboard.swift` | 5, 10 | Send a copy made in another app during a session when the user returns and the Mac has reported its own clipboard. Read it once, off the main thread. Keep it until the Mac can take it. Never pass it to another computer. |
+| `Session/SessionModel.swift`, `UI/RootView.swift` | 10 | Discard waiting text when another connection opens. Follow clipboard changes that iOS reports after the return. |
+| `Tests/SessionControlTests.swift` | 11 | Cover the return, a reconnect, the permission question, a late report, repeated text and a newer copy on the Mac. |
+| [Privacy policy](index.html), [guide](guide.md), `README.md` | 5, 12 | State when text leaves the phone. |
+| `Info.plist` | 5, 12 | Build 52 keeps the same bundle ID and marketing version. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 92 Rust
+tests with two ignored. The audit retained two existing advisories. All 103 unit
+tests passed in the Duo simulator. The signed Release archive contains build 52
+and passed signature verification. Its file list, entitlements and privacy
+manifest match build 51. The simulator did not pass text between apps, so **the
+permission question and the exchange with a live Mac were not exercised.**
+
 ## Send Command as Command
 
 On a Mac, ⌘C and ⌘V did nothing. Weitweg sent Command as X11 Meta, which macOS
