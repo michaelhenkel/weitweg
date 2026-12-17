@@ -136,6 +136,84 @@ final class ViewportTests: XCTestCase {
     XCTAssertEqual(session.display.initialMode, mode)
   }
 
+  /// Type along a line of a magnified desktop while a status line changes too.
+  @MainActor func testTypingKeepsTheViewStillUntilTheTextLeavesIt() throws {
+    UIView.setAnimationsEnabled(false)
+    defer { UIView.setAnimationsEnabled(true) }
+    let session = SessionModel(store: ProfileStore())
+    let canvas = CanvasContainer(
+      session: session, configuration: CanvasConfiguration(session: session))
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.addSubview(canvas)
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    canvas.frame = window.bounds
+    canvas.layoutIfNeeded()
+    let renderer = try XCTUnwrap(session.renderer)
+    let keyboard = try XCTUnwrap(canvas.subviews.first { $0 is DesktopKeyboard })
+    XCTAssertTrue(keyboard.becomeFirstResponder())
+    canvas.layoutIfNeeded()
+    let pane = canvas.bounds.size
+    renderer.viewport.resize(
+      view: pane, remote: CGSize(width: pane.width * 2, height: pane.height * 2))
+    renderer.viewport.magnify(by: 2, at: CGPoint(x: pane.width / 2, y: pane.height / 2))
+
+    var time: TimeInterval = 100
+    func origin() -> CGPoint {
+      let rect = renderer.viewport.desktopRect
+      return CGPoint(x: rect.minX, y: rect.minY + canvas.subviews[0].frame.minY)
+    }
+    /// Each key first changes the status line, then the text. Returns the moves.
+    func type(columns: Range<Int>, row: Int, status: Int?) -> Int {
+      var moves = 0
+      for column in columns {
+        canvas.typed()
+        for cell in [status, row * ChangeFinder.side + column].compactMap({ $0 }) {
+          let before = origin()
+          canvas.followTyping(DesktopChange(cells: [cell]), at: time)
+          if origin() != before { moves += 1 }
+          time += 0.1
+        }
+      }
+      return moves
+    }
+    let hiddenStatus = 60 * ChangeFinder.side + 4
+    for status in [nil, hiddenStatus] {
+      renderer.viewport.pan(by: CGPoint(x: 5000, y: 5000))
+      XCTAssertEqual(type(columns: 4..<26, row: 10, status: status), 0)
+    }
+    // The line runs out of view at the right edge and then begins again at the left.
+    renderer.viewport.pan(by: CGPoint(x: 5000, y: 5000))
+    XCTAssertEqual(type(columns: 4..<48, row: 10, status: nil), 1)
+    let rect = renderer.viewport.desktopRect
+    let end = rect.minX + 48 / CGFloat(ChangeFinder.side) * rect.width
+    XCTAssertTrue((0...pane.width).contains(end), "\(end)")
+    XCTAssertEqual(type(columns: 1..<20, row: 11, status: nil), 1)
+    // A clock that changes before the first letter arrives is not the text.
+    time += 30
+    canvas.typed()
+    let before = origin()
+    canvas.followTyping(DesktopChange(cells: [hiddenStatus]), at: time)
+    canvas.followTyping(DesktopChange(cells: [11 * ChangeFinder.side + 20]), at: time + 0.2)
+    XCTAssertEqual(origin(), before)
+  }
+
+  func testTypingBehindTheKeyboardIsShownWithRoomForMoreLines() {
+    let visible = CGRect(x: 0, y: 0, width: 466, height: 365)
+    let hidden = CGRect(x: 100, y: 500, width: 20, height: 20)
+    let move = TypingFollow.translation(toShow: hidden, in: visible)
+    XCTAssertEqual(move, CGPoint(x: 0, y: 365 - DesktopLift.margin - 520))
+    let right = CGRect(x: 600, y: 100, width: 20, height: 20)
+    let shown = right.offsetBy(
+      dx: TypingFollow.translation(toShow: right, in: visible).x, dy: 0)
+    XCTAssertEqual(shown.maxX, 466 * 0.4, accuracy: 0.01)
+    // A wide line that is partly in view does not move sideways.
+    let wide = CGRect(x: -300, y: 100, width: 900, height: 20)
+    XCTAssertEqual(TypingFollow.translation(toShow: wide, in: visible), .zero)
+  }
+
   func testOutgoingHingeCannotDivideTheIncomingCover() {
     let hinge = CGRect(x: 0, y: 455, width: 669, height: 41)
     XCTAssertFalse(CanvasLayout.accepts(hinge, in: CGRect(x: 0, y: 0, width: 466, height: 678)))

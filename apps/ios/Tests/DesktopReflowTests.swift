@@ -136,7 +136,7 @@ final class DesktopReflowTests: XCTestCase {
       let cells = try XCTUnwrap(finder.encode(from: before, to: next, into: command))
       command.commit()
       await command.completed()
-      let line = ChangeFinder.line(in: cells)
+      let line = ChangeFinder.change(in: cells)?.line
       guard let expected else {
         XCTAssertNil(line)
         continue

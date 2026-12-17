@@ -5,8 +5,6 @@ import Metal
 struct ChangeFinder {
   /// Cells along each axis. Matches Desktop.metal.
   static let side = 64
-  /// A taller change is a scrolled or redrawn window, not a line of text.
-  private static let maximumRows = side / 5
 
   private let compare: any MTLComputePipelineState
 
@@ -37,17 +35,34 @@ struct ChangeFinder {
     return cells
   }
 
-  /// The changed line as a fraction of the desktop, or nil if none stands out.
-  static func line(in buffer: any MTLBuffer) -> CGRect? {
+  /// What changed, or nil if the pictures match.
+  static func change(in buffer: any MTLBuffer) -> DesktopChange? {
     let cells = buffer.contents().assumingMemoryBound(to: UInt8.self)
     let changed = (0..<side * side).filter { cells[$0] != 0 }
-    guard let top = changed.first.map({ $0 / side }), let bottom = changed.last.map({ $0 / side }),
-      bottom - top < maximumRows, let left = changed.map({ $0 % side }).min(),
-      let right = changed.map({ $0 % side }).max()
-    else { return nil }
-    let unit = 1 / CGFloat(side)
-    return CGRect(
-      x: CGFloat(left) * unit, y: CGFloat(top) * unit,
-      width: CGFloat(right - left + 1) * unit, height: CGFloat(bottom - top + 1) * unit)
+    return changed.isEmpty ? nil : DesktopChange(cells: changed)
+  }
+}
+
+/// The changed cells of a desktop, in fractions of its width and height.
+struct DesktopChange: Sendable {
+  /// A taller change is a scrolled or redrawn window, not a line of text.
+  private static let maximumRows = ChangeFinder.side / 5
+
+  let centers: [CGPoint]
+  /// The area around all cells, or nil if it is too tall for a line of text.
+  let line: CGRect?
+
+  /// Cells are numbered from the top left, row by row.
+  init(cells: [Int]) {
+    let unit = 1 / CGFloat(ChangeFinder.side)
+    centers = cells.map {
+      CGPoint(
+        x: (CGFloat($0 % ChangeFinder.side) + 0.5) * unit,
+        y: (CGFloat($0 / ChangeFinder.side) + 0.5) * unit)
+    }
+    let area = centers.reduce(CGRect.null) {
+      $0.union(CGRect(origin: $1, size: .zero).insetBy(dx: -unit / 2, dy: -unit / 2))
+    }
+    line = !cells.isEmpty && area.height < (CGFloat(Self.maximumRows) + 0.5) * unit ? area : nil
   }
 }

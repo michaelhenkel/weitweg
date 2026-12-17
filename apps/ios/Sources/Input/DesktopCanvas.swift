@@ -76,13 +76,18 @@ final class CanvasContainer: UIView {
   private let banner = InputModeBanner()
   private let keyboard = DesktopKeyboard()
   private lazy var arrows = KeyboardArrows(session: session) { [weak self] symbol in
-    self?.renderer?.expectTyping()
+    self?.typed()
     self?.session.sendKeystroke(symbol)
   }
   private var laptopMode: LaptopInputMode?
   private var transition = CanvasTransition()
   private var settling: Task<Void, Never>?
   private var lift = DesktopLift()
+  private var typing = TypingFollow()
+  private lazy var typingPan = SmoothPan { [weak self] step in
+    self?.pan(by: step)
+    self?.moveDesktop()
+  }
   /// The window without the trackpad. The docked keyboard can cover its bottom.
   private var desktopPane = CGRect.zero
   private let session: SessionModel
@@ -110,7 +115,7 @@ final class CanvasContainer: UIView {
     addSubview(banner)
     addSubview(keyboard)
     keyboard.session = session
-    keyboard.typed = { [weak self] in self?.renderer?.expectTyping() }
+    keyboard.typed = { [weak self] in self?.typed() }
     addInteraction(
       UIHingeInteraction { [weak self] _, update in
         self?.hingeChanged(closed: update.hinge.map { $0.status == .closed })
@@ -151,6 +156,7 @@ final class CanvasContainer: UIView {
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
       surface.panned = { [weak self] translation in
+        self?.typingPan.stop()
         self?.pan(by: translation)
         self?.moveDesktop()
       }
@@ -168,7 +174,9 @@ final class CanvasContainer: UIView {
           }
         }
       #endif
-      renderer.textChanged = { [weak self] line in self?.revealText(line) }
+      renderer.textChanged = { [weak self] change in
+        self?.followTyping(change, at: CACurrentMediaTime())
+      }
       input.renderer = renderer
       trackpad.renderer = renderer
     } catch {
@@ -195,6 +203,7 @@ final class CanvasContainer: UIView {
     if window == nil {
       transition.detach()
       keyboardAnimation = nil
+      typingPan.stop()
     }
     renderer?.setActive(window != nil && configuration.rendering)
     scheduleFocusUpdate()
@@ -258,25 +267,39 @@ final class CanvasContainer: UIView {
   /// Keep the pointer on screen and above the keyboard while a finger moves it.
   private func revealPointer() {
     guard let pointerFrame else { return }
+    typingPan.stop()
     reveal(pointerFrame)
     moveDesktop()
   }
 
-  /// Bring the edited text above the keyboard. It can be far from the pointer.
-  private func revealText(_ line: CGRect) {
-    guard keyboard.isFirstResponder, let rect = renderer?.viewport.desktopRect else { return }
-    reveal(
-      CGRect(
-        x: rect.minX + line.minX * rect.width, y: rect.minY + line.minY * rect.height,
-        width: line.width * rect.width, height: line.height * rect.height))
-    moveDesktop()
+  func typed() {
+    typing.pressed()
+    renderer?.expectTyping()
+  }
+
+  /// Show the edited text once it has left the view. It can be far from the pointer.
+  func followTyping(_ change: DesktopChange, at time: TimeInterval) {
+    guard keyboard.isFirstResponder, let rect = renderer?.viewport.desktopRect, !rect.isEmpty
+    else { return }
+    let visible = CGRect(x: 0, y: lift.offset, width: desktopPane.width, height: lift.visibleHeight)
+    let area = visible.insetBy(
+      dx: TypingFollow.edge(visible.width), dy: TypingFollow.edge(visible.height))
+    let fraction = CGRect(
+      x: (area.minX - rect.minX) / rect.width, y: (area.minY - rect.minY) / rect.height,
+      width: area.width / rect.width, height: area.height / rect.height)
+    guard let line = typing.lineToShow(change, visible: fraction, at: time) else { return }
+    typingPan.move(
+      by: TypingFollow.translation(
+        toShow: CGRect(
+          x: rect.minX + line.minX * rect.width, y: rect.minY + line.minY * rect.height,
+          width: line.width * rect.width, height: line.height * rect.height),
+        in: visible))
   }
 
   /// Move by the shortest distance that shows this part of the pane.
   private func reveal(_ frame: CGRect) {
     func distance(_ low: CGFloat, _ high: CGFloat, _ length: CGFloat) -> CGFloat {
       let margin = min(DesktopLift.margin, length / 4)
-      // Of a part that is too large, the end holds the text being typed.
       if high > length - margin { return length - margin - high }
       return low < margin ? min(margin - low, length - margin - high) : 0
     }

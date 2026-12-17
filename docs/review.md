@@ -1,5 +1,26 @@
 # Weitweg engineering review
 
+## Keep the view still while typing
+
+The view moved to every change within a second of a keystroke. On a magnified
+desktop, 40 simulated keys moved it 19 times, and 39 times when a status line
+outside the view changed as well.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `apps/ios/Sources/Input/TypingFollow.swift` (new), `DesktopCanvas.swift` | 1, 8, 9 | Leave the view alone while typing changes something in it. Move only after several keys changed nothing in view for 0.4 seconds, in one 0.25 second glide that leaves room for more text. A finger stops the glide. Reduce Motion skips it. |
+| `Rendering/ChangeFinder.swift`, `DesktopRenderer.swift` | 7 | Report all changed cells, so a change in view counts even when another part changes too. |
+| `Tests/ViewportTests.swift`, `DesktopReflowTests.swift` | 11 | Type along a magnified line with and without a changing status line, past the right edge and onto the next line. |
+| [Guide](guide.md), `README.md` | 12 | Describe when the view moves. |
+| `Info.plist` | 5, 12 | Build 50 keeps the same bundle ID and marketing version. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 91 Rust
+tests with two ignored. The audit retained two existing advisories. All 102 unit
+tests passed in the Duo simulator. The changes were simulated; no live Mac was
+used. The signed Release archive contains build 50 and passed signature
+verification. Its file list, entitlements and privacy manifest match build 49.
+**Typing has not been tried on a physical device.**
+
 ## Remove everything that resembles a VPN
 
 App Review's automated check reported VPN functionality in version 1.0. The app

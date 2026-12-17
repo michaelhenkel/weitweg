@@ -31,7 +31,7 @@ final class DesktopRenderer: NSObject {
   var reflowPresented: ((Viewport, TimeInterval) -> Void)?
   private(set) var presentedViewport: Viewport?
   /// Reports where text changed while the user types, as a fraction of the desktop.
-  var textChanged: ((CGRect) -> Void)?
+  var textChanged: ((DesktopChange) -> Void)?
   private var typingUntil: TimeInterval = 0
   private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Display")
@@ -304,9 +304,9 @@ final class DesktopRenderer: NSObject {
     else { return }
     let result = StagingBuffer(metal: cells)
     command.addCompletedHandler { [weak self] command in
-      guard command.status == .completed, let line = ChangeFinder.line(in: result.metal)
+      guard command.status == .completed, let change = ChangeFinder.change(in: result.metal)
       else { return }
-      Task { @MainActor in self?.textChanged?(line) }
+      Task { @MainActor in self?.textChanged?(change) }
     }
     command.commit()
   }
