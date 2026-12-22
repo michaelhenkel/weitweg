@@ -14,16 +14,16 @@ use crate::{
     model::{Command, DisplayMode, Size},
     pixel::PixelFormat,
 };
-pub(crate) use encoding::PIXELS as PIXEL_ENCODINGS;
+pub(crate) use encoding::Encoding;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub(crate) fn set_encodings(encodings: &[i32]) -> Result<Vec<u8>, Error> {
+pub(crate) fn set_encodings(encodings: &[Encoding]) -> Result<Vec<u8>, Error> {
     let count = u16::try_from(encodings.len()).map_err(|_| Error::Limit)?;
     let mut data = Vec::with_capacity(4 + encodings.len() * 4);
-    data.extend_from_slice(&[message::client::SET_ENCODINGS, 0]);
+    data.extend_from_slice(&[message::ClientMessage::SetEncodings.id(), 0]);
     data.extend_from_slice(&count.to_be_bytes());
     for encoding in encodings {
-        data.extend_from_slice(&encoding.to_be_bytes());
+        data.extend_from_slice(&encoding.id().to_be_bytes());
     }
     Ok(data)
 }
@@ -37,6 +37,7 @@ pub(crate) struct Viewer {
     pub virtual_display: bool,
     pub auto_updates: bool,
     pub pasteboard: bool,
+    pub downloads: Option<std::sync::Arc<crate::files::DownloadOrders>>,
     pub finishing: tokio_util::sync::CancellationToken,
 }
 
@@ -76,14 +77,14 @@ pub(crate) async fn read_server_init<S: AsyncRead + Unpin>(
 }
 
 pub(crate) fn media_encodings() -> Result<Vec<u8>, Error> {
-    let mut encodings = vec![crate::media::ENCODING];
-    encodings.extend(PIXEL_ENCODINGS);
+    let mut encodings = vec![Encoding::MediaNegotiation];
+    encodings.extend(Encoding::PIXELS);
     encodings.extend([
-        encoding::DESKTOP_SIZE,
-        encoding::LAST_RECT,
-        crate::apple_display::DISPLAY_INFO,
+        Encoding::DesktopSize,
+        Encoding::LastRect,
+        Encoding::DisplayInfo,
     ]);
-    encodings.extend(encoding::MEDIA_NOTIFICATIONS);
+    encodings.extend(Encoding::NOTICES);
     set_encodings(&encodings)
 }
 
@@ -101,7 +102,7 @@ pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
         };
         stream.write_all(&configuration).await?;
     }
-    stream.write_all(&crate::media::viewer_info()).await?;
+    stream.write_all(&crate::media::ViewerInfo.encode()).await?;
     request(stream, size, false).await?;
     stream.flush().await?;
     Ok(size)
@@ -118,14 +119,14 @@ pub(crate) async fn initialize<S: AsyncRead + AsyncWrite + Unpin>(
         None => read_server_init(stream).await?.0,
     };
     stream.write_all(&pixel_format.set_format()).await?;
-    let mut encodings = PIXEL_ENCODINGS.to_vec();
+    let mut encodings = Encoding::PIXELS.to_vec();
     encodings.extend([
-        encoding::DESKTOP_SIZE,
-        encoding::LAST_RECT,
-        encoding::EXTENDED_DESKTOP_SIZE,
+        Encoding::DesktopSize,
+        Encoding::LastRect,
+        Encoding::ExtendedDesktopSize,
     ]);
     if virtual_display {
-        encodings.push(crate::apple_display::DISPLAY_INFO);
+        encodings.push(Encoding::DisplayInfo);
     }
     stream.write_all(&set_encodings(&encodings)?).await?;
     request(stream, size, false).await?;
@@ -139,7 +140,7 @@ async fn request<W: AsyncWrite + Unpin>(
     incremental: bool,
 ) -> Result<(), Error> {
     writer
-        .write_all(&message::framebuffer_update_request(size, incremental))
+        .write_all(&message::UpdateRequest { size, incremental }.encode())
         .await?;
     Ok(())
 }
@@ -176,7 +177,10 @@ mod startup_tests {
                 crate::apple_display::configuration(desired)?
             };
             assert!(wire[offset..].starts_with(&configuration));
-            assert!(wire[offset + configuration.len()..].starts_with(&crate::media::viewer_info()));
+            assert!(
+                wire[offset + configuration.len()..]
+                    .starts_with(&crate::media::ViewerInfo.encode())
+            );
         }
         Ok(())
     }

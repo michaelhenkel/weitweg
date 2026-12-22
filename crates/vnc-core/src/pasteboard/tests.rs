@@ -30,12 +30,12 @@ fn split(message: &[u8]) -> Result<(Reply, &[u8]), Error> {
     let (header, body) = message[1..]
         .split_first_chunk()
         .ok_or(Error::InvalidMessage)?;
-    Ok((Reply::parse(header), body))
+    Ok((Reply(ArchiveHeader::parse(header)), body))
 }
 
 fn contents(message: &[u8]) -> Result<Contents, Error> {
     let (reply, body) = split(message)?;
-    assert_eq!(reply.compressed_bytes, body.len());
+    assert_eq!(reply.0.compressed_bytes as usize, body.len());
     Ok(reply.contents(body))
 }
 
@@ -104,7 +104,10 @@ fn passwords_pictures_and_damaged_replies_have_no_text() -> Result<(), Error> {
         );
     }
     // The Mac sends an empty archive for an empty pasteboard.
-    assert_eq!(Reply::parse(&[0; 15]).contents(&[]), Contents::NoText);
+    assert_eq!(
+        Reply(ArchiveHeader::default()).contents(&[]),
+        Contents::NoText
+    );
     let valid = mac_reply();
     let (reply, body) = split(&valid)?;
     for length in [0, 24, body.len() - 30] {
@@ -146,6 +149,7 @@ async fn a_change_fetches_flavors_then_text_and_skips_oversized_data() -> Result
         virtual_display: false,
         auto_updates: true,
         pasteboard: true,
+        downloads: None,
         finishing: tokio_util::sync::CancellationToken::new(),
     };
     let result = read_loop(
@@ -188,9 +192,11 @@ fn monitoring_starts_once_and_again_for_another_user() {
         ])
     );
     assert_eq!(pasteboard.start(), None);
-    assert_eq!(pasteboard.on_status(4), None);
+    assert_eq!(pasteboard.on_status(Status::from_code(4)), None);
     assert_eq!(
-        pasteboard.on_status(11).map(|records| records.len()),
+        pasteboard
+            .on_status(Status::from_code(17))
+            .map(|records| records.len()),
         Some(2)
     );
 }

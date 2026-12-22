@@ -4,6 +4,9 @@
     "%lld FPS" : {
 
     },
+    "%lld items" : {
+
+    },
     "%lld ms" : {
 
     },
@@ -73,7 +76,13 @@
     "Copy" : {
 
     },
+    "Copy from the Mac" : {
+
+    },
     "Copy remote text" : {
+
+    },
+    "Copying %@" : {
 
     },
     "Could not complete the request" : {
@@ -110,6 +119,9 @@
 
     },
     "Drag with one finger" : {
+
+    },
+    "Drop to save on this device" : {
 
     },
     "Edit" : {
@@ -173,6 +185,9 @@
 
     },
     "Left arrow" : {
+
+    },
+    "Links inside the folder were left out. Everything else is here." : {
 
     },
     "Looking for computers…" : {
@@ -301,6 +316,9 @@
     "Slide two fingers" : {
 
     },
+    "Someone ended the session on the Mac." : {
+
+    },
     "Spotlight" : {
 
     },
@@ -352,6 +370,9 @@
     "The connection was lost. Check your network and reconnect." : {
 
     },
+    "The copy ended before everything arrived." : {
+
+    },
     "The desktop could not be rendered." : {
 
     },
@@ -359,6 +380,9 @@
 
     },
     "The input is too large to send." : {
+
+    },
+    "The Mac could not read or send this item." : {
 
     },
     "The remote desktop exceeds the supported size." : {
@@ -380,6 +404,9 @@
 
     },
     "There is not enough memory to display this desktop." : {
+
+    },
+    "This device could not store the item. Check its free space." : {
 
     },
     "This Mac is open in another Weitweg window." : {

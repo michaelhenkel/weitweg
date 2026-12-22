@@ -7,6 +7,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   var pointerMoved: (() -> Void)?
   var panned: ((CGPoint) -> Void)?
   var coveredByKeyboard = false
+  /// The Mac pointer in window coordinates.
+  var pointerInWindow: (() -> CGPoint?)?
   /// The part of this surface that is on screen and above the keyboard.
   var visibleArea: (() -> CGRect)?
   /// The lower pane switches between the keyboard and a trackpad.
@@ -198,6 +200,16 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     if relative { pointerMoved?() }
   }
 
+  /// Follows a drag on the Mac. The finger holds the item only in direct touch.
+  private func dragItem(to destination: CGPoint, finger: CGPoint?) {
+    target?.move(destination, buttons: .primaryOnly)
+    session?.files.dragMoved(to: finger.map { convert($0, to: nil) } ?? pointerInWindow?())
+  }
+  private func dropItem(at destination: CGPoint) {
+    if session?.files.isOverSaveArea == true { session?.saveDraggedFiles() }
+    target?.move(destination, buttons: .released)
+  }
+
   private func point(_ location: CGPoint) -> CGPoint { target?.point(at: location) ?? .zero }
   private func mousePoint(_ location: CGPoint) -> CGPoint {
     mode == .separateTrackpad ? pointer : renderer?.inputViewport.remotePoint(location) ?? .zero
@@ -237,8 +249,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
         : point(location)
       if hold.beginDrag(at: location) { target?.move(hold.anchor, buttons: .primaryOnly) }
       if hold.dragging {
-        target?.move(destination, buttons: .primaryOnly)
-        if gesture.state == .ended { target?.move(destination, buttons: .released) }
+        dragItem(to: destination, finger: relative ? nil : location)
+        if gesture.state == .ended { dropItem(at: destination) }
         followPointer()
       } else if gesture.state == .ended {
         target?.click(hold.anchor, button: .secondary)
@@ -285,16 +297,17 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
     if mode == .separateTrackpad, let renderer {
       let delta = gesture.translation(in: self)
       let scale = renderer.inputViewport.pointScale
-      target?.move(
-        CGPoint(
-          x: pointer.x + delta.x / scale,
-          y: pointer.y + delta.y / scale),
-        buttons: mouseDragging ? .primaryOnly : .released)
+      dragMouse(
+        to: CGPoint(x: pointer.x + delta.x / scale, y: pointer.y + delta.y / scale), finger: nil)
       gesture.setTranslation(.zero, in: self)
       followPointer()
     } else {
-      target?.move(mousePoint(location), buttons: mouseDragging ? .primaryOnly : .released)
+      dragMouse(to: mousePoint(location), finger: location)
     }
+  }
+  private func dragMouse(to destination: CGPoint, finger: CGPoint?) {
+    dragItem(to: destination, finger: finger)
+    if !mouseDragging { dropItem(at: destination) }
   }
 
   @objc private func swipe(_ gesture: DesktopPanRecognizer) {

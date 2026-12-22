@@ -130,6 +130,7 @@ pub enum Failure {
     Busy,
     MediaInUse,
     InvalidCommand,
+    EndedAtMac,
 }
 
 // The bridge carries stable categories. Each client supplies its own localized text.
@@ -157,6 +158,7 @@ impl From<error::Error> for Failure {
             error::Error::Limit => Self::Limit,
             error::Error::MediaUnavailable => Self::MediaUnavailable,
             error::Error::MediaInUse => Self::MediaInUse,
+            error::Error::EndedAtMac => Self::EndedAtMac,
             error::Error::Timeout => Self::Timeout,
             error::Error::Closed => Self::Closed,
             error::Error::Backpressure => Self::Backpressure,
@@ -233,6 +235,14 @@ impl Playback {
     }
 }
 
+type DownloadFailure = model::DownloadFailure;
+#[uniffi::remote(Enum)]
+pub enum DownloadFailure {
+    Refused,
+    Storage,
+    Incomplete,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Event {
     DesktopGeometry {
@@ -269,6 +279,26 @@ pub enum Event {
     },
     Clipboard {
         text: String,
+    },
+    /// Paths of the files and folders that a drag on the Mac holds. Empty once
+    /// the drag ends.
+    DraggedFiles {
+        paths: Vec<String>,
+    },
+    DownloadProgress {
+        id: u32,
+        received_bytes: u64,
+        total_bytes: u64,
+    },
+    /// `complete` is false when symbolic links inside a folder were left out.
+    Downloaded {
+        id: u32,
+        path: String,
+        complete: bool,
+    },
+    DownloadFailed {
+        id: u32,
+        failure: DownloadFailure,
     },
     Bell,
     ResizeRejected,
@@ -334,6 +364,16 @@ pub enum Command {
     },
     PointerControl {
         active: bool,
+    },
+    /// Copies a file or folder from the Mac into an existing, empty folder of
+    /// this device. The caller chooses an ID it has not used in this session.
+    Download {
+        id: u32,
+        path: String,
+        folder: String,
+    },
+    CancelDownload {
+        id: u32,
     },
 }
 
@@ -479,6 +519,12 @@ impl Connection {
             Command::Refresh => model::Command::Refresh,
             Command::ReleaseInput => model::Command::ReleaseInput,
             Command::Finish => model::Command::Finish,
+            Command::Download { id, path, folder } => model::Command::Download {
+                id,
+                path,
+                folder: folder.into(),
+            },
+            Command::CancelDownload { id } => model::Command::CancelDownload { id },
         };
         self.session.send(command).map_err(Into::into)
     }
@@ -583,6 +629,24 @@ impl Connection {
                 },
             },
             model::Event::Clipboard(text) => Event::Clipboard { text },
+            model::Event::DraggedFiles(paths) => Event::DraggedFiles { paths },
+            model::Event::DownloadProgress {
+                id,
+                received,
+                total,
+            } => Event::DownloadProgress {
+                id,
+                received_bytes: received,
+                total_bytes: total,
+            },
+            model::Event::Downloaded { id, result } => match result {
+                Ok(item) => Event::Downloaded {
+                    id,
+                    path: item.path.to_string_lossy().into_owned(),
+                    complete: item.complete,
+                },
+                Err(failure) => Event::DownloadFailed { id, failure },
+            },
             model::Event::Bell => Event::Bell,
             model::Event::ResizeRejected => Event::ResizeRejected,
             model::Event::Failed(error) => Event::Failed {

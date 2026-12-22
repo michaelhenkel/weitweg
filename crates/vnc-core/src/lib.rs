@@ -10,6 +10,7 @@ mod apple;
 mod apple_display;
 mod coverage;
 mod decode;
+mod files;
 mod input;
 mod media;
 mod pasteboard;

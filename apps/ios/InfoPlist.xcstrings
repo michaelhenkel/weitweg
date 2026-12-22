@@ -12,6 +12,18 @@
           }
         }
       }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "Photo library permission prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add pictures and videos you drag from your Mac to your photo library."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

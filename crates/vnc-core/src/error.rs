@@ -29,6 +29,8 @@ pub enum Error {
     MediaUnavailable,
     #[error("Another Screen Sharing session is using High Performance mode.")]
     MediaInUse,
+    #[error("The session was ended at the Mac.")]
+    EndedAtMac,
     #[error("The connection timed out.")]
     Timeout,
     #[error("The connection closed.")]
@@ -72,6 +74,7 @@ impl Error {
             | Self::Limit
             | Self::MediaUnavailable
             | Self::MediaInUse
+            | Self::EndedAtMac
             | Self::Backpressure
             | Self::Worker => false,
         }

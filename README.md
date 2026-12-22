@@ -52,6 +52,7 @@ The screen starts in trackpad mode. Slide a finger anywhere to move the pointer 
 | Click | Move the pointer to the item and tap anywhere. | Tap the item. |
 | Right-click | Position the pointer, hold one finger still until you feel a tap, then lift. | Hold the item until you feel a tap, then lift. |
 | Drag a window | Position the pointer on its title bar, then hold and drag. | Hold the title bar and drag. |
+| Copy a file to the phone | Hold and drag the file until the pointer is on **Drop to save on this device** at the top. | Drag the file to **Drop to save on this device** at the top. |
 | Scroll | Slide two fingers. | Swipe with two fingers. |
 | See more of a pinched desktop or behind the keyboard | Move the pointer toward an edge, or drag with three fingers. | Drag with one finger. |
 
@@ -113,7 +114,7 @@ cargo install cargo-audit --locked
 ./scripts/check.sh
 ```
 
-Run the **Weitweg** scheme’s unit tests on a Duo simulator. The live and interaction suites use an authorized Mac session. [Playback tests](docs/playback-tests.md) · [Coding rules](docs/coding-style.md) · [User guide](docs/guide.md)
+Run the **Weitweg** scheme’s unit tests on a Duo simulator. The live and interaction suites use an authorized Mac session. [Playback tests](docs/playback-tests.md) · [Coding rules](docs/coding-style.md) · [Protocol messages](docs/protocol.md) · [User guide](docs/guide.md)
 
 ## License
 

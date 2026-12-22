@@ -9,6 +9,7 @@ mod reorder;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+use bytes::BufMut;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::{net::UdpSocket, sync::mpsc, task::JoinSet, time};
 use zeroize::Zeroizing;
@@ -16,41 +17,49 @@ use zeroize::Zeroizing;
 use crate::{
     error::Error,
     model::{ConnectionState, Event, MediaKind, Size},
+    protocol::message::{ServerMessage, Status, UpdateRequest},
 };
 use offer::{MediaKeys, Offer};
 use profile::{PathSample, ProfileSelection};
 
 use receiver::{Handoff, MediaSocket, Receiver};
 
-pub(crate) const ENCODING: i32 = 1010;
 // Empty RTCP Receiver Report (version 2, PT 201, length one, SSRC zero).
 const KEEPALIVE: [u8; 8] = [128, 201, 0, 1, 0, 0, 0, 0];
 
-/// Command 33: type, padding, payload length and version, then seven u32
-/// fields (application ID, application version and OS version, each as major,
-/// minor and patch) and a 256-bit, MSB-first map of accepted server messages.
-pub(crate) fn viewer_info() -> [u8; 66] {
-    const PAYLOAD_BYTES: u16 = 62;
+/// Command 33 names the viewer and the server messages it accepts.
+pub(crate) struct ViewerInfo;
+
+impl ViewerInfo {
     const VERSION: u16 = 1;
     const APPLICATION_ID: u32 = 2;
+    /// Major, minor and patch.
     const APPLICATION_VERSION: [u32; 3] = [1, 0, 0];
     const OS_VERSION: [u32; 3] = [27, 0, 0];
-    const ACCEPTED_MESSAGES: usize = 34;
-    let mut data = [0; 66];
-    data[0] = crate::apple::AppleCommand::ViewerInfo.id();
-    data[2..4].copy_from_slice(&PAYLOAD_BYTES.to_be_bytes());
-    data[4..6].copy_from_slice(&VERSION.to_be_bytes());
-    let fields = [APPLICATION_ID]
-        .into_iter()
-        .chain(APPLICATION_VERSION)
-        .chain(OS_VERSION);
-    for (index, value) in fields.enumerate() {
-        data[6 + 4 * index..][..4].copy_from_slice(&value.to_be_bytes());
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        const PAYLOAD_BYTES: u16 = 62;
+        // One bit for each message type, most significant bit first.
+        let mut accepted = [0_u8; 32];
+        for message in ServerMessage::ALL {
+            let bit = usize::from(message as u8);
+            accepted[bit / 8] |= 0x80 >> (bit % 8);
+        }
+        let mut data = Vec::with_capacity(4 + usize::from(PAYLOAD_BYTES));
+        data.put_u8(crate::apple::AppleCommand::ViewerInfo.id());
+        data.put_u8(0);
+        data.put_u16(PAYLOAD_BYTES);
+        data.put_u16(Self::VERSION);
+        data.put_u32(Self::APPLICATION_ID);
+        for part in Self::APPLICATION_VERSION
+            .into_iter()
+            .chain(Self::OS_VERSION)
+        {
+            data.put_u32(part);
+        }
+        data.put_slice(&accepted);
+        data
     }
-    for message in crate::protocol::message::server::ACCEPTED {
-        data[ACCEPTED_MESSAGES + usize::from(message / 8)] |= 0x80 >> (message % 8);
-    }
-    data
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,22 +155,21 @@ impl Media {
     /// Only one request may be outstanding as replies have no transaction ID.
     pub(crate) fn on_status(
         &mut self,
-        status: u16,
+        status: Status,
         size: Size,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
-        // macOS 26.7.3 sends 4. Other captures report 12 (see THIRD_PARTY_NOTICES).
-        const PERIODIC_STATUS: u16 = 4;
-        const HEARTBEAT: u16 = 12;
-        if !matches!(status, PERIODIC_STATUS | HEARTBEAT)
+        if status != Status::Alive
             || self.negotiation != Negotiation::Occupied
             || !*self.visibility.borrow()
         {
             return Ok(None);
         }
         let mut request = crate::protocol::media_encodings()?;
-        request.extend_from_slice(&crate::protocol::message::framebuffer_update_request(
-            size, false,
-        ));
+        let update = UpdateRequest {
+            size,
+            incremental: false,
+        };
+        request.extend_from_slice(&update.encode());
         self.negotiation = Negotiation::Renewing;
         self.deadline = time::Instant::now() + self.startup_timeout;
         self.renewals += 1;
@@ -238,7 +246,7 @@ impl Media {
                     tracing::info!(event = "vnc_media_profile_accepted", ?mode);
                 }
                 self.negotiation = Negotiation::Acknowledged(self.negotiation.ports());
-                Ok(Some(Zeroizing::new(viewer_info().to_vec())))
+                Ok(Some(Zeroizing::new(ViewerInfo.encode())))
             }
             PORT_OFFER => {
                 let ports = [word(8)?, word(14)?];
@@ -574,24 +582,25 @@ mod tests {
             height: 920,
         };
         let busy = [0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1];
-        assert!(media.on_status(4, size)?.is_none());
+        assert!(media.on_status(Status::from_code(4), size)?.is_none());
         assert!(media.negotiate(&busy, size, &events).await?.is_none());
         assert!(matches!(
             output.try_recv(),
             Ok(Event::State(ConnectionState::WaitingForMedia))
         ));
         visibility.send_replace(false);
-        assert!(media.on_status(12, size)?.is_none());
+        assert!(media.on_status(Status::from_code(12), size)?.is_none());
         visibility.send_replace(true);
-        for status in [2, 11, u16::MAX] {
+        for code in [2, 17, u16::MAX] {
+            let status = Status::from_code(code);
             assert!(media.on_status(status, size)?.is_none());
         }
         for _ in 1..90 {
-            assert!(media.on_status(4, size)?.is_some());
-            assert!(media.on_status(4, size)?.is_none());
+            assert!(media.on_status(Status::from_code(4), size)?.is_some());
+            assert!(media.on_status(Status::from_code(4), size)?.is_none());
             assert!(media.negotiate(&busy, size, &events).await?.is_none());
         }
-        assert!(media.on_status(12, size)?.is_some());
+        assert!(media.on_status(Status::from_code(12), size)?.is_some());
         assert!(matches!(
             media.negotiate(&busy, size, &events).await,
             Err(Error::MediaInUse)

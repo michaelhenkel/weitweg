@@ -88,6 +88,7 @@ final class SessionModel: DesktopDisplayHost {
   var laptopInput: LaptopInputMode?
   var controlsVisible = false
   var modifiers = ModifierLatch()
+  let files = FileDownloads()
   @ObservationIgnored var pointer = DesktopPointer()
   var showFPS: Bool {
     get { preferences.showFPS }
@@ -223,6 +224,7 @@ final class SessionModel: DesktopDisplayHost {
       } catch {
         if let self, self.generation == generation, !Task.isCancelled {
           self.stopMedia()
+          self.files.connectionEnded()
           self.status = .failed(SessionFailure(error))
           self.connection = nil
           if let failure = error as? Failure {
@@ -277,6 +279,22 @@ final class SessionModel: DesktopDisplayHost {
   }
   func click(x: UInt16, y: UInt16, button: PointerButton) {
     modifiers.apply(to: [.click(x: x, y: y, button: button)]).forEach(send)
+  }
+
+  /// The files go to this device instead of the place under the pointer. Escape
+  /// ends the drag on the Mac, so call this before releasing the button.
+  func saveDraggedFiles() {
+    let downloads = files.save()
+    guard !downloads.isEmpty else { return }
+    let escape: UInt32 = 0xff1b
+    send(.key(keysym: escape, pressed: true))
+    send(.key(keysym: escape, pressed: false))
+    for download in downloads where !write(download) {
+      if case .download(let id, _, _) = download { _ = files.failed(id, .refused) }
+    }
+  }
+  func cancelDownloads() {
+    for command in files.cancel() { write(command) }
   }
 
   func toggleKeyboard() { canvas?.toggleKeyboard() }
@@ -382,6 +400,7 @@ final class SessionModel: DesktopDisplayHost {
     controlsVisible = false
     pointer = DesktopPointer()
     clipboard.disconnected()
+    files.connectionEnded()
     display.reset()
     desktopReady = false
     renderer?.clear()
@@ -454,6 +473,13 @@ final class SessionModel: DesktopDisplayHost {
     case .frame(let frame):
       try await receive(frame, generation: generation)
     case .clipboard(let text): receiveClipboard(text)
+    case .draggedFiles(let paths): files.announced(paths)
+    case .downloadProgress(let id, let received, let total):
+      files.progressed(id, received: received, total: total)
+    case .downloaded(let id, let path, let complete):
+      files.arrived(id, path: path, complete: complete)
+    case .downloadFailed(let id, let failure):
+      for command in files.failed(id, failure) { write(command) }
     case .bell:
       UIAccessibility.post(
         notification: .announcement, argument: String(localized: "Remote computer alert"))
@@ -481,12 +507,14 @@ final class SessionModel: DesktopDisplayHost {
         return false
       }
       stopMedia()
+      files.connectionEnded()
       display.reset(reconnecting: true)
       renderer?.clear()
       desktopReady = false
       status = state == .waitingForMedia ? .waitingForMedia : .reconnecting
     case .disconnected:
       stopMedia()
+      files.connectionEnded()
       if status == .disconnecting {
         disconnect()
         return false

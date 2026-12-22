@@ -126,13 +126,16 @@ async fn authenticated_viewer(
     socket.read_exact(&mut encodings).await?;
     assert_eq!(
         &encodings[..],
-        &protocol::set_encodings(&[16, 6, 1, 0, 1103, -267])?
+        &[
+            2, 0, 0, 6, 0, 0, 0, 16, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, 0x4f, 0xff, 0xff,
+            0xfe, 0xf5
+        ]
     );
     if high_performance {
         let mut info = [0; 66];
         socket.read_exact(&mut info).await?;
-        assert_eq!(info, crate::media::viewer_info());
-        assert_eq!(&info[34..38], &[0xb0, 0, 0x08, 0x01]);
+        assert_eq!(info, crate::media::ViewerInfo.encode()[..]);
+        assert_eq!(&info[34..39], &[0xb0, 0, 0x08, 0x01, 0xa0]);
     }
     let mut encryption = [0; 12];
     socket.read_exact(&mut encryption).await?;
@@ -277,19 +280,20 @@ async fn recover_high_performance(recovery: Recovery) -> TestResult {
                 }
                 assert_eq!(received[..], initialization);
                 let mut rectangle = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-                rectangle.extend_from_slice(&crate::media::ENCODING.to_be_bytes());
+                rectangle.extend_from_slice(&Encoding::MediaNegotiation.id().to_be_bytes());
                 rectangle.extend_from_slice(&16u16.to_be_bytes());
                 if occupied {
                     let mut busy = rectangle.clone();
                     busy.extend_from_slice(&[0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]);
                     stream.send(Bytes::from(busy.clone())).await?;
-                    let subscription = automatic_updates(
-                        crate::model::Size {
+                    let subscription = AutomaticUpdates {
+                        extent: crate::model::Size {
                             width: 2,
                             height: 1,
                         },
-                        MEDIA_PACING_MS,
-                    );
+                        interval_ms: MEDIA_PACING_MS,
+                    }
+                    .encode();
                     if matches!(recovery, Recovery::Replace) {
                         close_observed(stream).await?;
                         continue;
@@ -510,6 +514,7 @@ async fn modifiers_reach_a_mac_as_command_and_option() -> TestResult {
         }
         drop(tx);
         let apple = mac.then(|| AppleSession {
+            downloads: None,
             input: InputCipher {
                 cipher: None,
                 last_pointer: None,
@@ -540,7 +545,9 @@ async fn modifiers_reach_a_mac_as_command_and_option() -> TestResult {
             (option, true),
             (option, false),
         ] {
-            expected.extend_from_slice(&crate::protocol::message::key_event(keysym, pressed));
+            expected.extend_from_slice(
+                &crate::protocol::message::KeyEvent { keysym, pressed }.encode(),
+            );
         }
         assert_eq!(&actual[..expected.len()], expected);
     }
@@ -568,6 +575,7 @@ async fn first_click_scopes_native_control_to_one_ordered_button_sequence() -> T
         }
         drop(tx);
         let input = AppleSession {
+            downloads: None,
             input: InputCipher {
                 cipher: None,
                 last_pointer: None,
@@ -628,6 +636,7 @@ async fn trackpad_stroke_claims_motion_and_restores_shared_control() -> TestResu
     }
     drop(tx);
     let apple = AppleSession {
+        downloads: None,
         input: InputCipher {
             cipher: None,
             last_pointer: None,
@@ -690,6 +699,7 @@ async fn native_capture_requests_a_snapshot_until_every_pixel_arrives() -> TestR
                 auto_updates: false,
                 pasteboard: false,
                 visibility: tokio::sync::watch::channel(true).1,
+                downloads: None,
                 finishing: tokio_util::sync::CancellationToken::new(),
             },
         )
@@ -749,6 +759,7 @@ async fn advertised_auto_updates_subscribe_once_after_full_pixels() -> TestResul
                 pasteboard: false,
                 virtual_display: false,
                 visibility: tokio::sync::watch::channel(true).1,
+                downloads: None,
                 finishing: tokio_util::sync::CancellationToken::new(),
             },
         )
@@ -850,9 +861,11 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         auto_updates: false,
         pasteboard: false,
         visibility: tokio::sync::watch::channel(true).1,
+        downloads: None,
         finishing: tokio_util::sync::CancellationToken::new(),
     };
     let input = AppleSession {
+        downloads: None,
         input: InputCipher {
             cipher: None,
             last_pointer: None,

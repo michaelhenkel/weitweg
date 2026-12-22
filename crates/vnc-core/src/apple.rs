@@ -5,13 +5,13 @@
 //! an explicitly trusted RSA public key and full stream encryption. It never
 //! falls back to password-only or input-only encryption.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use aes::{
     Aes128,
     cipher::{BlockDecrypt, BlockDecryptMut, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit},
 };
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Buf, BufMut, Bytes, BytesMut};
 use futures_util::StreamExt;
 use rand::{RngCore, rngs::OsRng};
 use rsa::{PublicKey, pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts};
@@ -31,8 +31,9 @@ use zeroize::Zeroizing;
 use crate::{
     config::Config,
     error::Error,
+    files::DownloadOrders,
     model::{POINTS_PER_WHEEL_TICK, ScrollPhase, Size},
-    protocol,
+    protocol::{self, Encoding},
     transport::Transport,
 };
 
@@ -63,6 +64,8 @@ pub(crate) enum AppleCommand {
     SendPasteboard = 31,
     /// Describes the viewer and the server messages it accepts.
     ViewerInfo = 33,
+    /// Copies files in either direction, one record per message.
+    CopyFiles = 34,
 }
 
 impl AppleCommand {
@@ -128,17 +131,27 @@ pub(crate) const ADAPTIVE_PACING_MS: i32 = 0;
 pub(crate) const MEDIA_PACING_MS: i32 = 16;
 
 /// Command 9 registers the whole desktop for change-driven delivery.
-pub(crate) fn automatic_updates(extent: Size, interval_ms: i32) -> [u8; 16] {
-    // The reference encoder always writes 1 after the padding byte.
-    const HEADER_FIELD: u16 = 1;
-    let mut message = [0; 16];
-    message[0] = AppleCommand::AutomaticUpdates.id();
-    message[2..4].copy_from_slice(&HEADER_FIELD.to_be_bytes());
-    message[4..8].copy_from_slice(&interval_ms.to_be_bytes());
-    // The region origin at bytes 8..12 stays at zero.
-    message[12..14].copy_from_slice(&extent.width.to_be_bytes());
-    message[14..16].copy_from_slice(&extent.height.to_be_bytes());
-    message
+pub(crate) struct AutomaticUpdates {
+    pub(crate) extent: Size,
+    pub(crate) interval_ms: i32,
+}
+
+impl AutomaticUpdates {
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        // The reference encoder always writes 1 after the padding byte.
+        const HEADER_FIELD: u16 = 1;
+        const ORIGIN: u16 = 0;
+        let mut data = Vec::with_capacity(16);
+        data.put_u8(AppleCommand::AutomaticUpdates.id());
+        data.put_u8(0);
+        data.put_u16(HEADER_FIELD);
+        data.put_i32(self.interval_ms);
+        data.put_u16(ORIGIN);
+        data.put_u16(ORIGIN);
+        data.put_u16(self.extent.width);
+        data.put_u16(self.extent.height);
+        data
+    }
 }
 
 struct ServerCapabilities<'a> {
@@ -178,6 +191,8 @@ impl<'a> ServerCapabilities<'a> {
 pub(crate) struct AppleSession {
     pub(crate) input: InputCipher,
     pub(crate) capabilities: AppleCapabilities,
+    /// Present when the Mac can copy files.
+    pub(crate) downloads: Option<Arc<DownloadOrders>>,
 }
 
 pub(crate) struct InputCipher {
@@ -187,7 +202,7 @@ pub(crate) struct InputCipher {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct AppleCapabilities {
-    precise_scroll: bool,
+    pub(crate) precise_scroll: bool,
     pub(crate) virtual_display: bool,
     pub(crate) auto_updates: bool,
     pub(crate) media_peer: Option<std::net::SocketAddr>,
@@ -195,68 +210,54 @@ pub(crate) struct AppleCapabilities {
     pub(crate) pasteboard: bool,
 }
 
-/// Command 23 layout: type, padding and a 54-byte payload length, then the
-/// input-event version and scroll-wheel subtype. Each delta group holds the
-/// x, y and z axes. The z axis stays zero.
-mod scroll_event {
-    pub(super) const BYTES: usize = 58;
-    pub(super) const PAYLOAD_BYTES: u16 = 54;
-    pub(super) const VERSION: u16 = 1;
-    pub(super) const SCROLL_WHEEL: u16 = 11;
-    /// Whole wheel ticks, i16 per axis.
-    pub(super) const TICKS: usize = 8;
-    /// Wheel ticks in 16.16 fixed point, i32 per axis.
-    pub(super) const FIXED_TICKS: usize = 14;
-    /// Point deltas, i32 per axis.
-    pub(super) const POINTS: usize = 26;
-    /// Gesture phase bits, u32.
-    pub(super) const PHASE: usize = 38;
-    // The momentum phase at bytes 42..46 stays zero.
-    /// Scroll count, u32.
-    pub(super) const COUNT: usize = 46;
-    /// Event flags, u32. Bit 1 marks a continuous device such as a trackpad.
-    pub(super) const FLAGS: usize = 50;
-    pub(super) const CONTINUOUS: u32 = 1 << 1;
-    /// Pointer location in framebuffer pixels, u16 per axis.
-    pub(super) const LOCATION: usize = 54;
+/// Command 23. Each group of deltas holds the x, y and z axes. A finger never
+/// scrolls along z.
+pub(crate) struct ScrollEvent {
+    /// Pointer position in framebuffer pixels.
+    pub(crate) point: (u16, u16),
+    pub(crate) delta: (i16, i16),
+    pub(crate) phase: ScrollPhase,
 }
 
-impl AppleCapabilities {
-    pub(crate) fn scroll(
-        &self,
-        point: (u16, u16),
-        delta: (i16, i16),
-        phase: ScrollPhase,
-    ) -> Option<[u8; scroll_event::BYTES]> {
-        use scroll_event::*;
-        if !self.precise_scroll {
-            return None;
-        }
+impl ScrollEvent {
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        const PAYLOAD_BYTES: u16 = 54;
+        const VERSION: u16 = 1;
+        const SCROLL_WHEEL: u16 = 11;
         const FIXED_POINT_ONE: i32 = 1 << 16;
-        let mut message = [0; BYTES];
-        message[0] = AppleCommand::PreciseScroll.id();
-        message[2..4].copy_from_slice(&PAYLOAD_BYTES.to_be_bytes());
-        message[4..6].copy_from_slice(&VERSION.to_be_bytes());
-        message[6..8].copy_from_slice(&SCROLL_WHEEL.to_be_bytes());
-        for (axis, delta) in [delta.0, delta.1].into_iter().enumerate() {
-            let ticks = delta / POINTS_PER_WHEEL_TICK;
-            let fixed = i32::from(delta) * (FIXED_POINT_ONE / i32::from(POINTS_PER_WHEEL_TICK));
-            message[TICKS + 2 * axis..][..2].copy_from_slice(&ticks.to_be_bytes());
-            message[FIXED_TICKS + 4 * axis..][..4].copy_from_slice(&fixed.to_be_bytes());
-            message[POINTS + 4 * axis..][..4].copy_from_slice(&i32::from(delta).to_be_bytes());
+        const NO_MOMENTUM: u32 = 0;
+        const COUNT: u32 = 1;
+        /// Marks a continuous device such as a trackpad.
+        const CONTINUOUS: u32 = 1 << 1;
+        let deltas = [self.delta.0, self.delta.1, 0];
+        let mut data = Vec::with_capacity(58);
+        data.put_u8(AppleCommand::PreciseScroll.id());
+        data.put_u8(0);
+        data.put_u16(PAYLOAD_BYTES);
+        data.put_u16(VERSION);
+        data.put_u16(SCROLL_WHEEL);
+        // Whole wheel ticks, then ticks in 16.16 fixed point, then points.
+        for delta in deltas {
+            data.put_i16(delta / POINTS_PER_WHEEL_TICK);
         }
-        let phase: u32 = match phase {
+        for delta in deltas {
+            data.put_i32(i32::from(delta) * (FIXED_POINT_ONE / i32::from(POINTS_PER_WHEEL_TICK)));
+        }
+        for delta in deltas {
+            data.put_i32(delta.into());
+        }
+        data.put_u32(match self.phase {
             ScrollPhase::Began => 1,
             ScrollPhase::Changed => 2,
             ScrollPhase::Ended => 4,
             ScrollPhase::Cancelled => 8,
-        };
-        message[PHASE..][..4].copy_from_slice(&phase.to_be_bytes());
-        message[COUNT..][..4].copy_from_slice(&1u32.to_be_bytes());
-        message[FLAGS..][..4].copy_from_slice(&CONTINUOUS.to_be_bytes());
-        message[LOCATION..][..2].copy_from_slice(&point.0.to_be_bytes());
-        message[LOCATION + 2..][..2].copy_from_slice(&point.1.to_be_bytes());
-        Some(message)
+        });
+        data.put_u32(NO_MOMENTUM);
+        data.put_u32(COUNT);
+        data.put_u32(CONTINUOUS);
+        data.put_u16(self.point.0);
+        data.put_u16(self.point.1);
+        data
     }
 }
 
@@ -280,37 +281,39 @@ pub(crate) fn mac_keysym(keysym: u32) -> u32 {
 
 impl InputCipher {
     pub(crate) fn key(&self, keysym: u32, pressed: bool) -> Option<[u8; 18]> {
-        // Tag, down flag and keysym. The time delta, keyboard type and key
-        // code that follow are unused for keysyms.
-        let mut block = [0; 16];
-        block[0] = INPUT_EVENT_TAG;
-        block[1] = u8::from(pressed);
-        block[2..6].copy_from_slice(&keysym.to_be_bytes());
-        self.encode(block)
+        self.encode(|block| {
+            block.put_u8(INPUT_EVENT_TAG);
+            block.put_u8(u8::from(pressed));
+            block.put_u32(keysym);
+            // The time delta, keyboard type and key code are unused for keysyms.
+        })
     }
     pub(crate) fn pointer(&mut self, point: (u16, u16), buttons: u8) -> Option<[u8; 18]> {
         let now = std::time::Instant::now();
         let micros = self.last_pointer.replace(now).map_or(0, |last| {
             u32::try_from(now.duration_since(last).as_micros()).unwrap_or(u32::MAX)
         });
-        // Six reserved bytes, microseconds since the previous pointer event,
-        // tag, Apple button mask and position in framebuffer pixels.
-        let mut block = [0; 16];
-        block[6..10].copy_from_slice(&micros.to_be_bytes());
-        block[10] = INPUT_EVENT_TAG;
-        block[11] = Self::button_mask(buttons);
-        block[12..14].copy_from_slice(&point.0.to_be_bytes());
-        block[14..16].copy_from_slice(&point.1.to_be_bytes());
-        self.encode(block)
+        self.encode(|block| {
+            block.put_bytes(0, 6);
+            // Microseconds since the previous pointer event.
+            block.put_u32(micros);
+            block.put_u8(INPUT_EVENT_TAG);
+            block.put_u8(Self::button_mask(buttons));
+            block.put_u16(point.0);
+            block.put_u16(point.1);
+        })
     }
     /// Apple orders its buttons as left, right, middle. RFB uses left, middle, right.
     pub(crate) fn button_mask(buttons: u8) -> u8 {
         (buttons & !6) | ((buttons & 2) << 1) | ((buttons & 4) >> 1)
     }
 
-    fn encode(&self, mut block: [u8; 16]) -> Option<[u8; 18]> {
+    fn encode(&self, fields: impl FnOnce(&mut &mut [u8])) -> Option<[u8; 18]> {
         const FLAGS: u8 = 0;
-        self.cipher.as_ref()?.encrypt_block((&mut block).into());
+        let cipher = self.cipher.as_ref()?;
+        let mut block = [0; 16];
+        fields(&mut &mut block[..]);
+        cipher.encrypt_block((&mut block).into());
         let mut message = [0; 18];
         message[0] = AppleCommand::EncryptedInput.id();
         message[1] = FLAGS;
@@ -384,14 +387,11 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
         setup.clear();
     }
     setup.extend_from_slice(&config.pixel_format.set_format());
-    let mut encodings = protocol::PIXEL_ENCODINGS.to_vec();
-    encodings.extend([
-        protocol::encoding::MEDIA_OFFER,
-        protocol::encoding::ENCRYPTION_INFO,
-    ]);
+    let mut encodings = Encoding::PIXELS.to_vec();
+    encodings.extend([Encoding::StreamKey, Encoding::EncryptionInfo]);
     setup.extend_from_slice(&protocol::set_encodings(&encodings)?);
     if config.high_performance {
-        setup.extend_from_slice(&crate::media::viewer_info());
+        setup.extend_from_slice(&crate::media::ViewerInfo.encode());
     }
     setup.extend_from_slice(REQUEST_STREAM_ENCRYPTION);
     if config.high_performance {
@@ -424,7 +424,13 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
     // advertised desktop extent even for the encryption-key update. Only key
     // and metadata records can pass the transition parser below.
     stream
-        .write_all(&protocol::message::framebuffer_update_request(size, true))
+        .write_all(
+            &protocol::message::UpdateRequest {
+                size,
+                incremental: true,
+            }
+            .encode(),
+        )
         .await?;
     let (stream_key, iv) = read_encryption_key(&mut stream, &session_key).await?;
     stream.write_all(ACCEPT_STREAM_KEY).await?;
@@ -448,6 +454,8 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
             pasteboard: config.high_performance
                 || capabilities.supports(AppleCommand::MonitorPasteboard),
         },
+        downloads: (config.high_performance || capabilities.supports(AppleCommand::CopyFiles))
+            .then(Arc::default),
     };
     let codec = RecordCodec::new(&stream_key, &iv);
     let framed = Framed::new(stream, codec);
@@ -560,8 +568,8 @@ async fn read_encryption_key(
         stream.read_exact(&mut rectangle_header).await?;
         let encoding = stream.read_i32().await?;
         tracing::debug!(event = "vnc_transition_rectangle", encoding, count);
-        match encoding {
-            protocol::encoding::MEDIA_OFFER | protocol::encoding::LEGACY_MEDIA_OFFER => {
+        match Encoding::from_id(encoding) {
+            Some(Encoding::StreamKey | Encoding::LegacyStreamKey) => {
                 let mut payload = [0; 36];
                 stream.read_exact(&mut payload).await?;
                 if payload[..4] != [0, 0, 0, 1] || keys.is_some() {
@@ -576,7 +584,7 @@ async fn read_encryption_key(
                 cipher.decrypt_block(iv.as_mut().into());
                 keys = Some((key, iv));
             }
-            protocol::encoding::ENCRYPTION_INFO => {
+            Some(Encoding::EncryptionInfo) => {
                 let mut info = [0; 8];
                 stream.read_exact(&mut info).await?;
             }
@@ -696,17 +704,15 @@ mod tests {
 
     #[test]
     fn named_command_fields_keep_the_reference_wire_bytes() -> Result<(), Error> {
-        let capabilities = AppleCapabilities {
-            precise_scroll: true,
-            ..Default::default()
+        let scroll = ScrollEvent {
+            point: (100, 200),
+            delta: (37, -53),
+            phase: ScrollPhase::Ended,
         };
-        let scroll = capabilities
-            .scroll((100, 200), (37, -53), ScrollPhase::Ended)
-            .ok_or(Error::Unsupported)?;
         // Ticks 2 and -3, the same distance in 16.16 fixed point, then points,
         // phase 4, scroll count 1, the continuous flag and the location.
         assert_eq!(
-            hex(&scroll),
+            hex(&scroll.encode()),
             "170000360001000b0002fffd000000025000fffcb0000000000000000025ffffffcb00000000\
              00000004000000000000000100000002006400c8"
         );
@@ -715,11 +721,19 @@ mod tests {
             height: 1080,
         };
         assert_eq!(
-            hex(&automatic_updates(size, ADAPTIVE_PACING_MS)),
+            hex(&AutomaticUpdates {
+                extent: size,
+                interval_ms: ADAPTIVE_PACING_MS
+            }
+            .encode()),
             "09000001000000000000000007800438"
         );
         assert_eq!(
-            hex(&automatic_updates(size, MEDIA_PACING_MS)),
+            hex(&AutomaticUpdates {
+                extent: size,
+                interval_ms: MEDIA_PACING_MS
+            }
+            .encode()),
             "09000001000000100000000007800438"
         );
         assert_eq!(hex(CLAIM_CONTROL), "0a000002");

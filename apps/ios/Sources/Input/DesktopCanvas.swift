@@ -155,6 +155,10 @@ final class CanvasContainer: UIView {
     }
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
+      surface.pointerInWindow = { [weak self] in
+        guard let self, let pointerFrame else { return nil }
+        return input.convert(pointerFrame.origin, to: nil)
+      }
       surface.panned = { [weak self] translation in
         self?.typingPan.stop()
         self?.pan(by: translation)

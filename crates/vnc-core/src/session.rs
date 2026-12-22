@@ -136,6 +136,13 @@ impl Session {
             Command::Resize(size) => {
                 size.pixel_count()?;
             }
+            Command::Download { path, folder, .. }
+                if !path.starts_with('/')
+                    || path.len() > crate::files::MAX_PATH_BYTES
+                    || !folder.is_absolute() =>
+            {
+                return Err(Error::InvalidCommand);
+            }
             Command::ResizeRetina { logical_size } => {
                 logical_size.retina_pixels()?;
             }
@@ -222,6 +229,7 @@ async fn run(
             let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
             let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
             let pasteboard = apple.is_some_and(|viewer| viewer.capabilities.pasteboard);
+            let downloads = apple.and_then(|viewer| viewer.downloads.clone());
             let requested = initial_desktop.filter(|mode| {
                 virtual_display
                     && media_peer.is_some()
@@ -277,6 +285,7 @@ async fn run(
                 virtual_display,
                 auto_updates,
                 pasteboard,
+                downloads,
                 finishing: CancellationToken::new(),
             };
             let connected_at = tokio::time::Instant::now();

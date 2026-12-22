@@ -6,6 +6,7 @@ struct WeitwegApp: App {
   private let connections = SessionConnections()
 
   init() {
+    FileDownloads.removeLeftovers()
     #if REMOTE_MEASUREMENT
       if ProcessInfo.processInfo.environment["REMOTE_MEDIA_DIAGNOSTICS"] != nil {
         enableDiagnostics()

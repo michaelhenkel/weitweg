@@ -5,6 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use bytes::BufMut;
 use flate2::{Compression, write::ZlibEncoder};
 use plist::{Dictionary, Value};
 use prost::Message;
@@ -59,38 +60,60 @@ impl Offer {
         let video = StreamKeys::generate()?;
         let audio_blob = serialize(audio.ssrc, None)?;
         let video_blob = serialize(video.ssrc, Some((tiles, mode)))?;
-        // Command 28: type, padding, length, a format field the reference always
-        // sets to 3, receiver flags, the audio and video offer lengths and an
-        // unused second video length, then a session UUID at bytes 20..36.
-        const FORMAT: u16 = 3;
-        // 60 Hz video with the cursor composited into the picture.
-        const RECEIVER_FLAGS: u32 = 1;
-        let mut message = Zeroizing::new(vec![0; 36]);
-        message[0] = crate::apple::AppleCommand::MediaConfiguration.id();
-        message[4..6].copy_from_slice(&FORMAT.to_be_bytes());
-        message[6..10].copy_from_slice(&RECEIVER_FLAGS.to_be_bytes());
-        message[10..12].copy_from_slice(
-            &u16::try_from(audio_blob.len())
-                .map_err(|_| Error::Limit)?
-                .to_be_bytes(),
-        );
-        message[12..14].copy_from_slice(
-            &u16::try_from(video_blob.len())
-                .map_err(|_| Error::Limit)?
-                .to_be_bytes(),
-        );
-        message[20..36].copy_from_slice(Uuid::new_v4().as_bytes());
-        for (keys, blob) in [(&audio, audio_blob), (&video, video_blob)] {
-            message.extend_from_slice(keys.send.as_ref());
-            message.extend_from_slice(keys.receive.as_ref());
-            message.extend_from_slice(&blob);
-        }
-        let length = u16::try_from(message.len() - 4).map_err(|_| Error::Limit)?;
-        message[2..4].copy_from_slice(&length.to_be_bytes());
+        let configuration = MediaConfiguration {
+            session: Uuid::new_v4(),
+            audio: (&audio, &audio_blob),
+            video: (&video, &video_blob),
+        };
+        let message = configuration.encode()?;
         Ok(Self {
             keys: MediaKeys { audio, video },
             message,
         })
+    }
+}
+
+/// Command 28 carries the session keys and an offer for each stream.
+struct MediaConfiguration<'a> {
+    session: Uuid,
+    audio: (&'a StreamKeys, &'a [u8]),
+    video: (&'a StreamKeys, &'a [u8]),
+}
+
+impl MediaConfiguration<'_> {
+    /// The reference always sends 3.
+    const FORMAT: u16 = 3;
+    /// 60 Hz video with the cursor composited into the picture.
+    const RECEIVER_FLAGS: u32 = 1;
+    /// Type, padding, length, the fields up to the video lengths and the UUID.
+    const HEADER_BYTES: usize = 36;
+
+    fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let length = |bytes: usize| u16::try_from(bytes).map_err(|_| Error::Limit);
+        let streams = [self.audio, self.video];
+        let total = streams
+            .iter()
+            .fold(Self::HEADER_BYTES, |sum, (keys, blob)| {
+                sum + keys.send.len() + keys.receive.len() + blob.len()
+            });
+        // A buffer that grows would leave copies of the keys in memory.
+        let mut data = Zeroizing::new(Vec::with_capacity(total));
+        data.put_u8(crate::apple::AppleCommand::MediaConfiguration.id());
+        data.put_u8(0);
+        data.put_u16(length(total - 4)?);
+        data.put_u16(Self::FORMAT);
+        data.put_u32(Self::RECEIVER_FLAGS);
+        data.put_u16(length(self.audio.1.len())?);
+        data.put_u16(length(self.video.1.len())?);
+        // An unused second video length and reserved bytes.
+        data.put_bytes(0, 6);
+        data.put_slice(self.session.as_bytes());
+        for (keys, blob) in streams {
+            data.put_slice(keys.send.as_ref());
+            data.put_slice(keys.receive.as_ref());
+            data.put_slice(blob);
+        }
+        Ok(data)
     }
 }
 

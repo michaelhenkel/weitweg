@@ -19,7 +19,7 @@ impl PixelFormat {
 
     pub(crate) fn set_format(self) -> [u8; 20] {
         let mut message = [0; 20];
-        message[0] = crate::protocol::message::client::SET_PIXEL_FORMAT;
+        message[0] = crate::protocol::message::ClientMessage::SetPixelFormat.id();
         message[4..].copy_from_slice(&self.descriptor());
         message
     }

@@ -7,7 +7,14 @@ use std::io::{Read, Write};
 
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 
-use crate::{apple::AppleCommand, error::Error, model::MAX_TEXT_BYTES};
+use bytes::BufMut;
+
+use crate::{
+    apple::AppleCommand,
+    error::Error,
+    model::MAX_TEXT_BYTES,
+    protocol::message::{ArchiveHeader, Status},
+};
 
 /// Complete control messages, each sent as its own encrypted record.
 pub(crate) type Records = Vec<Vec<u8>>;
@@ -35,14 +42,12 @@ impl Pasteboard {
         Some(vec![monitor(true), self.request_flavors()])
     }
 
-    pub(crate) fn on_status(&mut self, status: u16) -> Option<Records> {
-        const CHANGED: u16 = 2;
-        const USER_SESSION_CHANGED: u16 = 11;
+    pub(crate) fn on_status(&mut self, status: Status) -> Option<Records> {
         match status {
-            CHANGED => Some(vec![self.request_flavors()]),
+            Status::PasteboardChanged => Some(vec![self.request_flavors()]),
             // Another user's agent does not know that this viewer is listening.
-            USER_SESSION_CHANGED => Some(vec![monitor(true), self.request_flavors()]),
-            _ => None,
+            Status::UserSwitched => Some(vec![monitor(true), self.request_flavors()]),
+            Status::EndedAtMac | Status::Alive | Status::Other => None,
         }
     }
 
@@ -53,34 +58,24 @@ impl Pasteboard {
     }
 
     pub(crate) fn is_outdated(&self, reply: &Reply) -> bool {
-        reply.flavors_only && reply.request != 0 && reply.request != self.request
+        reply.0.names_only && reply.0.id != 0 && reply.0.id != self.request
     }
 }
 
 fn monitor(enabled: bool) -> Vec<u8> {
     const START: u8 = 1;
     const STOP: u8 = 2;
-    let action = if enabled { START } else { STOP };
-    vec![
-        AppleCommand::MonitorPasteboard.id(),
-        0,
-        0,
-        action,
-        0,
-        0,
-        0,
-        0,
-    ]
+    let mut message = vec![AppleCommand::MonitorPasteboard.id(), 0, 0];
+    message.put_u8(if enabled { START } else { STOP });
+    message.put_bytes(0, 4);
+    message
 }
 
 fn fetch(flavors_only: bool, request: u32) -> Vec<u8> {
-    let mut message = vec![
-        AppleCommand::FetchPasteboard.id(),
-        u8::from(flavors_only),
-        0,
-        0,
-    ];
-    message.extend_from_slice(&request.to_be_bytes());
+    let mut message = vec![AppleCommand::FetchPasteboard.id()];
+    message.put_u8(u8::from(flavors_only));
+    message.put_bytes(0, 2);
+    message.put_u32(request);
     message
 }
 
@@ -110,23 +105,19 @@ pub(crate) fn replace(text: &str) -> Result<Records, Error> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(&archive)?;
     let compressed = encoder.finish()?;
-    let mut message = vec![0; 8];
-    message[0] = AppleCommand::SendPasteboard.id();
-    for length in [archive.len(), compressed.len()] {
-        let length = u32::try_from(length).map_err(|_| Error::Limit)?;
-        message.extend_from_slice(&length.to_be_bytes());
-    }
+    let length = |bytes: usize| u32::try_from(bytes).map_err(|_| Error::Limit);
+    let header = ArchiveHeader {
+        expanded_bytes: length(archive.len())?,
+        compressed_bytes: length(compressed.len())?,
+        ..ArchiveHeader::default()
+    };
+    let mut message = header.encode(AppleCommand::SendPasteboard.id());
     message.extend_from_slice(&compressed);
     Ok(vec![monitor(false), message, monitor(true)])
 }
 
-/// The header of a pasteboard message from the Mac.
-pub(crate) struct Reply {
-    flavors_only: bool,
-    request: u32,
-    archive_bytes: usize,
-    pub(crate) compressed_bytes: usize,
-}
+/// A pasteboard message from the Mac.
+pub(crate) struct Reply(pub(crate) ArchiveHeader);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Contents {
@@ -137,25 +128,6 @@ pub(crate) enum Contents {
 }
 
 impl Reply {
-    /// Header bytes after the message type.
-    pub(crate) const HEADER_BYTES: usize = 15;
-
-    pub(crate) fn parse(header: &[u8; Self::HEADER_BYTES]) -> Self {
-        let word = |at: usize| {
-            u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
-        };
-        Self {
-            flavors_only: header[1] & 1 != 0,
-            request: word(3),
-            archive_bytes: word(7) as usize,
-            compressed_bytes: word(11) as usize,
-        }
-    }
-
-    pub(crate) fn fits(&self) -> bool {
-        self.compressed_bytes <= MAX_COMPRESSED_BYTES && self.archive_bytes <= MAX_ARCHIVE_BYTES
-    }
-
     /// The message length is known, so malformed contents cannot desynchronize
     /// the connection. Treat them as a pasteboard without text.
     pub(crate) fn contents(&self, compressed: &[u8]) -> Contents {
@@ -163,17 +135,13 @@ impl Reply {
     }
 
     fn text(&self, compressed: &[u8]) -> Option<Contents> {
-        if !self.fits() {
-            return None;
-        }
-        let mut archive = vec![0; self.archive_bytes];
-        ZlibDecoder::new(compressed).read_exact(&mut archive).ok()?;
+        let archive = unpack(&self.0, compressed)?;
         let flavors = flavors(&archive)?;
         let find = |kind: &[u8]| flavors.iter().find(|(name, _)| *name == kind);
         if find(CONCEALED).is_some() {
             return None;
         }
-        if self.flavors_only {
+        if self.0.names_only {
             return find(UTF8_TEXT)
                 .or(find(UTF16_TEXT))
                 .map(|_| Contents::TextAvailable);
@@ -184,6 +152,21 @@ impl Reply {
         };
         (text.len() <= MAX_TEXT_BYTES).then_some(Contents::Text(text))
     }
+}
+
+/// Whether an archive is small enough to keep.
+pub(crate) fn fits(header: &ArchiveHeader) -> bool {
+    header.compressed_bytes as usize <= MAX_COMPRESSED_BYTES
+        && header.expanded_bytes as usize <= MAX_ARCHIVE_BYTES
+}
+
+pub(crate) fn unpack(header: &ArchiveHeader, compressed: &[u8]) -> Option<Vec<u8>> {
+    if !fits(header) {
+        return None;
+    }
+    let mut archive = vec![0; header.expanded_bytes as usize];
+    ZlibDecoder::new(compressed).read_exact(&mut archive).ok()?;
+    Some(archive)
 }
 
 fn utf16(data: &[u8]) -> String {
@@ -207,7 +190,7 @@ fn utf16(data: &[u8]) -> String {
 
 /// Names and data of every flavor. An archive holds items back to back. Each
 /// starts with its flavor count. Aliases repeat the type in older notations.
-fn flavors(mut archive: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
+pub(crate) fn flavors(mut archive: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
     fn word(input: &mut &[u8]) -> Option<u32> {
         let (word, rest) = input.split_first_chunk::<4>()?;
         *input = rest;

@@ -1,5 +1,33 @@
 # Weitweg engineering review
 
+## Copy files dragged on the Mac and type every message
+
+Build 53 read past the Mac's drag record. Now a file can be dropped on the phone.
+A comparison with the Screen Sharing service of macOS 26.7.3 also showed two
+wrong status codes. Weitweg reconnected after someone ended the session at the
+Mac, and it waited for code 11 instead of 17 after a user switch, so the
+clipboard stopped following the new user.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `crates/vnc-core/src/files.rs` (new), `files/tests.rs` (new) | 2, 3, 4, 5, 6 | Parse dragged file URLs. Request, store and stop copies. Write on a blocking worker and into the given folder only. Refuse existing files, unsafe names, wrong levels, short files and chunks above 4 MiB. Skip symbolic links. Bound each message to 1 MiB. |
+| `protocol/message.rs`, `protocol/encoding.rs`, `apple.rs`, `apple_display.rs`, `media/mod.rs`, `media/offer.rs`, `pasteboard.rs`, `pixel.rs` | 1, 6, 13 | Replace number constants and byte positions with enums and one struct per message. The tests that compare complete messages are unchanged. |
+| `protocol/reader.rs`, `protocol/writer.rs`, `session.rs`, `model.rs`, `error.rs` | 1, 6, 10, 13 | Publish drags, progress and results. End the session for good after status 1. Follow status 17. |
+| `crates/vnc-ffi/src/lib.rs` | 13 | Bridge the new commands and events. |
+| `apps/ios/Sources/Session/FileDownloads.swift` (new), `SessionModel.swift`, `App/WeitwegApp.swift` | 1, 5, 10 | Run one transfer at a time in a temporary folder. Delete it after the share sheet, a cancellation, a lost connection or at the next launch. |
+| `UI/FileDropView.swift` (new), `UI/RootView.swift`, `Input/InputSurface.swift`, `Input/DesktopCanvas.swift` | 8, 9 | Show the save area only while the Mac holds files. Use the finger in direct touch and the pointer otherwise. Press Escape before the release so the Mac does not move the file. |
+| `Session/ConnectionErrorMessage.swift`, `Localizable.xcstrings`, `InfoPlist.xcstrings`, `Info.plist` | 5, 9, 12 | Name the reason of an ended session. Explain access to the photo library, which only **Save Image** in the share sheet requests. Build 54 keeps the same bundle ID and marketing version. |
+| `Tests/FileDownloadsTests.swift` (new) | 11 | Cover the save area, two files with one name, a partial failure, cancellation and a lost connection. |
+| [Messages](protocol.md) (new), [guide](guide.md), [privacy policy](index.html), `README.md`, `THIRD_PARTY_NOTICES.md` | 5, 6, 12 | List every message. Describe the copy and the temporary files. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 101 Rust
+tests with two ignored. The audit retained two existing advisories. All 107 unit
+tests passed in the Duo simulator, where the save area, the progress and the share
+sheet were also inspected. The signed Release archive contains build 54 and passed
+signature verification. Its file list, entitlements and privacy manifest match
+build 53. The copies in the tests come from synthetic messages. **No file has been
+copied from a live Mac, and neither status code has been seen in a session.**
+
 ## Keep the session open during a drag
 
 Dragging a file on the Mac ended the session with "unsupported remote desktop

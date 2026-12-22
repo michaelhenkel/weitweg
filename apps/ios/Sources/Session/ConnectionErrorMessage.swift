@@ -101,6 +101,7 @@ extension Failure {
         "Mac audio and video could not start. Reconnect or use Standard mode."
       case .MediaInUse:
         "High Performance is still busy. Reconnect after the Mac releases the previous session or use Standard mode."
+      case .EndedAtMac: "Someone ended the session on the Mac."
       case .Timeout: "The computer did not respond in time."
       case .Network, .Closed: "The connection was lost. Check your network and reconnect."
       case .Backpressure: "The computer is catching up. Repeat the last input."

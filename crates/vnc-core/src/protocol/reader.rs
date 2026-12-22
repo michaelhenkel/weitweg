@@ -1,11 +1,15 @@
 //! One consumer owns the RFB read stream and its per-connection framebuffer.
 use super::{
-    MessageDeadline, Viewer, WriteCommand, deadline::PeerBudget, encoding, message::server,
+    MessageDeadline, Viewer, WriteCommand,
+    deadline::PeerBudget,
+    encoding::Encoding,
+    message::{ArchiveHeader, FileCopyHeader, ServerMessage, Status},
 };
 use crate::{
     coverage::Coverage,
     decode::{Decoder, Encoded},
     error::Error,
+    files::{self, Downloads},
     media::Media,
     model::{Event, Frame, MAX_COMPRESSED_BYTES, MAX_TEXT_BYTES, Patch, Rect, Size},
     pasteboard::{self, Contents, Pasteboard},
@@ -54,6 +58,7 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         can_resize: viewer.virtual_display,
         subscription: None,
         pasteboard: viewer.pasteboard.then(Pasteboard::default),
+        downloads: viewer.downloads.clone().map(Downloads::new),
     };
     loop {
         // An idle desktop can remain silent indefinitely. Only a complete first
@@ -73,11 +78,14 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
             reader: &mut reader,
             budget: deadline.budget(),
         };
-        match kind {
-            server::FRAMEBUFFER_UPDATE => updates.framebuffer_update(&mut message).await?,
-            server::BELL => updates.publish(Event::Bell).await?,
-            server::APPLE_STATUS if viewer.media_peer.is_some() || viewer.pasteboard => {
+        match ServerMessage::from_id(kind).ok_or(Error::Unsupported)? {
+            ServerMessage::FramebufferUpdate => updates.framebuffer_update(&mut message).await?,
+            ServerMessage::Bell => updates.publish(Event::Bell).await?,
+            ServerMessage::Status if viewer.apple => {
                 let status = message.apple_status().await?;
+                if status == Status::EndedAtMac {
+                    return Err(Error::EndedAtMac);
+                }
                 if let Some(pasteboard) = &mut updates.pasteboard
                     && let Some(records) = pasteboard.on_status(status)
                 {
@@ -89,16 +97,25 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
                     updates.send(WriteCommand::Media(request)).await?;
                 }
             }
-            server::APPLE_PASTEBOARD if viewer.pasteboard => {
+            ServerMessage::Pasteboard if viewer.pasteboard => {
                 updates.receive_pasteboard(&mut message).await?;
             }
-            server::APPLE_DRAG if viewer.apple => message.skip_drag().await?,
-            server::SERVER_CUT_TEXT => {
+            ServerMessage::Drag if viewer.apple => updates.receive_drag(&mut message).await?,
+            ServerMessage::FileCopy if viewer.downloads.is_some() => {
+                let payload = message.file_copy().await?;
+                updates.receive_file(payload).await?;
+            }
+            ServerMessage::CutText => {
                 updates
                     .publish(Event::Clipboard(message.clipboard().await?))
                     .await?
             }
-            _ => return Err(Error::Unsupported),
+            ServerMessage::Status
+            | ServerMessage::Pasteboard
+            | ServerMessage::Drag
+            | ServerMessage::FileCopy => {
+                return Err(Error::Unsupported);
+            }
         }
     }
 }
@@ -118,8 +135,9 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
     async fn u32(&mut self) -> Result<u32, Error> {
         self.budget.read(self.reader.read_u32()).await
     }
-    async fn encoding(&mut self) -> Result<i32, Error> {
-        self.budget.read(self.reader.read_i32()).await
+    async fn encoding(&mut self) -> Result<Encoding, Error> {
+        let id = self.budget.read(self.reader.read_i32()).await?;
+        Encoding::from_id(id).ok_or(Error::Unsupported)
     }
     async fn bytes(&mut self, len: usize) -> Result<Vec<u8>, Error> {
         let mut bytes = vec![0; len];
@@ -145,15 +163,15 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
         self.bytes(len.into()).await
     }
     // MiscStatus is a server message, not a framebuffer rectangle.
-    async fn apple_status(&mut self) -> Result<u16, Error> {
+    async fn apple_status(&mut self) -> Result<Status, Error> {
         self.byte().await?;
-        if self.u16().await? != 4 {
+        if self.u16().await? != Status::PAYLOAD_BYTES {
             return Err(Error::InvalidMessage);
         }
-        if self.u16().await? != 1 {
+        if self.u16().await? != Status::VERSION {
             return Err(Error::Unsupported);
         }
-        self.u16().await
+        self.u16().await.map(Status::from_code)
     }
     async fn clipboard(&mut self) -> Result<String, Error> {
         self.skip_padding().await?;
@@ -163,68 +181,69 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
         }
         Ok(self.bytes(len).await?.into_iter().map(char::from).collect())
     }
-    /// Reads past the names and image of an item dragged on the Mac: padding, a
-    /// drag ID, the expanded size and the compressed size, then the zlib data.
-    async fn skip_drag(&mut self) -> Result<(), Error> {
-        self.skip_padding().await?;
-        let _drag = self.u32().await?;
-        let _expanded = self.u32().await?;
-        let mut remaining = self.u32().await? as usize;
-        let mut part = vec![0; remaining.min(32 * 1024)];
-        while remaining > 0 {
-            let count = remaining.min(part.len());
-            self.budget
-                .read(self.reader.read_exact(&mut part[..count]))
-                .await?;
-            self.budget.renew();
-            remaining -= count;
-        }
-        Ok(())
-    }
-    async fn pasteboard(&mut self) -> Result<(pasteboard::Reply, Vec<u8>), Error> {
-        let mut header = [0; pasteboard::Reply::HEADER_BYTES];
+    async fn file_copy(&mut self) -> Result<Vec<u8>, Error> {
+        let mut header = [0; FileCopyHeader::BYTES];
         self.budget
             .read(self.reader.read_exact(&mut header))
             .await?;
-        let reply = pasteboard::Reply::parse(&header);
+        let header = FileCopyHeader::parse(&header);
+        if header.payload_bytes > FileCopyHeader::MAX_PAYLOAD_BYTES {
+            return Err(Error::Limit);
+        }
+        self.bytes(header.payload_bytes as usize).await
+    }
+    async fn archive_header(&mut self) -> Result<ArchiveHeader, Error> {
+        let mut header = [0; ArchiveHeader::BYTES];
+        self.budget
+            .read(self.reader.read_exact(&mut header))
+            .await?;
+        Ok(ArchiveHeader::parse(&header))
+    }
+    /// Reads a packed archive in parts. Contents that are too large to keep
+    /// are read as well, because the next message starts after them.
+    async fn archive(&mut self, header: &ArchiveHeader, keep: bool) -> Result<Vec<u8>, Error> {
         let mut body = Vec::new();
         let mut part = vec![0; 32 * 1024];
-        let mut remaining = reply.compressed_bytes;
+        let mut remaining = header.compressed_bytes as usize;
         while remaining > 0 {
             let count = remaining.min(part.len());
             self.budget
                 .read(self.reader.read_exact(&mut part[..count]))
                 .await?;
             self.budget.renew();
-            // Read past contents that are too large to keep.
-            if reply.fits() {
+            if keep {
                 body.extend_from_slice(&part[..count]);
             }
             remaining -= count;
         }
+        Ok(body)
+    }
+    async fn pasteboard(&mut self) -> Result<(pasteboard::Reply, Vec<u8>), Error> {
+        let reply = pasteboard::Reply(self.archive_header().await?);
+        let body = self.archive(&reply.0, pasteboard::fits(&reply.0)).await?;
         Ok((reply, body))
     }
     async fn pixels(
         &mut self,
         format: PixelFormat,
         count: usize,
-        encoding: i32,
+        encoding: Encoding,
     ) -> Result<Encoded, Error> {
         match encoding {
-            encoding::RAW => Ok(Encoded::Raw(
+            Encoding::Raw => Ok(Encoded::Raw(
                 self.bytes(count * format.bytes_per_pixel()).await?,
             )),
-            encoding::COPY_RECT => Ok(Encoded::Copy {
+            Encoding::CopyRect => Ok(Encoded::Copy {
                 x: self.u16().await?,
                 y: self.u16().await?,
             }),
-            encoding::ZLIB | encoding::ZRLE => {
+            Encoding::Zlib | Encoding::Zrle => {
                 let len = self.u32().await? as usize;
                 if len > MAX_COMPRESSED_BYTES {
                     return Err(Error::Limit);
                 }
                 let bytes = self.bytes(len).await?;
-                Ok(if encoding == encoding::ZLIB {
+                Ok(if encoding == Encoding::Zlib {
                     Encoded::Zlib(bytes)
                 } else {
                     Encoded::Zrle(bytes)
@@ -314,6 +333,7 @@ struct FramebufferUpdates<'a> {
     media: Option<Media>,
     surface: Option<Surface>,
     pasteboard: Option<Pasteboard>,
+    downloads: Option<Downloads>,
 }
 
 impl FramebufferUpdates<'_> {
@@ -347,6 +367,29 @@ impl FramebufferUpdates<'_> {
             Contents::NoText => self.publish(Event::Clipboard(String::new())).await,
         }
     }
+    async fn receive_drag<R: AsyncRead + Unpin>(
+        &mut self,
+        msg: &mut Message<'_, R>,
+    ) -> Result<(), Error> {
+        let header = msg.archive_header().await?;
+        let offered = self.downloads.is_some() && pasteboard::fits(&header);
+        let body = msg.archive(&header, offered).await?;
+        if self.downloads.is_none() {
+            return Ok(());
+        }
+        let paths = tokio::task::spawn_blocking(move || files::dragged_paths(&header, &body))
+            .await
+            .map_err(|_| Error::Worker)?;
+        self.publish(Event::DraggedFiles(paths)).await
+    }
+    async fn receive_file(&mut self, payload: Vec<u8>) -> Result<(), Error> {
+        if let Some(downloads) = &mut self.downloads
+            && let Some(event) = downloads.receive(payload).await?
+        {
+            self.publish(event).await?;
+        }
+        Ok(())
+    }
     fn covered(&self) -> bool {
         self.surface.as_ref().is_some_and(|s| s.coverage.is_none())
     }
@@ -376,11 +419,11 @@ impl FramebufferUpdates<'_> {
             }
             let rect = msg.rect().await?;
             let encoding = msg.encoding().await?;
-            if encoding == encoding::LAST_RECT {
+            if encoding == Encoding::LastRect {
                 break;
             }
             if self.viewer.finishing.is_cancelled()
-                && matches!(encoding, encoding::MEDIA_OFFER | encoding::MEDIA_ANSWER)
+                && matches!(encoding, Encoding::StreamKey | Encoding::MediaAnswer)
             {
                 return Err(Error::Closed);
             }
@@ -388,7 +431,7 @@ impl FramebufferUpdates<'_> {
                 continue;
             }
             match encoding {
-                crate::apple_display::DISPLAY_INFO if self.viewer.virtual_display => {
+                Encoding::DisplayInfo if self.viewer.virtual_display => {
                     let record = msg.apple_record().await?;
                     if let Some(size) = crate::apple_display::single_display(&record)? {
                         if size != self.size {
@@ -399,13 +442,13 @@ impl FramebufferUpdates<'_> {
                         }
                     }
                 }
-                encoding::DESKTOP_SIZE | encoding::EXTENDED_DESKTOP_SIZE => {
+                Encoding::DesktopSize | Encoding::ExtendedDesktopSize => {
                     let size = Size {
                         width: rect.width,
                         height: rect.height,
                     };
                     size.pixel_count()?;
-                    let screen = if encoding == encoding::EXTENDED_DESKTOP_SIZE {
+                    let screen = if encoding == Encoding::ExtendedDesktopSize {
                         let screen = msg.screen_layout(size).await?;
                         if rect.x == 1 && rect.y != 0 {
                             self.publish(Event::ResizeRejected).await?;
@@ -429,21 +472,20 @@ impl FramebufferUpdates<'_> {
     async fn media_rectangle<R: AsyncRead + Unpin>(
         &mut self,
         msg: &mut Message<'_, R>,
-        encoding: i32,
+        encoding: Encoding,
     ) -> Result<bool, Error> {
         let Some(media) = &mut self.media else {
             return Ok(false);
         };
-        if encoding == encoding::MEDIA_ANSWER {
+        if encoding == Encoding::MediaAnswer {
             return Ok(true);
         }
-        if encoding != crate::media::ENCODING && !encoding::MEDIA_NOTIFICATIONS.contains(&encoding)
-        {
+        if encoding != Encoding::MediaNegotiation && !Encoding::NOTICES.contains(&encoding) {
             return Ok(false);
         }
         let body = msg.apple_record().await?;
         media.set_resize_capability(self.can_resize);
-        if encoding == crate::media::ENCODING
+        if encoding == Encoding::MediaNegotiation
             && let Some(response) = media.negotiate(&body, self.size, self.events).await?
         {
             self.send(WriteCommand::Media(response)).await?;
@@ -496,7 +538,7 @@ impl FramebufferUpdates<'_> {
         &mut self,
         msg: &mut Message<'_, R>,
         rect: Rect,
-        encoding: i32,
+        encoding: Encoding,
         batch: &mut PatchBatch,
     ) -> Result<(), Error> {
         let count = rect.validate(self.size)?;
@@ -550,7 +592,7 @@ impl FramebufferUpdates<'_> {
                 if let Some(mut records) = self.pasteboard.as_mut().and_then(Pasteboard::start) {
                     if !media {
                         // Standard setup omits the viewer description that status records need.
-                        records.insert(0, crate::media::viewer_info().to_vec());
+                        records.insert(0, crate::media::ViewerInfo.encode());
                     }
                     self.send(WriteCommand::Pasteboard(records)).await?;
                 }
@@ -573,7 +615,7 @@ impl FramebufferUpdates<'_> {
 mod tests {
     use super::*;
 
-    async fn status(mut data: &[u8]) -> Result<u16, Error> {
+    async fn status(mut data: &[u8]) -> Result<Status, Error> {
         let (_visible, visibility) = tokio::sync::watch::channel(true);
         let mut deadline = MessageDeadline::new(Duration::from_secs(1), visibility);
         Message {
@@ -598,12 +640,41 @@ mod tests {
             status(&[0, 0, 4, 0, 2, 0, 4]).await,
             Err(Error::Unsupported)
         ));
-        assert_eq!(status(&body).await?, 4);
+        assert_eq!(status(&body).await?, Status::Alive);
         Ok(())
     }
 
+    /// Reads messages from a server and returns the end with the published events.
+    async fn read(wire: &[u8], apple: bool) -> (Option<Error>, Vec<Event>) {
+        let (_visible, visibility) = tokio::sync::watch::channel(true);
+        let (commands, _written) = mpsc::channel(8);
+        let (events, mut published) = mpsc::channel(8);
+        let size = Size {
+            width: 2,
+            height: 1,
+        };
+        let viewer = Viewer {
+            visibility,
+            pixel_format: PixelFormat::Rgb888,
+            apple,
+            media_peer: None,
+            virtual_display: false,
+            auto_updates: true,
+            pasteboard: false,
+            downloads: None,
+            finishing: tokio_util::sync::CancellationToken::new(),
+        };
+        let timeout = Duration::from_secs(5);
+        let result = read_loop(wire, size, commands, &events, timeout, &viewer).await;
+        let mut received = Vec::new();
+        while let Ok(event) = published.try_recv() {
+            received.push(event);
+        }
+        (result.err(), received)
+    }
+
     #[tokio::test]
-    async fn a_drag_on_the_mac_keeps_the_session_open() -> Result<(), Error> {
+    async fn a_drag_on_the_mac_keeps_the_session_open() {
         let drag = |compressed: usize| {
             let mut message = vec![32, 0, 0, 0, 0, 0, 0, 1];
             message.extend(20_000_u32.to_be_bytes());
@@ -614,37 +685,21 @@ mod tests {
         // The Mac reports the dragged item, then an empty one after the drop.
         let mut wire = drag(70_000);
         wire.extend(drag(0));
-        wire.push(server::BELL);
-        for (apple, bells) in [(true, 1), (false, 0)] {
-            let (_visible, visibility) = tokio::sync::watch::channel(true);
-            let (commands, _written) = mpsc::channel(8);
-            let (events, mut published) = mpsc::channel(8);
-            let size = Size {
-                width: 2,
-                height: 1,
-            };
-            let viewer = Viewer {
-                visibility,
-                pixel_format: PixelFormat::Rgb888,
-                apple,
-                media_peer: None,
-                virtual_display: false,
-                auto_updates: true,
-                pasteboard: false,
-                finishing: tokio_util::sync::CancellationToken::new(),
-            };
-            let timeout = Duration::from_secs(5);
-            let result = read_loop(&wire[..], size, commands, &events, timeout, &viewer).await;
-            match result {
-                Err(Error::Network(_)) => assert!(apple),
-                Err(Error::Unsupported) => assert!(!apple, "the drag ended the session"),
-                other => panic!("unexpected end: {other:?}"),
-            }
-            assert_eq!(published.len(), bells);
-            if apple {
-                assert!(matches!(published.try_recv(), Ok(Event::Bell)));
-            }
-        }
-        Ok(())
+        wire.push(ServerMessage::Bell as u8);
+        let (end, events) = read(&wire, true).await;
+        assert!(matches!(end, Some(Error::Network(_))), "{end:?}");
+        assert!(matches!(events[..], [Event::Bell]));
+        let (end, events) = read(&wire, false).await;
+        assert!(matches!(end, Some(Error::Unsupported)));
+        assert!(events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ending_the_session_at_the_mac_is_final() {
+        // Display power, then the end of the session.
+        let wire = [20, 0, 0, 4, 0, 1, 0, 5, 20, 0, 0, 4, 0, 1, 0, 1, 2];
+        let (end, events) = read(&wire, true).await;
+        assert!(end.is_some_and(|error| matches!(error, Error::EndedAtMac) && !error.retryable()));
+        assert!(events.is_empty());
     }
 }

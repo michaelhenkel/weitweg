@@ -28,12 +28,15 @@ not replace the review.
    encryption. Store saved credentials and pinned identities in Keychain.
    Do not log credentials, desktop pixels, clipboard contents, or server strings.
    Never fetch clipboard data that its owner marked as concealed.
+   Write received files only into a new temporary folder, never follow links, and
+   delete the folder once the user has stored the files.
    Discovery is untrusted metadata, never authorization. Do not open router ports.
 6. **Protocol.** Implement the published RFB wire formats. Cite the primary
    interoperability reference for Apple's undocumented extensions. Advertise only
    implemented encodings and extensions. Keep compression streams per connection.
    Select the Mac wire format before its first framebuffer request and verify
    that raw, Zlib and ZRLE agree on pixel width. Keep BGRA8 stable at the FFI.
+   Give each message a named type and list it in `docs/protocol.md`.
    Honor negotiated capabilities before requesting desktop resizing. Distinguish
    local zoom from changing the remote desktop. Preserve input ordering.
 7. **Rendering.** Metal owns presentation. Upload dirty rectangles, reuse textures,

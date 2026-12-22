@@ -115,6 +115,24 @@ impl MediaKind {
     }
 }
 
+/// A file or folder that arrived from the Mac.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Downloaded {
+    pub path: std::path::PathBuf,
+    /// False when symbolic links inside a folder were left out.
+    pub complete: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadFailure {
+    /// The Mac could not read the item or does not permit the copy.
+    Refused,
+    /// This device could not store the item.
+    Storage,
+    /// The copy ended early or had an invalid layout.
+    Incomplete,
+}
+
 pub enum Event {
     DesktopGeometry {
         size: Size,
@@ -143,6 +161,18 @@ pub enum Event {
     State(ConnectionState),
     Frame(Frame),
     Clipboard(String),
+    /// Paths of the files and folders that a drag on the Mac holds. Empty once
+    /// the drag ends.
+    DraggedFiles(Vec<String>),
+    DownloadProgress {
+        id: u32,
+        received: u64,
+        total: u64,
+    },
+    Downloaded {
+        id: u32,
+        result: Result<Downloaded, DownloadFailure>,
+    },
     Bell,
     ResizeRejected,
     Failed(Error),
@@ -221,6 +251,16 @@ pub enum Command {
     Finish,
     PointerControl {
         active: bool,
+    },
+    /// Copies a file or folder from the Mac into an existing, empty folder of
+    /// this device. The caller chooses an ID it has not used in this session.
+    Download {
+        id: u32,
+        path: String,
+        folder: std::path::PathBuf,
+    },
+    CancelDownload {
+        id: u32,
     },
 }
 

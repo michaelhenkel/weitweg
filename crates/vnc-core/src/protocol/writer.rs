@@ -1,5 +1,5 @@
 //! Serializes framebuffer requests, control records and local input onto one socket.
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
@@ -12,6 +12,7 @@ use super::{MessageDeadline, WriteCommand, message, request};
 use crate::{
     apple::{self, AppleCapabilities, AppleSession, InputCipher},
     error::Error,
+    files::{self, DownloadOrders},
     input::InputQueue,
     model::{
         Command, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons, ScrollPhase,
@@ -100,6 +101,7 @@ struct ClientWriter<'a, W> {
     screen: Option<(u32, u32)>,
     capabilities: AppleCapabilities,
     apple_input: Option<InputCipher>,
+    downloads: Option<Arc<DownloadOrders>>,
     held: HeldInput,
     first_click: bool,
     scroll_remainder: (i32, i32),
@@ -123,6 +125,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             size,
             screen: None,
             capabilities: apple.as_ref().map(|s| s.capabilities).unwrap_or_default(),
+            downloads: apple.as_ref().and_then(|s| s.downloads.clone()),
             apple_input: apple.map(|s| s.input),
             held: HeldInput::default(),
             first_click: true,
@@ -142,7 +145,13 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
                     apple::ADAPTIVE_PACING_MS
                 };
                 self.writer
-                    .write_all(&apple::automatic_updates(extent, interval))
+                    .write_all(
+                        &apple::AutomaticUpdates {
+                            extent,
+                            interval_ms: interval,
+                        }
+                        .encode(),
+                    )
                     .await?;
                 self.subscribed = true;
                 self.renewal.reset();
@@ -211,6 +220,8 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             }
             Command::Resize(size) => self.resize(size).await,
             Command::Refresh => request(&mut self.writer, self.size, false).await,
+            Command::Download { id, path, folder } => self.download(id, &path, folder).await,
+            Command::CancelDownload { id } => self.cancel_download(id).await,
         }
     }
     async fn scroll(
@@ -222,11 +233,13 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         phase: ScrollPhase,
     ) -> Result<(), Error> {
         self.held.pointer = (x.min(self.size.width - 1), y.min(self.size.height - 1));
-        if let Some(message) =
-            self.capabilities
-                .scroll(self.held.pointer, (delta_x, delta_y), phase)
-        {
-            self.writer.write_all(&message).await?;
+        if self.capabilities.precise_scroll {
+            let event = apple::ScrollEvent {
+                point: self.held.pointer,
+                delta: (delta_x, delta_y),
+                phase,
+            };
+            self.writer.write_all(&event.encode()).await?;
         } else {
             let tick = i32::from(POINTS_PER_WHEEL_TICK);
             self.scroll_remainder.0 = (self.scroll_remainder.0 + i32::from(delta_x))
@@ -384,9 +397,25 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             .collect::<Vec<_>>();
         let length = u32::try_from(bytes.len()).map_err(|_| Error::Limit)?;
         self.writer
-            .write_all(&message::client_cut_text_header(length))
+            .write_all(&message::CutTextHeader { text_bytes: length }.encode())
             .await?;
         self.writer.write_all(&bytes).await?;
+        Ok(())
+    }
+    async fn download(&mut self, id: u32, path: &str, folder: PathBuf) -> Result<(), Error> {
+        if let Some(downloads) = &self.downloads {
+            downloads.start(id, folder)?;
+            self.writer
+                .write_all(&files::start_download(id, path)?)
+                .await?;
+        }
+        Ok(())
+    }
+    async fn cancel_download(&mut self, id: u32) -> Result<(), Error> {
+        if let Some(downloads) = &self.downloads {
+            downloads.cancel(id)?;
+            self.writer.write_all(&files::stop(id)?).await?;
+        }
         Ok(())
     }
     async fn write_records(&mut self, records: &[Vec<u8>]) -> Result<(), Error> {
@@ -405,7 +434,14 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
                 .await?;
         } else if let Some((id, flags)) = self.screen {
             self.writer
-                .write_all(&message::set_desktop_size(requested, id, flags))
+                .write_all(
+                    &message::DesktopSizeRequest {
+                        size: requested,
+                        screen_id: id,
+                        screen_flags: flags,
+                    }
+                    .encode(),
+                )
                 .await?;
         }
         Ok(())
@@ -438,7 +474,11 @@ async fn write_key<W: AsyncWrite + Unpin>(
             return Ok(());
         }
     }
-    writer.write_all(&message::key_event(key, pressed)).await?;
+    let event = message::KeyEvent {
+        keysym: key,
+        pressed,
+    };
+    writer.write_all(&event.encode()).await?;
     Ok(())
 }
 
@@ -459,7 +499,7 @@ async fn write_pointer<W: AsyncWrite + Unpin>(
         buttons = crate::apple::InputCipher::button_mask(buttons);
     }
     writer
-        .write_all(&message::pointer_event(point, buttons))
+        .write_all(&message::PointerEvent { point, buttons }.encode())
         .await?;
     Ok(())
 }
