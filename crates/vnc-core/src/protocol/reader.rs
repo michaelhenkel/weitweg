@@ -92,6 +92,7 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
             server::APPLE_PASTEBOARD if viewer.pasteboard => {
                 updates.receive_pasteboard(&mut message).await?;
             }
+            server::APPLE_DRAG if viewer.apple => message.skip_drag().await?,
             server::SERVER_CUT_TEXT => {
                 updates
                     .publish(Event::Clipboard(message.clipboard().await?))
@@ -161,6 +162,24 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
             return Err(Error::Limit);
         }
         Ok(self.bytes(len).await?.into_iter().map(char::from).collect())
+    }
+    /// Reads past the names and image of an item dragged on the Mac: padding, a
+    /// drag ID, the expanded size and the compressed size, then the zlib data.
+    async fn skip_drag(&mut self) -> Result<(), Error> {
+        self.skip_padding().await?;
+        let _drag = self.u32().await?;
+        let _expanded = self.u32().await?;
+        let mut remaining = self.u32().await? as usize;
+        let mut part = vec![0; remaining.min(32 * 1024)];
+        while remaining > 0 {
+            let count = remaining.min(part.len());
+            self.budget
+                .read(self.reader.read_exact(&mut part[..count]))
+                .await?;
+            self.budget.renew();
+            remaining -= count;
+        }
+        Ok(())
     }
     async fn pasteboard(&mut self) -> Result<(pasteboard::Reply, Vec<u8>), Error> {
         let mut header = [0; pasteboard::Reply::HEADER_BYTES];
@@ -580,6 +599,52 @@ mod tests {
             Err(Error::Unsupported)
         ));
         assert_eq!(status(&body).await?, 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_drag_on_the_mac_keeps_the_session_open() -> Result<(), Error> {
+        let drag = |compressed: usize| {
+            let mut message = vec![32, 0, 0, 0, 0, 0, 0, 1];
+            message.extend(20_000_u32.to_be_bytes());
+            message.extend((compressed as u32).to_be_bytes());
+            message.resize(message.len() + compressed, 0xa5);
+            message
+        };
+        // The Mac reports the dragged item, then an empty one after the drop.
+        let mut wire = drag(70_000);
+        wire.extend(drag(0));
+        wire.push(server::BELL);
+        for (apple, bells) in [(true, 1), (false, 0)] {
+            let (_visible, visibility) = tokio::sync::watch::channel(true);
+            let (commands, _written) = mpsc::channel(8);
+            let (events, mut published) = mpsc::channel(8);
+            let size = Size {
+                width: 2,
+                height: 1,
+            };
+            let viewer = Viewer {
+                visibility,
+                pixel_format: PixelFormat::Rgb888,
+                apple,
+                media_peer: None,
+                virtual_display: false,
+                auto_updates: true,
+                pasteboard: false,
+                finishing: tokio_util::sync::CancellationToken::new(),
+            };
+            let timeout = Duration::from_secs(5);
+            let result = read_loop(&wire[..], size, commands, &events, timeout, &viewer).await;
+            match result {
+                Err(Error::Network(_)) => assert!(apple),
+                Err(Error::Unsupported) => assert!(!apple, "the drag ended the session"),
+                other => panic!("unexpected end: {other:?}"),
+            }
+            assert_eq!(published.len(), bells);
+            if apple {
+                assert!(matches!(published.try_recv(), Ok(Event::Bell)));
+            }
+        }
         Ok(())
     }
 }

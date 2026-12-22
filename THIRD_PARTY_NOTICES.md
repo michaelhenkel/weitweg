@@ -26,6 +26,7 @@ The Apple wire-format implementation was informed by the `MacAuthenticator`,
 | Control ownership | [AppleControlModeProtocol.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleControlModeProtocol.swift) |
 | Capability bitmap | [AppleServerCapabilities.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBProtocol/Types/AppleServerCapabilities.swift) |
 | Virtual display | [AppleDisplayConfiguration.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBProtocol/Messages/AppleDisplayConfiguration.swift) |
+| Drag record | [AppleFileTransferProtocol.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleFileTransferProtocol.swift) |
 | Media offer and answer | [AppleMediaNegotiation.swift](https://github.com/kitknox/rootshell-vnc/blob/582edaebe93d0d36735600db7b9f7ab28d79028f/Sources/RFBTransport/Session/AppleMediaNegotiation.swift) |
 
 The following notice covers the protocol adaptation and the linked rendering package.

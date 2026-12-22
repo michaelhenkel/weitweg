@@ -1,5 +1,28 @@
 # Weitweg engineering review
 
+## Keep the session open during a drag
+
+Dragging a file on the Mac ended the session with "unsupported remote desktop
+feature" on a physical Duo with build 52. When a drag starts and ends, macOS
+sends the names and image of the dragged item, even to a viewer that does not
+accept this record. In all four attempts in the Mac's log it came directly before
+the session ended.
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `crates/vnc-core/src/protocol/reader.rs`, `protocol/message.rs` | 5, 6 | Read past the drag record from a Mac in 32 KiB parts, without keeping it. Other servers still end the session with this unknown message. ViewerInfo does not advertise it. |
+| `protocol/reader.rs` tests | 11 | Read a 70,000-byte record, an empty one and the message after them. The test fails without the fix. |
+| `THIRD_PARTY_NOTICES.md` | 12 | Name the source of the record layout. |
+| `Info.plist` | 5, 12 | Build 53 keeps the same bundle ID and marketing version. |
+
+The layout agrees with two other clients and with the sizes in the Mac's log. The
+workspace check passed formatting, strict Swift lint, Clippy and 93 Rust tests
+with two ignored. The audit retained two existing advisories. All 103 unit tests
+passed in the Duo simulator. The signed Release archive contains build 53 and
+passed signature verification. Its file list, entitlements and privacy manifest
+match build 52. **The Duo was not reachable, so a drag has not been repeated on
+the device.** Dragging a file from the Mac to the phone remains unsupported.
+
 ## Send the phone's copy to the Mac on return
 
 Pasting phone text on the Mac failed on a physical Duo with build 51. The Mac's
