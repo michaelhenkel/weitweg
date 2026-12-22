@@ -3,7 +3,7 @@ use super::{
     MessageDeadline, Viewer, WriteCommand,
     deadline::PeerBudget,
     encoding::Encoding,
-    message::{ArchiveHeader, FileCopyHeader, ServerMessage, Status},
+    message::{ArchiveHeader, DropFolderHeader, FileCopyHeader, ServerMessage, Status},
 };
 use crate::{
     coverage::Coverage,
@@ -58,7 +58,7 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         can_resize: viewer.virtual_display,
         subscription: None,
         pasteboard: viewer.pasteboard.then(Pasteboard::default),
-        downloads: viewer.downloads.clone().map(Downloads::new),
+        downloads: viewer.files.clone().map(Downloads::new),
     };
     loop {
         // An idle desktop can remain silent indefinitely. Only a complete first
@@ -101,7 +101,11 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
                 updates.receive_pasteboard(&mut message).await?;
             }
             ServerMessage::Drag if viewer.apple => updates.receive_drag(&mut message).await?,
-            ServerMessage::FileCopy if viewer.downloads.is_some() => {
+            ServerMessage::DropFolder if viewer.files.is_some() => {
+                let (id, folder) = message.drop_folder().await?;
+                updates.publish(Event::FilesDropped { id, folder }).await?;
+            }
+            ServerMessage::FileCopy if viewer.files.is_some() => {
                 let payload = message.file_copy().await?;
                 updates.receive_file(payload).await?;
             }
@@ -111,6 +115,7 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
                     .await?
             }
             ServerMessage::Status
+            | ServerMessage::DropFolder
             | ServerMessage::Pasteboard
             | ServerMessage::Drag
             | ServerMessage::FileCopy => {
@@ -180,6 +185,19 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
             return Err(Error::Limit);
         }
         Ok(self.bytes(len).await?.into_iter().map(char::from).collect())
+    }
+    async fn drop_folder(&mut self) -> Result<(u32, String), Error> {
+        let mut header = [0; DropFolderHeader::BYTES];
+        self.budget
+            .read(self.reader.read_exact(&mut header))
+            .await?;
+        let header = DropFolderHeader::parse(&header);
+        if header.path_bytes > DropFolderHeader::MAX_PATH_BYTES {
+            return Err(Error::Limit);
+        }
+        let path = self.bytes(header.path_bytes as usize).await?;
+        let path = String::from_utf8_lossy(&path);
+        Ok((header.id, path.trim_end_matches('\0').to_owned()))
     }
     async fn file_copy(&mut self) -> Result<Vec<u8>, Error> {
         let mut header = [0; FileCopyHeader::BYTES];
@@ -383,8 +401,9 @@ impl FramebufferUpdates<'_> {
         self.publish(Event::DraggedFiles(paths)).await
     }
     async fn receive_file(&mut self, payload: Vec<u8>) -> Result<(), Error> {
-        if let Some(downloads) = &mut self.downloads
-            && let Some(event) = downloads.receive(payload).await?
+        if let Some(files) = &self.viewer.files
+            && let Some(downloads) = &mut self.downloads
+            && let Some(event) = files::receive(files, downloads, payload).await?
         {
             self.publish(event).await?;
         }
@@ -661,7 +680,7 @@ mod tests {
             virtual_display: false,
             auto_updates: true,
             pasteboard: false,
-            downloads: None,
+            files: None,
             finishing: tokio_util::sync::CancellationToken::new(),
         };
         let timeout = Duration::from_secs(5);

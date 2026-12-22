@@ -1,32 +1,40 @@
-//! Files that the user drags from the Mac's desktop to this device.
+//! Files that the user drags between the Mac and this device.
 //!
-//! The Mac announces the dragged items. The viewer then asks for one copy per
-//! item. Each arrives as a summary, a header for every file or folder with its
-//! data, and an end record. See `THIRD_PARTY_NOTICES.md` for the record layouts.
+//! The Mac announces the items of its own drags. The viewer then asks for one
+//! copy per item. In the other direction the viewer starts a drag that holds
+//! names only. The Mac answers a drop with the folder that receives the items.
+//! In both directions a copy is a summary, a header for every file or folder
+//! with its data, and an end record. The Mac confirms each item it received.
+//! See `THIRD_PARTY_NOTICES.md` for the record layouts.
 use std::{
-    collections::HashMap,
-    fs::{self, File, OpenOptions},
-    io::Write,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::Mutex,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use bytes::{Buf, BufMut};
-use flate2::{Decompress, FlushDecompress};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     apple::AppleCommand,
     error::Error,
-    model::{DownloadFailure, Downloaded, Event},
+    model::{DraggedItem, Event},
     pasteboard,
     protocol::message::{ArchiveHeader, FileCopyHeader},
 };
 
+mod download;
+mod upload;
+
+pub(crate) use download::Downloads;
+pub(crate) use upload::Upload;
+
 const FILE_URL: &[u8] = b"public.file-url";
 /// The Mac reads at most this many bytes of a path.
 pub(crate) const MAX_PATH_BYTES: usize = 1279;
-const MAX_EXPANDED_CHUNK: u32 = 4 * 1024 * 1024;
+/// Items in one drag from this device.
+pub(crate) const MAX_ITEMS: usize = 1000;
 const VERSION: u16 = 1;
 
 /// Absolute paths of the files and folders in a drag. Text, pictures and other
@@ -41,6 +49,52 @@ pub(crate) fn dragged_paths(header: &ArchiveHeader, compressed: &[u8]) -> Vec<St
         .filter(|(kind, _)| *kind == FILE_URL)
         .filter_map(|(_, url)| file_path(url))
         .collect()
+}
+
+pub(crate) fn is_valid(item: &DraggedItem) -> bool {
+    const MAX_NAME_BYTES: usize = 1023;
+    let name = &item.name;
+    !(name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\0'])
+        || name.len() > MAX_NAME_BYTES)
+}
+
+/// Starts a drag on the Mac at its pointer. The files follow after the drop, so
+/// only the names in the URLs matter.
+pub(crate) fn begin_drag(id: u32, items: &[DraggedItem]) -> Result<Vec<u8>, Error> {
+    const ALIASES: &[(&[u8], &[u8])] = &[(b"com.apple.ostype", b"furl")];
+    let mut archive = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let url = file_url(index, item);
+        pasteboard::pack(&mut archive, FILE_URL, ALIASES, url.as_bytes())?;
+    }
+    pasteboard::message(AppleCommand::DragFiles.id(), id, &archive)
+}
+
+/// Ends a drag that `begin_drag` started, without a drop.
+pub(crate) fn cancel_drag(id: u32) -> Vec<u8> {
+    let header = ArchiveHeader {
+        id,
+        ..ArchiveHeader::default()
+    };
+    header.encode(AppleCommand::DragFiles.id())
+}
+
+fn file_url(index: usize, item: &DraggedItem) -> String {
+    let mut url = format!("file:///Weitweg/{index}/");
+    for &byte in item.name.as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    if item.is_folder {
+        url.push('/');
+    }
+    url
 }
 
 fn file_path(url: &[u8]) -> Option<String> {
@@ -68,12 +122,15 @@ fn file_path(url: &[u8]) -> Option<String> {
 #[repr(u16)]
 enum CopyCommand {
     StartDownload = 1,
+    StartUpload = 2,
     Stop = 5,
     Summary = 100,
     Item = 101,
     Data = 102,
     CompressedData = 103,
     End = 104,
+    /// The Mac has stored an uploaded item or could not.
+    Stored = 200,
 }
 
 /// Asks the Mac to send one file or folder. The ID names this copy in every
@@ -168,14 +225,48 @@ impl Item {
     }
 }
 
+impl Item {
+    fn encode(&self) -> Result<Vec<u8>, Error> {
+        const FINDER_INFO_BYTES: usize = 32;
+        const FOLDER_FLAG: u16 = 0x10;
+        let (kind, flags, mode) = match self.kind {
+            ItemKind::Folder => (2, FOLDER_FLAG, 0o040_755),
+            ItemKind::File | ItemKind::Other => (1, 0, 0o100_644),
+        };
+        let name = self.name.replace(':', "/");
+        let short = |value: usize| u16::try_from(value).map_err(|_| Error::Limit);
+        let mut body = Vec::with_capacity(105 + name.len());
+        body.put_u8(kind);
+        body.put_bytes(0, 1 + FINDER_INFO_BYTES);
+        body.put_u64(self.resource_bytes);
+        body.put_u64(self.data_bytes);
+        // Creation, modification, attribute change and access, then no backup.
+        let modified = self.modified.map_or(0, to_mac_date);
+        for _ in 0..4 {
+            body.put_u64(modified);
+        }
+        body.put_u64(0);
+        body.put_u16(flags);
+        body.put_u16(short(self.level)?);
+        body.put_u16(mode);
+        body.put_u32(0);
+        body.put_u16(short(name.len())?);
+        body.put_u16(0);
+        body.put_slice(name.as_bytes());
+        body.put_u8(0);
+        Ok(body)
+    }
+}
+
 fn skip(fields: &mut &[u8], bytes: usize) -> Option<()> {
     *fields = fields.get(bytes..)?;
     Some(())
 }
 
+const SECONDS_TO_UNIX: u64 = 2_082_844_800;
+
 /// 48 bits of seconds since 1904, then a 16-bit fraction.
 fn mac_date(fields: &mut &[u8]) -> Option<Option<SystemTime>> {
-    const SECONDS_TO_UNIX: u64 = 2_082_844_800;
     let seconds = fields.try_get_u64().ok()? >> 16;
     Some(
         seconds
@@ -184,187 +275,9 @@ fn mac_date(fields: &mut &[u8]) -> Option<Option<SystemTime>> {
     )
 }
 
-struct OpenFile {
-    file: File,
-    modified: Option<SystemTime>,
-    data_left: u64,
-    resource_left: u64,
-}
-
-/// One file or folder on its way into a folder of this device.
-struct Download {
-    id: u32,
-    /// The destination, then the folder at each level of the current item.
-    parents: Vec<PathBuf>,
-    top: Option<PathBuf>,
-    open: Option<OpenFile>,
-    /// One zlib stream spans all compressed records of a copy.
-    inflater: Decompress,
-    total: u64,
-    received: u64,
-    complete: bool,
-    reported: Instant,
-}
-
-impl Download {
-    fn new(id: u32, folder: PathBuf) -> Self {
-        Self {
-            id,
-            parents: vec![folder],
-            top: None,
-            open: None,
-            inflater: Decompress::new(true),
-            total: 0,
-            received: 0,
-            complete: true,
-            reported: Instant::now(),
-        }
-    }
-
-    /// Handles one record and returns what the user should know about it. The
-    /// copy is over after `Event::Downloaded`, even if the Mac still sends data.
-    fn receive(&mut self, command: u16, body: &[u8]) -> Option<Event> {
-        const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-        if command == CopyCommand::End as u16 {
-            return Some(self.finish(body));
-        }
-        if let Err(failure) = self.store(command, body) {
-            return Some(Event::Downloaded {
-                id: self.id,
-                result: Err(failure),
-            });
-        }
-        if self.reported.elapsed() < PROGRESS_INTERVAL {
-            return None;
-        }
-        self.reported = Instant::now();
-        Some(Event::DownloadProgress {
-            id: self.id,
-            received: self.received,
-            total: self.total,
-        })
-    }
-
-    fn store(&mut self, command: u16, mut body: &[u8]) -> Result<(), DownloadFailure> {
-        const INCOMPLETE: DownloadFailure = DownloadFailure::Incomplete;
-        if command == CopyCommand::Summary as u16 {
-            skip(&mut body, 8).ok_or(INCOMPLETE)?;
-            self.total = body.try_get_u64().map_err(|_| INCOMPLETE)?;
-        } else if command == CopyCommand::Item as u16 {
-            self.create(Item::parse(body).ok_or(INCOMPLETE)?)?;
-        } else if command == CopyCommand::Data as u16 {
-            let length = body.try_get_u32().map_err(|_| INCOMPLETE)? as usize;
-            self.write(body.get(..length).ok_or(INCOMPLETE)?)?;
-        } else if command == CopyCommand::CompressedData as u16 {
-            skip(&mut body, 2).ok_or(INCOMPLETE)?;
-            let expanded = body.try_get_u32().map_err(|_| INCOMPLETE)?;
-            let length = body.try_get_u32().map_err(|_| INCOMPLETE)? as usize;
-            let data = body.get(..length).ok_or(INCOMPLETE)?;
-            let data = self.expand(data, expanded).ok_or(INCOMPLETE)?;
-            self.write(&data)?;
-        }
-        Ok(())
-    }
-
-    fn expand(&mut self, compressed: &[u8], expanded: u32) -> Option<Vec<u8>> {
-        if expanded > MAX_EXPANDED_CHUNK {
-            return None;
-        }
-        let expanded = expanded as usize;
-        let mut data = Vec::with_capacity(expanded);
-        self.inflater
-            .decompress_vec(compressed, &mut data, FlushDecompress::Sync)
-            .ok()?;
-        (data.len() == expanded).then_some(data)
-    }
-
-    fn create(&mut self, item: Item) -> Result<(), DownloadFailure> {
-        self.close()?;
-        if item.level >= self.parents.len() {
-            return Err(DownloadFailure::Incomplete);
-        }
-        self.parents.truncate(item.level + 1);
-        let path = self.parents[item.level].join(&item.name);
-        match item.kind {
-            // A link could point at files outside this copy.
-            ItemKind::Other => {
-                self.complete = false;
-                return Ok(());
-            }
-            ItemKind::Folder => {
-                fs::create_dir(&path).map_err(|_| DownloadFailure::Storage)?;
-                self.parents.push(path.clone());
-            }
-            ItemKind::File => {
-                // Never write through an entry that already exists.
-                let file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                    .map_err(|_| DownloadFailure::Storage)?;
-                self.open = Some(OpenFile {
-                    file,
-                    modified: item.modified,
-                    data_left: item.data_bytes,
-                    resource_left: item.resource_bytes,
-                });
-            }
-        }
-        if item.level == 0 && self.top.is_none() {
-            self.top = Some(path);
-        }
-        Ok(())
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> Result<(), DownloadFailure> {
-        let open = self.open.as_mut().ok_or(DownloadFailure::Incomplete)?;
-        let length = bytes.len() as u64;
-        let data = usize::try_from(open.data_left.min(length)).unwrap_or(bytes.len());
-        open.file
-            .write_all(&bytes[..data])
-            .map_err(|_| DownloadFailure::Storage)?;
-        open.data_left -= data as u64;
-        // A resource fork follows the data. This device has no place for it.
-        let resource = length - data as u64;
-        open.resource_left = open
-            .resource_left
-            .checked_sub(resource)
-            .ok_or(DownloadFailure::Incomplete)?;
-        self.received += length;
-        Ok(())
-    }
-
-    fn close(&mut self) -> Result<(), DownloadFailure> {
-        let Some(open) = self.open.take() else {
-            return Ok(());
-        };
-        if open.data_left > 0 {
-            return Err(DownloadFailure::Incomplete);
-        }
-        if let Some(modified) = open.modified {
-            // A lost date does not make the copy unusable.
-            let _ = open.file.set_modified(modified);
-        }
-        Ok(())
-    }
-
-    fn finish(&mut self, mut body: &[u8]) -> Event {
-        // The Mac writes this status in its own byte order.
-        let refused = body.try_get_u32_le().is_ok_and(|status| status != 0);
-        let result = match (self.close(), self.top.take()) {
-            _ if refused => Err(DownloadFailure::Refused),
-            (Err(failure), _) => Err(failure),
-            (Ok(()), None) => Err(DownloadFailure::Refused),
-            (Ok(()), Some(path)) => Ok(Downloaded {
-                path,
-                complete: self.complete,
-            }),
-        };
-        Event::Downloaded {
-            id: self.id,
-            result,
-        }
-    }
+fn to_mac_date(date: SystemTime) -> u64 {
+    let since = date.duration_since(UNIX_EPOCH).unwrap_or_default();
+    (since.as_secs() + SECONDS_TO_UNIX) << 16
 }
 
 enum Order {
@@ -372,77 +285,105 @@ enum Order {
     Cancel { id: u32 },
 }
 
-/// Copies the user asked for or cancelled. The writer notes each before it
-/// tells the Mac, so the reader knows a copy before its first record arrives.
-#[derive(Default)]
-pub(crate) struct DownloadOrders(Mutex<Vec<Order>>);
+/// An upload that the Mac has not confirmed completely. Its items use
+/// consecutive IDs.
+struct UploadHandle {
+    first: u32,
+    count: u32,
+    cancel: CancellationToken,
+    stored: mpsc::Sender<(u32, i16)>,
+}
 
-impl DownloadOrders {
-    pub(crate) fn start(&self, id: u32, folder: PathBuf) -> Result<(), Error> {
-        self.push(Order::Start { id, folder })
+impl UploadHandle {
+    fn includes(&self, id: u32) -> bool {
+        id.checked_sub(self.first)
+            .is_some_and(|offset| offset < self.count)
+    }
+}
+
+/// Copies in both directions, shared by the reader and the writer. The writer
+/// notes a download before it tells the Mac, so the reader knows the copy before
+/// its first record arrives.
+pub(crate) struct FileTransfers {
+    events: mpsc::Sender<Event>,
+    orders: Mutex<Vec<Order>>,
+    uploads: Mutex<Vec<UploadHandle>>,
+}
+
+impl FileTransfers {
+    pub(crate) fn new(events: mpsc::Sender<Event>) -> Self {
+        Self {
+            events,
+            orders: Mutex::default(),
+            uploads: Mutex::default(),
+        }
     }
 
-    pub(crate) fn cancel(&self, id: u32) -> Result<(), Error> {
-        self.push(Order::Cancel { id })
+    pub(crate) fn start_download(&self, id: u32, folder: PathBuf) -> Result<(), Error> {
+        self.order(Order::Start { id, folder })
     }
 
-    fn push(&self, order: Order) -> Result<(), Error> {
-        self.0.lock().map_err(|_| Error::Worker)?.push(order);
+    pub(crate) fn cancel_download(&self, id: u32) -> Result<(), Error> {
+        self.order(Order::Cancel { id })
+    }
+
+    /// The upload stops its records on the Mac after the last one it sent.
+    pub(crate) fn cancel_upload(&self, id: u32) -> Result<(), Error> {
+        let uploads = self.uploads.lock().map_err(|_| Error::Worker)?;
+        for upload in uploads.iter().filter(|upload| upload.first == id) {
+            upload.cancel.cancel();
+        }
         Ok(())
     }
-}
 
-/// The reader's side of all copies in progress.
-pub(crate) struct Downloads {
-    orders: Arc<DownloadOrders>,
-    active: HashMap<u32, Download>,
-}
-
-impl Downloads {
-    pub(crate) fn new(orders: Arc<DownloadOrders>) -> Self {
-        Self {
-            orders,
-            active: HashMap::new(),
-        }
+    fn order(&self, order: Order) -> Result<(), Error> {
+        self.orders.lock().map_err(|_| Error::Worker)?.push(order);
+        Ok(())
     }
 
-    /// Stores one message from the Mac. Records of unknown and cancelled
-    /// copies are ignored.
-    pub(crate) async fn receive(&mut self, payload: Vec<u8>) -> Result<Option<Event>, Error> {
-        let orders = std::mem::take(&mut *self.orders.0.lock().map_err(|_| Error::Worker)?);
-        for order in orders {
-            match order {
-                Order::Start { id, folder } => {
-                    self.active.insert(id, Download::new(id, folder));
-                }
-                Order::Cancel { id } => {
-                    self.active.remove(&id);
-                }
-            }
+    fn take_orders(&self) -> Result<Vec<Order>, Error> {
+        let mut orders = self.orders.lock().map_err(|_| Error::Worker)?;
+        Ok(std::mem::take(&mut *orders))
+    }
+
+    /// Passes the Mac's confirmation of an uploaded item on. Returns whether
+    /// the record belongs to an upload.
+    fn stored(&self, id: u32, command: u16, mut body: &[u8]) -> Result<bool, Error> {
+        let uploads = self.uploads.lock().map_err(|_| Error::Worker)?;
+        let Some(upload) = uploads.iter().find(|upload| upload.includes(id)) else {
+            return Ok(false);
+        };
+        if command == CopyCommand::Stored as u16
+            && let Ok(status) = body.try_get_i16()
+        {
+            // The channel holds one confirmation for every item.
+            let _ = upload.stored.try_send((id, status));
         }
-        let mut fields = &payload[..];
-        let (Ok(VERSION), Ok(command), Ok(id)) = (
-            fields.try_get_u16(),
-            fields.try_get_u16(),
-            fields.try_get_u32(),
-        ) else {
-            return Ok(None);
-        };
-        let Some(mut download) = self.active.remove(&id) else {
-            return Ok(None);
-        };
-        let start = payload.len() - fields.len();
-        let (download, event) = tokio::task::spawn_blocking(move || {
-            let event = download.receive(command, &payload[start..]);
-            (download, event)
-        })
+        Ok(true)
+    }
+}
+
+/// One record from the Mac, for a copy in either direction.
+pub(crate) async fn receive(
+    files: &FileTransfers,
+    downloads: &mut Downloads,
+    mut payload: Vec<u8>,
+) -> Result<Option<Event>, Error> {
+    let mut fields = &payload[..];
+    let (Ok(VERSION), Ok(command), Ok(id)) = (
+        fields.try_get_u16(),
+        fields.try_get_u16(),
+        fields.try_get_u32(),
+    ) else {
+        return Ok(None);
+    };
+    if files.stored(id, command, fields)? {
+        return Ok(None);
+    }
+    let start = payload.len() - fields.len();
+    downloads
+        .receive(id, command, payload.split_off(start))
         .await
-        .map_err(|_| Error::Worker)?;
-        if !matches!(event, Some(Event::Downloaded { .. })) {
-            self.active.insert(id, download);
-        }
-        Ok(event)
-    }
 }
 
 #[cfg(test)]

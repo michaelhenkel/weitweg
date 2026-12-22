@@ -79,6 +79,7 @@ Connecting opens the desktop edge to edge. Tap with two fingers or swipe inward 
 | Scroll the Mac | Swipe with two fingers at any zoom. A one-finger swipe also scrolls when the desktop is at its fitted size. |
 | Move a Mac window or drag an item | Touch and hold the title bar or item until the haptic, then drag and lift to drop. |
 | Copy a file from the Mac | Drag it to **Drop to save on this device** at the top of the screen. |
+| Send a file to the Mac | Choose **Send files** or **Send photos** in the menu, then tap a folder or the desktop. |
 | Right-click | Hold still, then lift. |
 | Zoom and pan | Pinch to zoom. Drag one finger to pan a pinched desktop or to see behind the keyboard. Moving both fingers together during the pinch also moves the enlarged view. |
 
@@ -165,7 +166,11 @@ contact before it could send the close, the Mac can still report High
 Performance as busy. Weitweg retries without disconnecting another viewer.
 Only the Mac can grant a new stream. See [High Performance recovery](high-performance-recovery.md) for the protocol details and test results.
 
-## Files from the Mac
+## Files between the Mac and this device
+
+Both directions use the Mac's own Screen Sharing. Nothing is installed on the Mac.
+
+### From the Mac
 
 Drag one or more files or folders on the Mac. **Drop to save on this device**
 appears at the top of the screen while you hold them. In trackpad mode, move the
@@ -175,7 +180,19 @@ pictures dragged out of a document have no file, so the area does not appear.
 A bar shows the progress and a **Cancel** button. Then choose where the files go,
 such as **Save to Files**. Weitweg keeps no copy after you close that sheet. Folders
 arrive without the symbolic links inside them. Copying stops if the connection
-ends. Weitweg cannot send files to the Mac.
+ends.
+
+### To the Mac
+
+1. On the Mac, open the folder that should receive the files, or show the desktop.
+2. Swipe in from the upper right edge. Choose **Send files** or **Send photos**.
+3. Pick one or more items. Files in iCloud are downloaded first.
+4. Tap the place on the Mac. In trackpad mode, move the pointer there and tap.
+
+A drag from another app beside Weitweg works too. Drop the files on the Mac's
+desktop or on a Finder folder. If a file of that name exists, the Mac decides what
+happens to the new one. Typing and pointing go ahead of the files. **Sent to the
+Mac** appears after the Mac has confirmed every item.
 
 ## Shared clipboard
 

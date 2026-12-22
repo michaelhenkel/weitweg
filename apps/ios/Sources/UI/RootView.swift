@@ -328,28 +328,9 @@ private struct SessionView: View {
     }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: session.controlsVisible)
     .overlay(alignment: .top) {
-      if interactive, session.files.transfer != nil || !session.files.draggedPaths.isEmpty {
-        FileDropView(files: session.files, cancel: session.cancelDownloads).padding(8)
-      }
+      if interactive { FileTransferView(session: session) }
     }
-    .sheet(
-      item: Binding(
-        get: { session.files.arrival }, set: { if $0 == nil { session.files.removeArrival() } })
-    ) { arrival in
-      FileShareSheet(files: arrival.files, finished: session.files.removeArrival)
-        .presentationDetents([.medium, .large])
-    }
-    .alert(
-      "Copy from the Mac",
-      isPresented: Binding(
-        get: { session.files.problem != nil && session.files.arrival == nil },
-        set: { if !$0 { session.files.problem = nil } }
-      )
-    ) {
-      Button("OK", role: .cancel) { session.files.problem = nil }
-    } message: {
-      Text(session.files.problem ?? "")
-    }
+    .modifier(FileTransferSheets(session: session))
     .alert(
       "Trust this computer?",
       isPresented: Binding(

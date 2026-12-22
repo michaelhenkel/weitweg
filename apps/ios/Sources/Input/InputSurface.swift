@@ -56,7 +56,7 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       set { super.accessibilityValue = newValue }
     }
   #endif
-  private var target: RemotePointerTarget? {
+  var target: RemotePointerTarget? {
     guard let session, let renderer else { return nil }
     return RemotePointerTarget(
       session: session, viewport: renderer.inputViewport, relative: relative)

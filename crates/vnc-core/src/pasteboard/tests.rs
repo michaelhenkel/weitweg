@@ -149,7 +149,7 @@ async fn a_change_fetches_flavors_then_text_and_skips_oversized_data() -> Result
         virtual_display: false,
         auto_updates: true,
         pasteboard: true,
-        downloads: None,
+        files: None,
         finishing: tokio_util::sync::CancellationToken::new(),
     };
     let result = read_loop(

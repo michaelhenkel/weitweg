@@ -62,6 +62,8 @@ const X509_NONE: u32 = 260;
 const X509_VNC: u32 = 261;
 const X509_PLAIN: u32 = 262;
 
+const SEND_BUFFER_BYTES: usize = 64 * 1024;
+
 /// Screen Sharing derives its UDP destination from the TCP peer. macOS can
 /// lose the interface scope of a link-local IPv6 peer when restarting media.
 async fn media_tcp(addresses: impl Iterator<Item = SocketAddr>) -> io::Result<TcpStream> {
@@ -98,6 +100,9 @@ async fn handshake(config: &Config) -> Result<Transport, Error> {
         TcpStream::connect(endpoint).await?
     };
     tcp.set_nodelay(true)?;
+    // Input waits behind everything the system has queued. Keep that short
+    // while files are on their way to the Mac.
+    socket2::SockRef::from(&tcp).set_send_buffer_size(SEND_BUFFER_BYTES)?;
     socket2::SockRef::from(&tcp).set_tcp_keepalive(
         &socket2::TcpKeepalive::new()
             .with_time(Duration::from_secs(15))

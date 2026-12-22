@@ -74,6 +74,9 @@ final class CanvasContainer: UIView {
   private let input = InputSurface()
   private let trackpad = InputSurface()
   private let banner = InputModeBanner()
+  private lazy var fileDrop = FileDropTarget(session: session) { [weak self] in
+    self?.input.target
+  }
   private let keyboard = DesktopKeyboard()
   private lazy var arrows = KeyboardArrows(session: session) { [weak self] symbol in
     self?.typed()
@@ -140,6 +143,7 @@ final class CanvasContainer: UIView {
     input.accessibilityValue = configuration.desktopDescription
     input.session = session
     trackpad.session = session
+    input.addInteraction(UIDropInteraction(delegate: fileDrop))
     input.visibleArea = { [weak self] in
       guard let self else { return .zero }
       return CGRect(

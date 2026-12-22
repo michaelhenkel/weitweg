@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     config::Config,
     error::Error,
+    files::FileTransfers,
     model::{Command, ConnectionState, DisplayMode, Event},
     protocol::{self, WriteCommand},
     transport,
@@ -146,6 +147,24 @@ impl Session {
             Command::ResizeRetina { logical_size } => {
                 logical_size.retina_pixels()?;
             }
+            Command::BeginFileDrag { items, .. }
+                if items.is_empty()
+                    || items.len() > crate::files::MAX_ITEMS
+                    || !items.iter().all(crate::files::is_valid) =>
+            {
+                return Err(Error::InvalidCommand);
+            }
+            Command::Upload {
+                id,
+                sources,
+                folder,
+            } if sources.is_empty()
+                || sources.len() > crate::files::MAX_ITEMS
+                || id.checked_add(sources.len() as u32).is_none()
+                || !folder.starts_with('/') =>
+            {
+                return Err(Error::InvalidCommand);
+            }
             _ => {}
         }
         if self.commands.is_closed() || self.cancellation.is_cancelled() {
@@ -229,7 +248,9 @@ async fn run(
             let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
             let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
             let pasteboard = apple.is_some_and(|viewer| viewer.capabilities.pasteboard);
-            let downloads = apple.and_then(|viewer| viewer.downloads.clone());
+            let files = apple
+                .is_some_and(|viewer| viewer.capabilities.copies_files)
+                .then(|| Arc::new(FileTransfers::new(events.clone())));
             let requested = initial_desktop.filter(|mode| {
                 virtual_display
                     && media_peer.is_some()
@@ -285,9 +306,12 @@ async fn run(
                 virtual_display,
                 auto_updates,
                 pasteboard,
-                downloads,
+                files: files.clone(),
                 finishing: CancellationToken::new(),
             };
+            if let Some(apple) = &mut connection.apple {
+                apple.files = files;
+            }
             let connected_at = tokio::time::Instant::now();
             let read = protocol::read_loop(
                 reader,

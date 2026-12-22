@@ -243,6 +243,24 @@ pub enum DownloadFailure {
     Incomplete,
 }
 
+type UploadFailure = model::UploadFailure;
+#[uniffi::remote(Enum)]
+pub enum UploadFailure {
+    Refused,
+    DiskFull,
+    NotPermitted,
+    Unreadable,
+    Unconfirmed,
+    Cancelled,
+}
+
+type DraggedItem = model::DraggedItem;
+#[uniffi::remote(Record)]
+pub struct DraggedItem {
+    pub name: String,
+    pub is_folder: bool,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Event {
     DesktopGeometry {
@@ -299,6 +317,21 @@ pub enum Event {
     DownloadFailed {
         id: u32,
         failure: DownloadFailure,
+    },
+    /// A drag from this device ended in this folder of the Mac.
+    FilesDropped {
+        id: u32,
+        folder: String,
+    },
+    UploadProgress {
+        id: u32,
+        sent_bytes: u64,
+        total_bytes: u64,
+    },
+    /// The Mac has stored every item, or the upload is over.
+    Uploaded {
+        id: u32,
+        failure: Option<UploadFailure>,
     },
     Bell,
     ResizeRejected,
@@ -373,6 +406,25 @@ pub enum Command {
         folder: String,
     },
     CancelDownload {
+        id: u32,
+    },
+    /// Starts a drag on the Mac at its pointer. Hold the primary button before
+    /// and until the drop.
+    BeginFileDrag {
+        id: u32,
+        items: Vec<DraggedItem>,
+    },
+    CancelFileDrag {
+        id: u32,
+    },
+    /// Copies files and folders into a folder of the Mac. The items use
+    /// consecutive IDs from `id` on, which the caller has not used before.
+    Upload {
+        id: u32,
+        sources: Vec<String>,
+        folder: String,
+    },
+    CancelUpload {
         id: u32,
     },
 }
@@ -525,6 +577,18 @@ impl Connection {
                 folder: folder.into(),
             },
             Command::CancelDownload { id } => model::Command::CancelDownload { id },
+            Command::BeginFileDrag { id, items } => model::Command::BeginFileDrag { id, items },
+            Command::CancelFileDrag { id } => model::Command::CancelFileDrag { id },
+            Command::Upload {
+                id,
+                sources,
+                folder,
+            } => model::Command::Upload {
+                id,
+                sources: sources.into_iter().map(Into::into).collect(),
+                folder,
+            },
+            Command::CancelUpload { id } => model::Command::CancelUpload { id },
         };
         self.session.send(command).map_err(Into::into)
     }
@@ -647,6 +711,13 @@ impl Connection {
                 },
                 Err(failure) => Event::DownloadFailed { id, failure },
             },
+            model::Event::FilesDropped { id, folder } => Event::FilesDropped { id, folder },
+            model::Event::UploadProgress { id, sent, total } => Event::UploadProgress {
+                id,
+                sent_bytes: sent,
+                total_bytes: total,
+            },
+            model::Event::Uploaded { id, failure } => Event::Uploaded { id, failure },
             model::Event::Bell => Event::Bell,
             model::Event::ResizeRejected => Event::ResizeRejected,
             model::Event::Failed(error) => Event::Failed {

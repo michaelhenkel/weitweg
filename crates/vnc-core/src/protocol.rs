@@ -37,7 +37,7 @@ pub(crate) struct Viewer {
     pub virtual_display: bool,
     pub auto_updates: bool,
     pub pasteboard: bool,
-    pub downloads: Option<std::sync::Arc<crate::files::DownloadOrders>>,
+    pub files: Option<std::sync::Arc<crate::files::FileTransfers>>,
     pub finishing: tokio_util::sync::CancellationToken,
 }
 
@@ -46,6 +46,8 @@ pub(crate) enum WriteCommand {
     Close(tokio::sync::oneshot::Sender<()>),
     Media(zeroize::Zeroizing<Vec<u8>>),
     Pasteboard(crate::pasteboard::Records),
+    /// One record of an upload.
+    File(Vec<u8>),
     Subscribe(Size),
     Request {
         size: Size,

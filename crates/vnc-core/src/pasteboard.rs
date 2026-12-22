@@ -90,30 +90,55 @@ pub(crate) fn replace(text: &str) -> Result<Records, Error> {
         return Err(Error::Limit);
     }
     let mut archive = Vec::with_capacity(text.len() + 64);
-    let mut word = |value: usize, data: &[u8]| -> Result<(), Error> {
-        let value = u32::try_from(value).map_err(|_| Error::Limit)?;
-        archive.extend_from_slice(&value.to_be_bytes());
-        archive.extend_from_slice(data);
+    pack(&mut archive, UTF8_TEXT, &[], text.as_bytes())?;
+    let message = message(AppleCommand::SendPasteboard.id(), 0, &archive)?;
+    Ok(vec![monitor(false), message, monitor(true)])
+}
+
+/// Adds an item with one flavor to an archive. Aliases repeat its type in
+/// older notations.
+pub(crate) fn pack(
+    archive: &mut Vec<u8>,
+    flavor: &[u8],
+    aliases: &[(&[u8], &[u8])],
+    data: &[u8],
+) -> Result<(), Error> {
+    const FLAVORS: u32 = 1;
+    const FLAGS: u32 = 0;
+    let blob = |archive: &mut Vec<u8>, data: &[u8]| -> Result<(), Error> {
+        archive.put_u32(length(data)?);
+        archive.put_slice(data);
         Ok(())
     };
-    word(1, &[])?;
-    word(UTF8_TEXT.len(), UTF8_TEXT)?;
-    // A reserved word, then the number of aliases.
-    word(0, &[])?;
-    word(0, &[])?;
-    word(text.len(), text.as_bytes())?;
+    archive.put_u32(FLAVORS);
+    blob(archive, flavor)?;
+    archive.put_u32(FLAGS);
+    archive.put_u32(u32::try_from(aliases.len()).map_err(|_| Error::Limit)?);
+    for (notation, name) in aliases {
+        blob(archive, notation)?;
+        blob(archive, name)?;
+    }
+    blob(archive, data)
+}
+
+/// A complete message with a compressed archive.
+pub(crate) fn message(kind: u8, id: u32, archive: &[u8]) -> Result<Vec<u8>, Error> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&archive)?;
+    encoder.write_all(archive)?;
     let compressed = encoder.finish()?;
-    let length = |bytes: usize| u32::try_from(bytes).map_err(|_| Error::Limit);
     let header = ArchiveHeader {
-        expanded_bytes: length(archive.len())?,
-        compressed_bytes: length(compressed.len())?,
-        ..ArchiveHeader::default()
+        names_only: false,
+        id,
+        expanded_bytes: length(archive)?,
+        compressed_bytes: length(&compressed)?,
     };
-    let mut message = header.encode(AppleCommand::SendPasteboard.id());
+    let mut message = header.encode(kind);
     message.extend_from_slice(&compressed);
-    Ok(vec![monitor(false), message, monitor(true)])
+    Ok(message)
+}
+
+fn length(data: &[u8]) -> Result<u32, Error> {
+    u32::try_from(data.len()).map_err(|_| Error::Limit)
 }
 
 /// A pasteboard message from the Mac.

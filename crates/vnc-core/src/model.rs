@@ -133,6 +133,27 @@ pub enum DownloadFailure {
     Incomplete,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadFailure {
+    /// The Mac could not store an item.
+    Refused,
+    DiskFull,
+    /// The Mac's user may not write to the folder.
+    NotPermitted,
+    /// This device could not read an item.
+    Unreadable,
+    /// The Mac did not confirm every item in time.
+    Unconfirmed,
+    Cancelled,
+}
+
+/// An item of a drag that starts on this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraggedItem {
+    pub name: String,
+    pub is_folder: bool,
+}
+
 pub enum Event {
     DesktopGeometry {
         size: Size,
@@ -172,6 +193,21 @@ pub enum Event {
     Downloaded {
         id: u32,
         result: Result<Downloaded, DownloadFailure>,
+    },
+    /// A drag from this device ended in this folder of the Mac.
+    FilesDropped {
+        id: u32,
+        folder: String,
+    },
+    UploadProgress {
+        id: u32,
+        sent: u64,
+        total: u64,
+    },
+    /// The Mac has stored every item, or the upload is over.
+    Uploaded {
+        id: u32,
+        failure: Option<UploadFailure>,
     },
     Bell,
     ResizeRejected,
@@ -260,6 +296,25 @@ pub enum Command {
         folder: std::path::PathBuf,
     },
     CancelDownload {
+        id: u32,
+    },
+    /// Starts a drag on the Mac at its pointer. Hold the primary button before
+    /// and until the drop.
+    BeginFileDrag {
+        id: u32,
+        items: Vec<DraggedItem>,
+    },
+    CancelFileDrag {
+        id: u32,
+    },
+    /// Copies files and folders into a folder of the Mac. The items use
+    /// consecutive IDs from `id` on, which the caller has not used before.
+    Upload {
+        id: u32,
+        sources: Vec<std::path::PathBuf>,
+        folder: String,
+    },
+    CancelUpload {
         id: u32,
     },
 }

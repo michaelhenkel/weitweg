@@ -18,18 +18,28 @@ struct RemotePointerTarget {
     return (UInt16(target.x.rounded()), UInt16(target.y.rounded()))
   }
 
-  func move(_ point: CGPoint, buttons: PointerButtons) {
+  /// Carries a file drag from this device. Other input waits until its drop.
+  func hold(_ point: CGPoint, pressed: Bool) {
     guard let target = serverPoint(point) else { return }
+    session.send(.pointer(x: target.x, y: target.y, buttons: pressed ? .primaryOnly : .released))
+  }
+
+  func move(_ point: CGPoint, buttons: PointerButtons) {
+    guard !session.uploads.holdsPointer, let target = serverPoint(point) else { return }
     session.send(.pointer(x: target.x, y: target.y, buttons: buttons))
   }
 
   func click(_ point: CGPoint, button: PointerButton) {
-    guard let target = serverPoint(point) else { return }
+    if session.uploads.phase == .placing, button == .primary {
+      session.uploads.place(at: point, move: hold)
+      return
+    }
+    guard !session.uploads.holdsPointer, let target = serverPoint(point) else { return }
     session.click(x: target.x, y: target.y, button: button)
   }
 
   func scroll(dx: Int16, dy: Int16, phase: ScrollPhase) {
-    guard let target = serverPoint(position) else { return }
+    guard !session.uploads.holdsPointer, let target = serverPoint(position) else { return }
     session.send(.scroll(x: target.x, y: target.y, deltaX: dx, deltaY: dy, phase: phase))
   }
 }

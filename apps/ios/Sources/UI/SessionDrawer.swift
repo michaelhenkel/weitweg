@@ -240,7 +240,23 @@ struct SessionDrawer: View {
       destination(.shortcuts, symbol: "command")
       destination(.gestures, symbol: "hand.draw")
     }
+    if session.profile?.security == .apple {
+      Section {
+        send("Send files", symbol: "doc.badge.arrow.up", from: .files)
+        send("Send photos", symbol: "photo.on.rectangle", from: .photos)
+      }
+      .disabled(session.uploads.phase != .idle && session.uploads.phase != .finished)
+    }
     if let notice = session.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+  }
+
+  private func send(_ title: LocalizedStringKey, symbol: String, from picker: FileUploads.Picker)
+    -> some View
+  {
+    Button(title, systemImage: symbol) {
+      session.controlsVisible = false
+      session.uploads.picker = picker
+    }.foregroundStyle(.primary)
   }
 
   @ViewBuilder private func inputChoices(_ mode: LaptopInputMode) -> some View {

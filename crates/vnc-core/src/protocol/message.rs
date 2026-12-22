@@ -36,6 +36,8 @@ pub(crate) enum ServerMessage {
     /// Accepting it in ViewerInfo enables server-originated control traffic even
     /// on a motionless desktop. See iShareScreen, apple_vnc_rfc.md §8.2.1.
     Status = 20,
+    /// The folder in which a drag from this viewer ended.
+    DropFolder = 30,
     Pasteboard = 31,
     /// The Mac sends this when a drag starts and ends, whether or not ViewerInfo
     /// accepts it. See rootshell-vnc, AppleFileTransferProtocol.swift.
@@ -44,11 +46,12 @@ pub(crate) enum ServerMessage {
 }
 
 impl ServerMessage {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::FramebufferUpdate,
         Self::Bell,
         Self::CutText,
         Self::Status,
+        Self::DropFolder,
         Self::Pasteboard,
         Self::Drag,
         Self::FileCopy,
@@ -124,6 +127,28 @@ impl ArchiveHeader {
         data.put_u32(self.expanded_bytes);
         data.put_u32(self.compressed_bytes);
         data
+    }
+}
+
+/// The header of the Mac's answer to a drop. The folder's path follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DropFolderHeader {
+    /// The ID of the drag.
+    pub(crate) id: u32,
+    pub(crate) path_bytes: u32,
+}
+
+impl DropFolderHeader {
+    /// Bytes after the message type.
+    pub(crate) const BYTES: usize = 11;
+    pub(crate) const MAX_PATH_BYTES: u32 = 64 * 1024;
+
+    pub(crate) fn parse(header: &[u8; Self::BYTES]) -> Self {
+        let mut fields = &header[3..];
+        Self {
+            id: fields.get_u32(),
+            path_bytes: fields.get_u32(),
+        }
     }
 }
 

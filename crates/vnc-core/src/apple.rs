@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 use crate::{
     config::Config,
     error::Error,
-    files::DownloadOrders,
+    files::FileTransfers,
     model::{POINTS_PER_WHEEL_TICK, ScrollPhase, Size},
     protocol::{self, Encoding},
     transport::Transport,
@@ -62,6 +62,8 @@ pub(crate) enum AppleCommand {
     ConfigureDisplay = 29,
     /// Carries pasteboard contents in either direction.
     SendPasteboard = 31,
+    /// Starts a drag with files of this device, or ends it without a drop.
+    DragFiles = 32,
     /// Describes the viewer and the server messages it accepts.
     ViewerInfo = 33,
     /// Copies files in either direction, one record per message.
@@ -191,8 +193,8 @@ impl<'a> ServerCapabilities<'a> {
 pub(crate) struct AppleSession {
     pub(crate) input: InputCipher,
     pub(crate) capabilities: AppleCapabilities,
-    /// Present when the Mac can copy files.
-    pub(crate) downloads: Option<Arc<DownloadOrders>>,
+    /// The session installs this for a Mac that can copy files.
+    pub(crate) files: Option<Arc<FileTransfers>>,
 }
 
 pub(crate) struct InputCipher {
@@ -208,6 +210,7 @@ pub(crate) struct AppleCapabilities {
     pub(crate) media_peer: Option<std::net::SocketAddr>,
     pub(crate) absolute_control: bool,
     pub(crate) pasteboard: bool,
+    pub(crate) copies_files: bool,
 }
 
 /// Command 23. Each group of deltas holds the x, y and z axes. A finger never
@@ -453,9 +456,9 @@ pub(crate) async fn connect(mut stream: TcpStream, config: &Config) -> Result<Tr
             // Every macOS release with High Performance accepts these commands.
             pasteboard: config.high_performance
                 || capabilities.supports(AppleCommand::MonitorPasteboard),
+            copies_files: config.high_performance || capabilities.supports(AppleCommand::CopyFiles),
         },
-        downloads: (config.high_performance || capabilities.supports(AppleCommand::CopyFiles))
-            .then(Arc::default),
+        files: None,
     };
     let codec = RecordCodec::new(&stream_key, &iv);
     let framed = Framed::new(stream, codec);

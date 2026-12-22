@@ -44,18 +44,22 @@ final class FileDownloads {
   var problem: String?
   /// Where files can be dropped, in window coordinates.
   @ObservationIgnored var saveArea = CGRect.null
-  @ObservationIgnored private var lastID: UInt32 = 0
+  @ObservationIgnored private let ids: TransferIDs
   @ObservationIgnored private let root: URL
 
-  init(root: URL = FileDownloads.temporaryRoot) { self.root = root }
+  init(ids: TransferIDs, root: URL = FileDownloads.temporaryRoot) {
+    self.ids = ids
+    self.root = root
+  }
 
-  static let temporaryRoot = FileManager.default.temporaryDirectory
+  nonisolated static let temporaryRoot = FileManager.default.temporaryDirectory
     .appending(path: "Downloads", directoryHint: .isDirectory)
 
   /// The app can be closed before the user has chosen a place.
   static func removeLeftovers() {
-    Task.detached(priority: .utility) { [temporaryRoot] in
-      try? FileManager.default.removeItem(at: temporaryRoot)
+    let folders = [temporaryRoot, FileUploads.temporaryRoot]
+    Task.detached(priority: .utility) {
+      for folder in folders { try? FileManager.default.removeItem(at: folder) }
     }
   }
 
@@ -88,13 +92,13 @@ final class FileDownloads {
     var open: Set<UInt32> = []
     do {
       for path in paths {
-        lastID = lastID == .max ? 1 : lastID + 1
+        let id = ids.reserve(1)
         // Items from different folders can have the same name.
-        let place = folder.appending(path: String(lastID), directoryHint: .isDirectory)
+        let place = folder.appending(path: String(id), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-        open.insert(lastID)
+        open.insert(id)
         commands.append(
-          .download(id: lastID, path: path, folder: place.path(percentEncoded: false)))
+          .download(id: id, path: path, folder: place.path(percentEncoded: false)))
       }
     } catch {
       remove(folder)
@@ -115,7 +119,7 @@ final class FileDownloads {
     if let progress = transfer?.progress[id] {
       transfer?.progress[id]?.received = progress.total
     }
-    transfer?.files.append(URL(filePath: path))
+    transfer?.files.append(URL(filePath: path, directoryHint: .checkFileSystem))
     if !complete { transfer?.complete = false }
     finishIfDone()
   }

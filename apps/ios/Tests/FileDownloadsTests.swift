@@ -9,7 +9,7 @@ final class FileDownloadsTests: XCTestCase {
 
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    files = FileDownloads(root: root)
+    files = FileDownloads(ids: TransferIDs(), root: root)
     files.saveArea = CGRect(x: 100, y: 10, width: 200, height: 60)
   }
 

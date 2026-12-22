@@ -1,5 +1,30 @@
 # Weitweg engineering review
 
+## Send files and photos to the Mac
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `crates/vnc-core/src/files.rs`, `files/download.rs` (split), `files/upload.rs` (new) | 1, 3, 4, 5, 6 | Start and cancel a drag with file names. Send files in 16 KB records from a task that reads on a blocking worker. Skip links. Bound items, entries and depth. Wait 60 seconds for the Mac's confirmation of each item. Stop its records after a failure or cancellation. |
+| `protocol/writer.rs`, `transport.rs` | 3, 6 | Write an upload record only when no input waits. Limit the socket's send buffer to 64 KB so that input is not queued behind file data. |
+| `protocol/reader.rs`, `protocol/message.rs`, `apple.rs`, `pasteboard.rs`, `session.rs`, `model.rs` | 1, 6, 13 | Read the folder of a drop. Share the archive writer with the pasteboard. Install file copies per connection. |
+| `crates/vnc-ffi/src/lib.rs` | 13 | Bridge the commands, events and failures. |
+| `apps/ios/Sources/Session/FileUploads.swift` (new), `UploadSources.swift` (new), `FileDownloads.swift`, `SessionModel.swift` | 1, 3, 5, 10 | Copy chosen files to a temporary folder off the main actor. Hold the Mac's button only for the drag and block other pointer input meanwhile. Never pass an old drag to a new connection. |
+| `Input/FileDropTarget.swift` (new), `RemotePointerTarget.swift`, `InputSurface.swift`, `DesktopCanvas.swift` | 8, 9 | Turn the next click into the drop. Accept files from other apps at the finger. |
+| `UI/FileTransferView.swift` (renamed), `RootView.swift`, `SessionDrawer.swift`, `Localizable.xcstrings` | 8, 9 | Offer the system's file and photo pickers. Show one banner per direction. |
+| `files/tests.rs`, `apple/tests.rs`, `Tests/FileUploadsTests.swift` (new) | 6, 11 | Read an upload with the code that stores downloads. Cover folders, dates, links, a full disk, cancellation, a missing file, an answer before the files are read, a wrong ID and a lost connection. Check that a key overtakes a 2 MB upload. |
+| [Messages](protocol.md), [guide](guide.md), [privacy policy](index.html), `README.md`, `Info.plist` | 5, 12 | Describe both directions. Build 55 keeps the same bundle ID and marketing version. |
+
+The tests found that a folder was announced as a file, which was fixed for both
+directions. The layout of the drag and the drop answer agrees with two other
+clients and with the service of macOS 26.7.3. The workspace check passed
+formatting, strict Swift lint, Clippy and 106 Rust tests with two ignored. The
+audit retained two existing advisories. All 112 unit tests passed in the Duo
+simulator, where the banners and both pickers were also inspected. The signed
+Release archive contains build 55 and passed signature verification. Its file
+list, entitlements and privacy manifest match build 54. The user moved a file
+within the Mac without losing the connection. **No file has been copied to or from
+a live Mac, and drags from other apps have not been tried.**
+
 ## Copy files dragged on the Mac and type every message
 
 Build 53 read past the Mac's drag record. Now a file can be dropped on the phone.

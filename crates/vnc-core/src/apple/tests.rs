@@ -135,7 +135,7 @@ async fn authenticated_viewer(
         let mut info = [0; 66];
         socket.read_exact(&mut info).await?;
         assert_eq!(info, crate::media::ViewerInfo.encode()[..]);
-        assert_eq!(&info[34..39], &[0xb0, 0, 0x08, 0x01, 0xa0]);
+        assert_eq!(&info[34..39], &[0xb0, 0, 0x08, 0x03, 0xa0]);
     }
     let mut encryption = [0; 12];
     socket.read_exact(&mut encryption).await?;
@@ -514,7 +514,7 @@ async fn modifiers_reach_a_mac_as_command_and_option() -> TestResult {
         }
         drop(tx);
         let apple = mac.then(|| AppleSession {
-            downloads: None,
+            files: None,
             input: InputCipher {
                 cipher: None,
                 last_pointer: None,
@@ -575,7 +575,7 @@ async fn first_click_scopes_native_control_to_one_ordered_button_sequence() -> T
         }
         drop(tx);
         let input = AppleSession {
-            downloads: None,
+            files: None,
             input: InputCipher {
                 cipher: None,
                 last_pointer: None,
@@ -636,7 +636,7 @@ async fn trackpad_stroke_claims_motion_and_restores_shared_control() -> TestResu
     }
     drop(tx);
     let apple = AppleSession {
-        downloads: None,
+        files: None,
         input: InputCipher {
             cipher: None,
             last_pointer: None,
@@ -699,7 +699,7 @@ async fn native_capture_requests_a_snapshot_until_every_pixel_arrives() -> TestR
                 auto_updates: false,
                 pasteboard: false,
                 visibility: tokio::sync::watch::channel(true).1,
-                downloads: None,
+                files: None,
                 finishing: tokio_util::sync::CancellationToken::new(),
             },
         )
@@ -759,7 +759,7 @@ async fn advertised_auto_updates_subscribe_once_after_full_pixels() -> TestResul
                 pasteboard: false,
                 virtual_display: false,
                 visibility: tokio::sync::watch::channel(true).1,
-                downloads: None,
+                files: None,
                 finishing: tokio_util::sync::CancellationToken::new(),
             },
         )
@@ -861,11 +861,11 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         auto_updates: false,
         pasteboard: false,
         visibility: tokio::sync::watch::channel(true).1,
-        downloads: None,
+        files: None,
         finishing: tokio_util::sync::CancellationToken::new(),
     };
     let input = AppleSession {
-        downloads: None,
+        files: None,
         input: InputCipher {
             cipher: None,
             last_pointer: None,
@@ -902,5 +902,77 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         }
         Ok::<_,Box<dyn std::error::Error + Send + Sync>>(())
     }).await??;
+    Ok(())
+}
+
+/// Typing must stay quick while a large file is on its way to the Mac.
+#[tokio::test]
+async fn input_overtakes_an_upload() -> TestResult {
+    use tokio::sync::mpsc;
+    let source = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::write(&source, vec![7; 2_000_000])?;
+    let (events, _published) = mpsc::channel(64);
+    let apple = AppleSession {
+        files: Some(Arc::new(FileTransfers::new(events))),
+        input: InputCipher {
+            cipher: None,
+            last_pointer: None,
+        },
+        capabilities: AppleCapabilities::default(),
+    };
+    let (mut mac, viewer) = tokio::io::duplex(64 * 1024);
+    let input = crate::input::InputQueue::default();
+    let finishing = tokio_util::sync::CancellationToken::new();
+    let (_commands, mut receiver) = mpsc::channel(8);
+    let size = crate::model::Size {
+        width: 2,
+        height: 1,
+    };
+    input.push(Command::Upload {
+        id: 1,
+        sources: vec![source.clone()],
+        folder: "/Users/me/Desktop".into(),
+    })?;
+    let write = crate::protocol::write_loop(
+        viewer,
+        &mut receiver,
+        size,
+        message_deadline(Duration::from_secs(5)),
+        Some(apple),
+        &finishing,
+        &input,
+    );
+    let read = async {
+        let mut waited = None;
+        loop {
+            if mac.read_u8().await? == 4 {
+                break;
+            }
+            mac.read_u8().await?;
+            let length = mac.read_u32().await?;
+            let mut record = vec![0; length as usize];
+            mac.read_exact(&mut record).await?;
+            if record[3] == 102 {
+                let records = waited.get_or_insert(0);
+                if *records == 0 {
+                    // Give the upload time to fill every buffer first.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    input.push(Command::Key {
+                        keysym: 0x61,
+                        pressed: true,
+                    })?;
+                }
+                *records += 1;
+            }
+        }
+        // The buffered 64 KB, one record being written and none behind it.
+        assert!(waited.is_some_and(|records| records <= 6), "{waited:?}");
+        TestResult::Ok(())
+    };
+    tokio::select! {
+        result = write => panic!("the writer ended: {result:?}"),
+        result = timeout(Duration::from_secs(5), read) => result??,
+    }
+    std::fs::remove_file(source)?;
     Ok(())
 }

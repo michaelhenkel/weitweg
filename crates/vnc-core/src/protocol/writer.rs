@@ -12,7 +12,7 @@ use super::{MessageDeadline, WriteCommand, message, request};
 use crate::{
     apple::{self, AppleCapabilities, AppleSession, InputCipher},
     error::Error,
-    files::{self, DownloadOrders},
+    files::{self, FileTransfers, Upload},
     input::InputQueue,
     model::{
         Command, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons, ScrollPhase,
@@ -73,7 +73,8 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
     finishing: &CancellationToken,
     input: &InputQueue,
 ) -> Result<(), Error> {
-    let mut client = ClientWriter::new(writer, size, apple, finishing);
+    let (uploads, mut upload_records) = mpsc::channel(1);
+    let mut client = ClientWriter::new(writer, size, apple, finishing, uploads);
     loop {
         let command = tokio::select! {
             biased;
@@ -83,6 +84,7 @@ pub(crate) async fn write_loop<W: AsyncWrite + Unpin>(
             },
             local = input.next() => WriteCommand::Input(local?),
             _ = client.renewal.tick(), if client.subscribed => WriteCommand::Subscribe(client.size),
+            Some(record) = upload_records.recv() => WriteCommand::File(record),
         };
         deadline.run(client.write(command)).await?;
         if finishing.is_cancelled() {
@@ -101,7 +103,9 @@ struct ClientWriter<'a, W> {
     screen: Option<(u32, u32)>,
     capabilities: AppleCapabilities,
     apple_input: Option<InputCipher>,
-    downloads: Option<Arc<DownloadOrders>>,
+    files: Option<Arc<FileTransfers>>,
+    /// Feeds upload records to the write loop.
+    uploads: mpsc::Sender<Vec<u8>>,
     held: HeldInput,
     first_click: bool,
     scroll_remainder: (i32, i32),
@@ -117,6 +121,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         size: Size,
         apple: Option<AppleSession>,
         finishing: &'a CancellationToken,
+        uploads: mpsc::Sender<Vec<u8>>,
     ) -> Self {
         let mut renewal = tokio::time::interval(Duration::from_secs(10));
         renewal.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -125,7 +130,8 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             size,
             screen: None,
             capabilities: apple.as_ref().map(|s| s.capabilities).unwrap_or_default(),
-            downloads: apple.as_ref().and_then(|s| s.downloads.clone()),
+            files: apple.as_ref().and_then(|s| s.files.clone()),
+            uploads,
             apple_input: apple.map(|s| s.input),
             held: HeldInput::default(),
             first_click: true,
@@ -166,6 +172,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             }
             WriteCommand::Media(data) => self.writer.write_all(&data).await?,
             WriteCommand::Pasteboard(records) => self.write_records(&records).await?,
+            WriteCommand::File(record) => self.writer.write_all(&record).await?,
             WriteCommand::Request {
                 size: updated,
                 incremental,
@@ -222,6 +229,10 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             Command::Refresh => request(&mut self.writer, self.size, false).await,
             Command::Download { id, path, folder } => self.download(id, &path, folder).await,
             Command::CancelDownload { id } => self.cancel_download(id).await,
+            command @ (Command::BeginFileDrag { .. }
+            | Command::CancelFileDrag { .. }
+            | Command::Upload { .. }
+            | Command::CancelUpload { .. }) => self.send_files(command).await,
         }
     }
     async fn scroll(
@@ -403,8 +414,8 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         Ok(())
     }
     async fn download(&mut self, id: u32, path: &str, folder: PathBuf) -> Result<(), Error> {
-        if let Some(downloads) = &self.downloads {
-            downloads.start(id, folder)?;
+        if let Some(files) = &self.files {
+            files.start_download(id, folder)?;
             self.writer
                 .write_all(&files::start_download(id, path)?)
                 .await?;
@@ -412,9 +423,41 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         Ok(())
     }
     async fn cancel_download(&mut self, id: u32) -> Result<(), Error> {
-        if let Some(downloads) = &self.downloads {
-            downloads.cancel(id)?;
+        if let Some(files) = &self.files {
+            files.cancel_download(id)?;
             self.writer.write_all(&files::stop(id)?).await?;
+        }
+        Ok(())
+    }
+    async fn send_files(&mut self, command: Command) -> Result<(), Error> {
+        let Some(files) = &self.files else {
+            return Ok(());
+        };
+        match command {
+            Command::BeginFileDrag { id, items } => {
+                let message = files::begin_drag(id, &items)?;
+                self.write_records(&[message]).await?;
+            }
+            Command::CancelFileDrag { id } => {
+                self.writer.write_all(&files::cancel_drag(id)).await?;
+            }
+            Command::Upload {
+                id,
+                sources,
+                folder,
+            } => {
+                let upload = Upload {
+                    id,
+                    sources,
+                    folder,
+                    messages: self.uploads.clone(),
+                    files: files.clone(),
+                };
+                // It ends with the write loop, which owns the receiving half.
+                tokio::spawn(upload.run());
+            }
+            Command::CancelUpload { id } => files.cancel_upload(id)?,
+            _ => {}
         }
         Ok(())
     }

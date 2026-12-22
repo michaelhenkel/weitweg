@@ -76,9 +76,6 @@
     "Copy" : {
 
     },
-    "Copy from the Mac" : {
-
-    },
     "Copy remote text" : {
 
     },
@@ -86,6 +83,9 @@
 
     },
     "Could not complete the request" : {
+
+    },
+    "Could not copy files" : {
 
     },
     "Desktop" : {
@@ -119,6 +119,9 @@
 
     },
     "Drag with one finger" : {
+
+    },
+    "Drop on the desktop or a folder" : {
 
     },
     "Drop to save on this device" : {
@@ -217,6 +220,9 @@
     "Move the pointer" : {
 
     },
+    "Move the pointer to a folder, then tap" : {
+
+    },
     "Name" : {
 
     },
@@ -245,6 +251,9 @@
 
     },
     "Port" : {
+
+    },
+    "Reading files…" : {
 
     },
     "Reconnect" : {
@@ -287,6 +296,18 @@
 
     },
     "Scroll" : {
+
+    },
+    "Send files" : {
+
+    },
+    "Send photos" : {
+
+    },
+    "Sending %@" : {
+
+    },
+    "Sent to the Mac" : {
 
     },
     "Session" : {
@@ -337,6 +358,9 @@
     "Tap" : {
 
     },
+    "Tap the desktop or a folder" : {
+
+    },
     "Tap to click. Pinch to zoom, then drag one finger to pan. Swipe with two fingers to scroll. Swipe in from the right for the session menu." : {
 
     },
@@ -385,6 +409,18 @@
     "The Mac could not read or send this item." : {
 
     },
+    "The Mac could not store the files." : {
+
+    },
+    "The Mac did not confirm the files. Check them before deleting anything." : {
+
+    },
+    "The Mac does not accept files there. Choose the desktop or a Finder folder." : {
+
+    },
+    "The Mac’s disk is full." : {
+
+    },
     "The remote desktop exceeds the supported size." : {
 
     },
@@ -404,6 +440,9 @@
 
     },
     "There is not enough memory to display this desktop." : {
+
+    },
+    "This device could not read the files." : {
 
     },
     "This device could not store the item. Check its free space." : {
@@ -476,6 +515,9 @@
 
     },
     "Waiting for High Performance…" : {
+
+    },
+    "You cannot save files in that folder on the Mac." : {
 
     },
     "Zoom" : {

@@ -20,10 +20,10 @@ Each message has a type or struct in `crates/vnc-core`. The enums `ServerMessage
 | 2 `0x02` | Bell | Announced by VoiceOver |
 | 20 `0x14` | Status | Used, see below |
 | 21 `0x15` | Accessibility data. Sent only if ViewerInfo accepts it | Not accepted |
-| 30 `0x1e` | Folder in which an upload was dropped. Follows a drag from the viewer | Never requested |
+| 30 `0x1e` | Folder in which files of the viewer were dropped. Follows a drag from the viewer | Used |
 | 31 `0x1f` | Pasteboard contents or names. Follows a request | Used |
 | 32 `0x20` | Files and image of a drag on the Mac. Sent at its start and, without files, at its end, even if ViewerInfo does not accept it | Used |
-| 34 `0x22` | File copy record. Follows a request | Used for copies to this device |
+| 34 `0x22` | File copy record. Follows a request | Used |
 
 Other VNC servers also send ServerCutText, type 3. Weitweg always selects true
 color, so no server sends a color map, type 1. An unknown type ends the session,
@@ -96,9 +96,9 @@ records. This macOS version does not use them.
 | 28 `0x1c` | Offer native audio and video receivers | Used |
 | 29 `0x1d` | Configure a virtual display | Used |
 | 31 `0x1f` | Replace the pasteboard | Used |
-| 32 `0x20` | Start or cancel a file drag from the viewer | No |
+| 32 `0x20` | Start or cancel a file drag from the viewer | Used |
 | 33 `0x21` | Viewer information and accepted messages | Used |
-| 34 `0x22` | File copy record | Used for copies to this device |
+| 34 `0x22` | File copy record | Used |
 | 36 `0x24` | Turn on an accessibility feature | No |
 | 37 `0x25` | Accessibility message | No |
 
@@ -111,3 +111,10 @@ A copy has an ID that the viewer chooses. To copy an item to this device, the
 viewer sends record 1 with its path. The Mac answers with a summary (100), a
 header for every file and folder (101), file data (102) or compressed data (103)
 and an end record (104). Record 5 stops a copy.
+
+To send files, the viewer moves the pointer to the place, starts a drag (type 32)
+with their names and holds the button. It releases the button to drop them. The
+Mac names the folder (type 30). For each item the viewer then sends record 2 with
+that folder, followed by the same records 100 to 104. The Mac reports progress
+with record 300 and confirms each stored item with record 200, which holds an
+error code or 0.
