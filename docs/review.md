@@ -22,8 +22,14 @@ audit retained two existing advisories. All 112 unit tests passed in the Duo
 simulator, where the banners and both pickers were also inspected. The signed
 Release archive contains build 55 and passed signature verification. Its file
 list, entitlements and privacy manifest match build 54. The user moved a file
-within the Mac without losing the connection. **No file has been copied to or from
-a live Mac, and drags from other apps have not been tried.**
+within the Mac without losing the connection.
+
+Build 55 from TestFlight then copied files both ways on a physical iPhone Duo with
+iOS 27.3, unfolded and in direct touch. A 62,000-byte text file went through **Send
+files** into a Finder window on macOS 26.7.3. A picture dragged from that window to
+the save area was stored with **Save to Files**. Both copies had the same SHA-256
+as their originals. **Trackpad mode, photos, folders, several or large files and
+drags from other apps have not been tried on hardware.**
 
 ## Copy files dragged on the Mac and type every message
 
@@ -50,8 +56,9 @@ tests with two ignored. The audit retained two existing advisories. All 107 unit
 tests passed in the Duo simulator, where the save area, the progress and the share
 sheet were also inspected. The signed Release archive contains build 54 and passed
 signature verification. Its file list, entitlements and privacy manifest match
-build 53. The copies in the tests come from synthetic messages. **No file has been
-copied from a live Mac, and neither status code has been seen in a session.**
+build 53. The copies in the tests come from synthetic messages. Build 55 later
+copied a file from a live Mac, as recorded above. **Neither status code has been
+seen in a session.**
 
 ## Keep the session open during a drag
 
