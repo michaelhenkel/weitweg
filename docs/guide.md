@@ -230,7 +230,7 @@ only when it sends it. It stores the counter, not the text.
 | Fold layout | Local view geometry and UIKit division reserved regions; desktop and a relative trackpad occupy separate regions |
 | Switching apps | Keep the live connection across ordinary switches. Reconnect the saved computer when iOS restores an interrupted window. |
 
-The viewer supports one SDR display. HDR, multiple simultaneous virtual displays, monitor selection, file transfer, rich clipboard and session rekeying are outside its supported feature set. Native Mac connections require security type 33 and full-stream encryption.
+The viewer supports one SDR display. HDR, multiple simultaneous virtual displays, monitor selection, rich clipboard and session rekeying are outside its supported feature set. Native Mac connections require security type 33 and full-stream encryption.
 
 ## Security boundaries
 
