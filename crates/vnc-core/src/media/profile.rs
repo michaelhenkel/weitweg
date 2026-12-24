@@ -134,6 +134,16 @@ impl ProfileSelection {
         self.current
     }
 
+    /// Ignore a slower range that was wanted before. New measurements decide again.
+    pub(super) fn begin_full_offer(&mut self) -> ScreenMode {
+        self.pending = None;
+        self.previous_sample = None;
+        self.evidence = 0;
+        self.saturated = 0;
+        self.current = ScreenMode::Full;
+        self.current
+    }
+
     pub(super) fn rejected(&mut self, now: Instant) {
         self.pending = None;
         self.previous_sample = None;
@@ -350,6 +360,23 @@ mod tests {
         assert_eq!(
             selection.observe(sample(start, 19, 6000, 40_000, false)),
             Some(ScreenMode::Full)
+        );
+    }
+
+    #[test]
+    fn hdr_starts_in_the_full_range_and_a_slow_path_still_asks_for_less() {
+        let start = Instant::now();
+        let mut selection = ProfileSelection::new(start);
+        assert_eq!(selection.begin_full_offer(), ScreenMode::Full);
+        assert_eq!(selection.observe(sample(start, 1, 6000, 8000, false)), None);
+        assert_eq!(
+            selection.observe(sample(start, 2, 6000, 8000, false)),
+            Some(ScreenMode::Constrained)
+        );
+        // The standard display that replaces it starts in the lower range.
+        assert_eq!(
+            selection.begin_offer(start + SAMPLE_PERIOD * 3),
+            ScreenMode::Constrained
         );
     }
 

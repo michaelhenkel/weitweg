@@ -29,6 +29,27 @@ final class SessionDisplay {
 
   init(preferences: SessionPreferences) { self.preferences = preferences }
 
+  /// High dynamic range needs a display that the Mac creates for this session.
+  var canShowHDR: Bool { pane?.showsHDR == true && canResize && host?.usesMacMedia == true }
+  var hdr: Bool { preferences.hdr && !hdrStopped }
+  /// This session went back to standard range by itself.
+  private var hdrStopped = false
+
+  func setHDR(_ enabled: Bool) {
+    preferences.hdr = enabled
+    hdrStopped = false
+    if let pane { updateDisplay(pane) }
+  }
+
+  /// The Mac has no low bitrate for HDR. Without it the desktop stays usable.
+  func stopHDR() {
+    guard hdr else { return }
+    hdrStopped = true
+    host?.reportDisplayNotice(
+      String(localized: "HDR is off. It needs a faster connection to this Mac."))
+    if let pane { updateDisplay(pane) }
+  }
+
   @ObservationIgnored private var fittingPane = true
   private var resize = DesktopResizeNegotiator()
   var pendingMode: DesktopMode? { resize.pending }
@@ -205,15 +226,19 @@ final class SessionDisplay {
 
   var initialMode: DesktopMode? {
     guard resizeToWindow, !previewOnly, let pane else { return nil }
-    let mode = displayMode(for: pane)
-    // macOS picks its own backing for a new display. Retina follows as a resize.
+    var mode = displayMode(for: pane)
+    mode.hdr = false
+    // macOS picks its own backing for a new display. Retina and HDR follow as a resize.
     return mode.retina || mode == modeHistory.rejectedAtCreation
       ? DesktopMode(logical: pane.pixels(at: 1)) : mode
   }
 
   private func displayMode(for pane: DesktopPane) -> DesktopMode {
     let standard = DesktopMode(logical: pane.pixels(at: displayZoom))
-    return standardDensity.contains(standard) ? standard : pane.displayMode(at: displayZoom)
+    var mode =
+      standardDensity.contains(standard) ? standard : pane.displayMode(at: displayZoom)
+    mode.hdr = canShowHDR && hdr
+    return mode
   }
 
   private func applyDesiredSize() {
@@ -324,8 +349,9 @@ final class SessionDisplay {
   /// requested point size at 2×. Keep the user's layout on that Mac at 1×
   /// for this session.
   private func retryStandardDensity(_ mode: DesktopMode) {
-    let standard = DesktopMode(logical: pane?.pixels(at: displayZoom) ?? mode.logical)
+    var standard = DesktopMode(logical: pane?.pixels(at: displayZoom) ?? mode.logical)
     standardDensity.append(standard)
+    standard.hdr = mode.hdr
     if desiredMode == mode { desiredMode = standard }
     if remoteSize == standard.pixels {
       // The Mac has already applied this mode. Sending it again tears down the
@@ -406,7 +432,8 @@ final class SessionDisplay {
       let mode = DesktopMode(
         logical: CGSize(
           width: Int(requested.logicalSize.width),
-          height: Int(requested.logicalSize.height)), retina: requested.retina)
+          height: Int(requested.logicalSize.height)), retina: requested.retina,
+        hdr: requested.hdr)
       creatingMode = mode
       waitForResize(mode)
     } else if let mode = creatingMode, mode == pendingMode, !mode.retina,
@@ -462,6 +489,7 @@ final class SessionDisplay {
     if profileID != profile {
       profileID = profile
       resizeToWindow = true
+      hdrStopped = false
       modeHistory = preferences.history(for: profile)
     }
     canResize = false

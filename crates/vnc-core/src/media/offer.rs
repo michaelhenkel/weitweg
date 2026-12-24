@@ -55,11 +55,11 @@ pub(super) struct Offer {
 }
 
 impl Offer {
-    pub(super) fn new(tiles: u32, mode: ScreenMode) -> Result<Self, Error> {
+    pub(super) fn new(tiles: u32, mode: ScreenMode, hdr: bool) -> Result<Self, Error> {
         let audio = StreamKeys::generate()?;
         let video = StreamKeys::generate()?;
         let audio_blob = serialize(audio.ssrc, None)?;
-        let video_blob = serialize(video.ssrc, Some((tiles, mode)))?;
+        let video_blob = serialize(video.ssrc, Some((tiles, mode, hdr)))?;
         let configuration = MediaConfiguration {
             session: Uuid::new_v4(),
             audio: (&audio, &audio_blob),
@@ -117,7 +117,10 @@ impl MediaConfiguration<'_> {
     }
 }
 
-fn serialize(ssrc: u32, screen: Option<(u32, ScreenMode)>) -> Result<Vec<u8>, Error> {
+fn serialize(ssrc: u32, screen: Option<(u32, ScreenMode, bool)>) -> Result<Vec<u8>, Error> {
+    /// Dynamic ranges that this receiver can show, one bit for each.
+    const STANDARD: u32 = 1;
+    const PQ: u32 = 8;
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Worker)?;
@@ -160,13 +163,13 @@ fn serialize(ssrc: u32, screen: Option<(u32, ScreenMode)>) -> Result<Vec<u8>, Er
             secondary_flags: 0,
             use_sbr: false,
         }),
-        screen: screen.map(|(tiles, _)| wire::Screen {
+        screen: screen.map(|(tiles, _, hdr)| wire::Screen {
             ssrc,
             rtcp_feedback: false,
             tiles,
             long_term_reference: false,
             pixel_formats: 63,
-            hdr_modes: 1,
+            hdr_modes: if hdr { STANDARD | PQ } else { STANDARD },
             clear_screen: true,
             payloads: vec![
                 payload(
@@ -200,7 +203,7 @@ fn serialize(ssrc: u32, screen: Option<(u32, ScreenMode)>) -> Result<Vec<u8>, Er
     );
     fields.insert(
         "avcMediaStreamNegotiatorMode".into(),
-        screen.map_or(8, |(_, mode)| mode as i64).into(),
+        screen.map_or(8, |(_, mode, _)| mode as i64).into(),
     );
     fields.insert(
         "avcMediaStreamOptionCallID".into(),
@@ -243,7 +246,7 @@ mod tests {
     #[test]
     fn configuration_supplies_fresh_keys_and_both_native_profiles()
     -> Result<(), Box<dyn std::error::Error>> {
-        let offer = Offer::new(1, ScreenMode::Full)?;
+        let offer = Offer::new(1, ScreenMode::Full, false)?;
         let bytes = &offer.message;
         assert_eq!(
             usize::from(u16::from_be_bytes([bytes[2], bytes[3]])),
@@ -280,8 +283,26 @@ mod tests {
     }
 
     #[test]
+    fn hdr_is_offered_only_for_an_hdr_stream() -> Result<(), Box<dyn std::error::Error>> {
+        for (hdr, modes) in [(false, 1), (true, 9)] {
+            let plist =
+                Value::from_reader(Cursor::new(serialize(4, Some((1, ScreenMode::Full, hdr)))?))?;
+            let compressed = plist
+                .as_dictionary()
+                .and_then(|fields| fields.get("avcMediaStreamNegotiatorMediaBlob"))
+                .and_then(Value::as_data)
+                .ok_or(Error::InvalidMessage)?;
+            let mut blob = Vec::new();
+            ZlibDecoder::new(compressed).read_to_end(&mut blob)?;
+            let screen = wire::Capabilities::decode(&*blob)?.screen;
+            assert_eq!(screen.map(|screen| screen.hdr_modes), Some(modes));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn constrained_offer_selects_the_low_bitrate_range() -> Result<(), Box<dyn std::error::Error>> {
-        let blob = serialize(4, Some((1, ScreenMode::Constrained)))?;
+        let blob = serialize(4, Some((1, ScreenMode::Constrained, false)))?;
         let plist = Value::from_reader(Cursor::new(blob))?;
         assert_eq!(
             plist

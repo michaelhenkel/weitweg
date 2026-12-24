@@ -147,6 +147,7 @@ async fn a_change_fetches_flavors_then_text_and_skips_oversized_data() -> Result
         apple: true,
         media_peer: None,
         virtual_display: false,
+        display: crate::model::DisplaySource::Virtual,
         auto_updates: true,
         pasteboard: true,
         files: None,

@@ -12,6 +12,7 @@ struct CanvasConfiguration: Equatable {
   let resizeToWindow: Bool
   let canResize: Bool
   let displayZoom: CGFloat
+  var onExternalDisplay = false
 }
 
 extension CanvasConfiguration {
@@ -26,6 +27,7 @@ extension CanvasConfiguration {
     resizeToWindow = session.display.resizeToWindow
     canResize = session.display.canResize
     displayZoom = session.display.displayZoom
+    onExternalDisplay = session.externalDisplay.surface != nil
   }
 }
 
@@ -47,6 +49,7 @@ final class CanvasController: UIViewController {
   init(session: SessionModel, configuration: CanvasConfiguration) {
     canvas = CanvasContainer(session: session, configuration: configuration)
     super.init(nibName: nil, bundle: nil)
+    session.externalDisplay.register(with: self)
   }
 
   required init?(coder: NSCoder) { nil }
@@ -74,6 +77,9 @@ final class CanvasContainer: UIView {
   private let input = InputSurface()
   private let trackpad = InputSurface()
   private let banner = InputModeBanner()
+  private let externalHint = UILabel()
+  /// The view that shows the desktop, on the phone or on a connected display.
+  private weak var shownSurface: DesktopSurface?
   private lazy var fileDrop = FileDropTarget(session: session) { [weak self] in
     self?.input.target
   }
@@ -112,6 +118,8 @@ final class CanvasContainer: UIView {
     desktop.isHidden = !configuration.rendering
     input.isHidden = !configuration.connected
     backgroundColor = .clear
+    // iOS replaces it with the Picture in Picture window when the app is hidden.
+    addSubview(session.pictureInPicture.view)
     addSubview(desktop)
     addSubview(input)
     addSubview(trackpad)
@@ -138,6 +146,14 @@ final class CanvasContainer: UIView {
     trackpad.accessibilityIdentifier = "remote-trackpad"
     trackpad.backgroundColor = .secondarySystemBackground
     trackpad.mode = .separateTrackpad
+    externalHint.text = String(localized: "The Mac is on the connected display.")
+    externalHint.font = .preferredFont(forTextStyle: .footnote)
+    externalHint.adjustsFontForContentSizeCategory = true
+    externalHint.textColor = .secondaryLabel
+    externalHint.textAlignment = .center
+    externalHint.numberOfLines = 0
+    trackpad.addSubview(externalHint)
+    session.externalDisplay.layoutChanged = { [weak self] in self?.setNeedsLayout() }
     input.mode = configuration.touchMode == .trackpad ? .desktopTrackpad : .direct
     input.accessibilityIdentifier = "remote-input-surface"
     input.accessibilityValue = configuration.desktopDescription
@@ -160,7 +176,8 @@ final class CanvasContainer: UIView {
     for surface in [input, trackpad] {
       surface.pointerMoved = { [weak self] in self?.revealPointer() }
       surface.pointerInWindow = { [weak self] in
-        guard let self, let pointerFrame else { return nil }
+        guard let self, session.externalDisplay.surface == nil, let pointerFrame
+        else { return nil }
         return input.convert(pointerFrame.origin, to: nil)
       }
       surface.panned = { [weak self] translation in
@@ -172,6 +189,7 @@ final class CanvasContainer: UIView {
     do {
       let renderer = try session.attachCanvas(self, view: desktop)
       self.renderer = renderer
+      shownSurface = desktop
       fitGeneration = configuration.fitGeneration
       #if REMOTE_MEASUREMENT
         if ClickLatency.enabled {
@@ -237,12 +255,34 @@ final class CanvasContainer: UIView {
     let showArrows =
       visible.height < regions.desktop.height
       && (keyboardFrame?.minY ?? visible.maxY) - visible.maxY >= KeyboardArrows.height
-    trackpad.isHidden =
-      !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
+    let external = session.externalDisplay.surface
+    showDesktop(on: external ?? desktop)
+    if external == nil {
+      trackpad.isHidden =
+        !configuration.connected || regions.trackpad == nil || laptopMode == .keyboard
+      if let region = regions.trackpad { trackpad.frame = region }
+    } else {
+      // The whole phone is the trackpad, except for the keyboard.
+      trackpad.isHidden = !configuration.connected
+      trackpad.frame =
+        laptopMode == .keyboard ? regions.desktop : keyboardFrame == nil ? bounds : visible
+    }
     if trackpad.isHidden { trackpad.endPointerMotion() }
-    if let region = regions.trackpad { trackpad.frame = region }
+    placeExternalHint(shown: external != nil)
+    if let external {
+      guard !external.bounds.isEmpty, !trackpad.bounds.isEmpty else { return }
+      updatePane(size: external.bounds.size, on: external)
+      desktopPane = external.bounds
+      // A small trackpad has to cross a large display.
+      trackpad.pointerGain = min(2, max(1, external.bounds.width / trackpad.bounds.width))
+      lift.layout(pane: desktopPane.size, visibleHeight: desktopPane.height, pointer: 0)
+      addArrows(above: visible, from: regions.desktop.maxY, shown: showArrows)
+      if showArrows { arrows.frame.origin.y = visible.maxY }
+      return
+    }
+    trackpad.pointerGain = 1
     // Opening the keyboard never changes the pane, so the Mac keeps its display.
-    update(size: regions.desktop.size)
+    updatePane(size: regions.desktop.size, on: self)
     desktopPane = regions.desktop
     if lift.layout(
       pane: desktopPane.size, visibleHeight: visible.height, pointer: pointerFrame?.midY ?? 0),
@@ -332,32 +372,62 @@ final class CanvasContainer: UIView {
     if rest.y < 0 { lift.pan(by: rest.y - (renderer.viewport.desktopRect.minY - start)) }
   }
 
+  /// Moves the picture to a connected display and back.
+  private func showDesktop(on surface: DesktopSurface) {
+    guard let renderer, shownSurface !== surface else { return }
+    shownSurface = surface
+    renderer.attach(to: surface)
+    renderer.setActive(window != nil && configuration.rendering)
+    updateVisibility()
+  }
+
+  private func updateVisibility() {
+    let external = session.externalDisplay.surface != nil
+    desktop.isHidden = !configuration.rendering || external
+    input.isHidden = !configuration.connected || external
+  }
+
+  private func placeExternalHint(shown: Bool) {
+    externalHint.isHidden = !shown
+    guard shown else { return }
+    let area = trackpad.bounds.insetBy(dx: 40, dy: 24)
+    let height = externalHint.sizeThatFits(CGSize(width: area.width, height: .infinity)).height
+    externalHint.frame = CGRect(
+      x: area.minX, y: area.midY - height / 2, width: area.width, height: height)
+  }
+
   private func moveDesktop() {
+    guard session.externalDisplay.surface == nil else { return }
     guard desktop.frame != desktopFrame else { return }
     desktop.frame = desktopFrame
+    session.pictureInPicture.view.frame = desktopFrame
     input.frame = desktopFrame
   }
 
-  private func placeDesktop(above visible: CGRect, showArrows: Bool) {
-    let frame = desktopFrame
-    if showArrows, arrows.superview == nil {
+  private func addArrows(above visible: CGRect, from start: CGFloat, shown: Bool) {
+    if shown, arrows.superview == nil {
       // The first keyboard frame begins below the visible desktop. Giving
       // UIKit a real starting frame avoids flying in from the origin.
       UIView.performWithoutAnimation {
         arrows.frame = CGRect(
-          x: visible.minX, y: desktopPane.maxY, width: visible.width,
-          height: KeyboardArrows.height)
+          x: visible.minX, y: start, width: visible.width, height: KeyboardArrows.height)
         addSubview(arrows)
         arrows.layoutIfNeeded()
       }
     }
-    if !showArrows { arrows.removeFromSuperview() }
+    if !shown { arrows.removeFromSuperview() }
+  }
+
+  private func placeDesktop(above visible: CGRect, showArrows: Bool) {
+    let frame = desktopFrame
+    addArrows(above: visible, from: desktopPane.maxY, shown: showArrows)
     let layout = {
       if showArrows {
         self.arrows.frame = CGRect(
           x: visible.minX, y: visible.maxY, width: visible.width, height: KeyboardArrows.height)
       }
       self.desktop.frame = frame
+      self.session.pictureInPicture.view.frame = frame
       self.input.frame = frame
       // Commit both bounds in the same UIKit transaction, including a reversal.
       self.desktop.layoutIfNeeded()
@@ -491,18 +561,18 @@ final class CanvasContainer: UIView {
       keyboard.releasePressedKeys()
     }
     self.configuration = configuration
-    desktop.isHidden = !configuration.rendering
-    input.isHidden = !configuration.connected
+    updateVisibility()
     setNeedsLayout()
     renderer?.setActive(window != nil && configuration.rendering)
     if focusChanged { scheduleFocusUpdate() }
   }
 
-  private func update(size: CGSize) {
+  private func updatePane(size: CGSize, on view: UIView) {
+    let headroom = view.window?.windowScene?.screen.potentialEDRHeadroom ?? 1
     guard let renderer,
       let current = DesktopPane(
-        size: size, nativeScale: traitCollection.displayScale,
-        singleHEVCPicture: session.profile?.usesMacMedia == true)
+        size: size, nativeScale: view.traitCollection.displayScale,
+        singleHEVCPicture: session.usesMacMedia, showsHDR: headroom > 1)
     else { return }
     if fitGeneration != configuration.fitGeneration {
       renderer.viewport.fit()

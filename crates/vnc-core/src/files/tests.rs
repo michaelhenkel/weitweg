@@ -130,6 +130,7 @@ async fn session(wire: &[u8], folder: &Path) -> Result<(Error, Vec<Event>), Erro
         apple: true,
         media_peer: None,
         virtual_display: false,
+        display: crate::model::DisplaySource::Virtual,
         auto_updates: true,
         pasteboard: true,
         files: Some(files),

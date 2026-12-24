@@ -99,6 +99,23 @@ impl Negotiation {
     }
 }
 
+/// What the session has to do for its media.
+pub(crate) enum MediaRequest {
+    Send(Zeroizing<Vec<u8>>),
+    /// The path cannot carry HDR, for which the Mac has no lower range.
+    StopHdr,
+}
+
+/// High dynamic range of the current video stream.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Hdr {
+    #[default]
+    Off,
+    On,
+    /// The viewer has to ask for a standard display. Report this only once.
+    Unsustained,
+}
+
 pub(crate) struct Media {
     visibility: tokio::sync::watch::Receiver<bool>,
     peer: SocketAddr,
@@ -115,6 +132,7 @@ pub(crate) struct Media {
     recovery_at: time::Instant,
     presentation: Presentation,
     can_resize: bool,
+    hdr: Hdr,
 }
 
 impl Media {
@@ -139,6 +157,7 @@ impl Media {
             recovery_at: time::Instant::now(),
             presentation: Presentation::AwaitingPicture,
             can_resize: false,
+            hdr: Hdr::Off,
         }
     }
 
@@ -261,11 +280,26 @@ impl Media {
                 // The renderer accepts a complete HEVC picture. Advertise one
                 // source, including when connecting to a large physical screen.
                 let tiles = 1;
-                let mode = self.selection.begin_offer(time::Instant::now());
-                let offer = Offer::new(tiles, mode)?;
+                // The flags of the video stream follow its port. An older Mac
+                // leaves them out.
+                const HDR: u16 = 2;
+                self.hdr = if word(18).is_ok_and(|flags| flags & HDR != 0) {
+                    Hdr::On
+                } else {
+                    Hdr::Off
+                };
+                let now = time::Instant::now();
+                let mode = if self.hdr == Hdr::On {
+                    // The Mac leaves an HDR offer in the lower range unanswered.
+                    self.selection.begin_full_offer()
+                } else {
+                    self.selection.begin_offer(now)
+                };
+                let offer = Offer::new(tiles, mode, self.hdr == Hdr::On)?;
                 tracing::debug!(
                     event = "vnc_media_offer",
                     ?mode,
+                    hdr = self.hdr == Hdr::On,
                     audio_port = ports[0],
                     video_port = ports[1]
                 );
@@ -310,6 +344,7 @@ impl Media {
                 size,
                 tiles: 1,
                 can_resize: self.can_resize,
+                hdr: self.hdr == Hdr::On,
                 playback: Arc::clone(&self.handoff.playback),
             })
             .await
@@ -341,7 +376,15 @@ impl Media {
         Ok(())
     }
 
-    pub(crate) async fn next_request(&mut self) -> Result<Zeroizing<Vec<u8>>, Error> {
+    /// The next video cannot be HDR. The session replaces the display.
+    fn stop_hdr(&mut self) -> MediaRequest {
+        self.hdr = Hdr::Unsustained;
+        self.deadline = time::Instant::now() + self.startup_timeout;
+        tracing::info!(event = "vnc_hdr_unsustained");
+        MediaRequest::StopHdr
+    }
+
+    pub(crate) async fn next_request(&mut self) -> Result<MediaRequest, Error> {
         loop {
             let started = self.path.is_some();
             let visible = *self.visibility.borrow();
@@ -368,17 +411,23 @@ impl Media {
                 value = sample, if visible && self.presentation == Presentation::Playing && self.negotiation.answered() => {
                     let value = value.ok_or(Error::Worker)?;
                     if value.is_recent(time::Instant::now()) && let Some(mode) = self.selection.observe(value) {
+                        if self.hdr == Hdr::On {
+                            return Ok(self.stop_hdr());
+                        }
                         tracing::info!(event = "vnc_media_profile_requested", ?mode);
 
                         // Answers carry no transaction ID. Retain exactly one key set until
                         // the answer or a replacement server offer arrives. A late quality
                         // change must not tear down working video or the input connection.
-                        return self.configuration_offer(mode);
+                        return self.configuration_offer(mode).map(MediaRequest::Send);
                     }
                 }
                 () = time::sleep_until(self.deadline), if visible && self.presentation != Presentation::Playing => {
                     if self.negotiation.waiting() {
                         return Err(Error::MediaInUse);
+                    }
+                    if self.hdr == Hdr::On {
+                        return Ok(self.stop_hdr());
                     }
                     if self.presentation == Presentation::RestartRequested || !self.negotiation.answered() {
                         return Err(Error::MediaUnavailable);
@@ -389,7 +438,9 @@ impl Media {
                     // SetEncryption would rotate the TCP record cipher. Renegotiate
                     // only the two UDP streams. Reuse an outstanding offer verbatim
                     // because the answer has no transaction identifier.
-                    return self.configuration_offer(self.selection.current());
+                    return self
+                        .configuration_offer(self.selection.current())
+                        .map(MediaRequest::Send);
                 }
                 result = self.display.changed(), if started => {
                     result.map_err(|_| Error::Closed)?;
@@ -422,7 +473,7 @@ impl Media {
         mode: profile::ScreenMode,
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         if self.pending_offer.is_none() {
-            self.pending_offer = Some(Offer::new(1, mode)?);
+            self.pending_offer = Some(Offer::new(1, mode, self.hdr != Hdr::Off)?);
             self.handoff.staging.send_replace(true);
         }
         self.pending_offer
@@ -504,10 +555,10 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(
-            time::timeout(budget * 4, media.next_request()).await??[0],
-            28
-        );
+        assert!(matches!(
+            time::timeout(budget * 4, media.next_request()).await??,
+            MediaRequest::Send(offer) if offer[0] == 28
+        ));
         Ok(())
     }
 
@@ -521,9 +572,31 @@ mod tests {
         );
         media.negotiation = Negotiation::Acknowledged(None);
         let outstanding = media.configuration_offer(profile::ScreenMode::Full)?;
-        let recovery = media.next_request().await?;
-        assert_eq!(recovery[0], 28);
-        assert_eq!(recovery, outstanding);
+        assert_eq!(outstanding[0], 28);
+        assert!(matches!(
+            media.next_request().await?,
+            MediaRequest::Send(recovery) if recovery == outstanding
+        ));
+        assert!(matches!(
+            media.next_request().await,
+            Err(Error::MediaUnavailable)
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn hdr_without_pictures_is_given_up_once_before_the_stream_restarts() -> Result<(), Error>
+    {
+        let (_visibility, visible) = tokio::sync::watch::channel(true);
+        let mut media = Media::new(
+            SocketAddr::from(([127, 0, 0, 1], 5900)),
+            Duration::ZERO,
+            visible,
+        );
+        media.negotiation = Negotiation::Acknowledged(None);
+        media.hdr = Hdr::On;
+        assert!(matches!(media.next_request().await?, MediaRequest::StopHdr));
+        assert!(matches!(media.next_request().await?, MediaRequest::Send(_)));
         assert!(matches!(
             media.next_request().await,
             Err(Error::MediaUnavailable)

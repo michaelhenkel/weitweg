@@ -37,10 +37,9 @@ impl InputQueue {
     pub(crate) fn push(&self, command: Command) -> Result<(), Error> {
         let mut state = self.state.lock().map_err(|_| Error::Worker)?;
         if state.native_display
-            && let Command::Resize(size) = &command
+            && let Command::Resize(mode) = &command
         {
-            size.validate_apple_display()
-                .map_err(|_| Error::InvalidCommand)?;
+            mode.validate_for_mac().map_err(|_| Error::InvalidCommand)?;
         }
         let InputState {
             pending, held_keys, ..
@@ -151,10 +150,10 @@ impl InputQueue {
         if let Some(mode) = pending
             .into_iter()
             .rev()
-            .find(|cmd| matches!(cmd, Command::Resize(_) | Command::ResizeRetina { .. }))
+            .find(|cmd| matches!(cmd, Command::Resize(_)))
         {
             // A replacement server can change the negotiated resize mechanism.
-            if !matches!(&mode, Command::Resize(size) if native_display && size.validate_apple_display().is_err())
+            if !matches!(&mode, Command::Resize(mode) if native_display && mode.validate_for_mac().is_err())
             {
                 state.pending.push_back(mode);
             }
@@ -169,23 +168,23 @@ mod tests {
     #[tokio::test]
     async fn reconnect_discards_old_keys_and_keeps_the_latest_mode_or_finish() -> Result<(), Error>
     {
-        use crate::model::Size;
+        use crate::model::{DisplayMode, Size};
         let queue = InputQueue::default();
         queue.push(Command::Key {
             keysym: 65,
             pressed: true,
         })?;
-        queue.push(Command::Resize(Size {
+        queue.push(Command::Resize(DisplayMode::standard(Size {
             width: 800,
             height: 600,
-        }))?;
-        let requested = Size {
+        })))?;
+        let requested = DisplayMode::standard(Size {
             width: 601,
             height: 801,
-        };
+        });
         queue.push(Command::Resize(requested))?;
         assert!(queue.begin_connection(false)?);
-        assert!(matches!(queue.next().await?, Command::Resize(size) if size == requested));
+        assert!(matches!(queue.next().await?, Command::Resize(mode) if mode == requested));
         assert!(queue.begin_connection(true)?);
         assert!(matches!(
             queue.push(Command::Resize(requested)),

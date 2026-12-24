@@ -16,6 +16,9 @@
     "Advanced" : {
 
     },
+    "All displays" : {
+
+    },
     "Allow local network access in Settings to find nearby computers." : {
 
     },
@@ -35,6 +38,9 @@
 
     },
     "Choose a computer" : {
+
+    },
+    "Chosen display" : {
 
     },
     "Click" : {
@@ -112,6 +118,9 @@
     "Display" : {
 
     },
+    "Display %lld" : {
+
+    },
     "Down arrow" : {
 
     },
@@ -145,6 +154,9 @@
     "Fit desktop" : {
 
     },
+    "Fit this device" : {
+
+    },
     "Force Quit" : {
 
     },
@@ -152,6 +164,15 @@
 
     },
     "Gestures" : {
+
+    },
+    "HDR" : {
+
+    },
+    "HDR is off. It needs a faster connection to this Mac." : {
+
+    },
+    "HDR shows brighter highlights. It needs a fast connection, at least 20 Mb/s." : {
 
     },
     "Hide computers" : {
@@ -196,6 +217,9 @@
     "Looking for computers…" : {
 
     },
+    "Mac display" : {
+
+    },
     "Mac Screen Sharing" : {
 
     },
@@ -203,6 +227,9 @@
 
     },
     "Mac audio and video could not start. Reconnect or use Standard mode." : {
+
+    },
+    "Main display" : {
 
     },
     "Match screen size" : {
@@ -229,6 +256,9 @@
     "Nearby" : {
 
     },
+    "Not connected" : {
+
+    },
     "OK" : {
 
     },
@@ -245,6 +275,9 @@
 
     },
     "Paste" : {
+
+    },
+    "Picture in Picture" : {
 
     },
     "Pinch" : {
@@ -323,6 +356,9 @@
 
     },
     "Show computers" : {
+
+    },
+    "Shows the Mac in a small window when you leave Weitweg." : {
 
     },
     "Sign in" : {
@@ -416,6 +452,12 @@
 
     },
     "The Mac does not accept files there. Choose the desktop or a Finder folder." : {
+
+    },
+    "The Mac is on the connected display." : {
+
+    },
+    "The Mac sends its other displays in Standard mode, without sound." : {
 
     },
     "The Mac’s disk is full." : {

@@ -121,7 +121,7 @@ struct RootView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
     ) { note in
-      guard session.profile?.usesMacMedia == true,
+      guard session.usesMacMedia,
         let context = note.userInfo?[AVAudioSession.deactivationContextKey]
           as? AVAudioSession.DeactivationContext,
         context.source == .system
@@ -131,7 +131,7 @@ struct RootView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: AVAudioSession.resumptionRecommendationNotification)
     ) { note in
-      guard session.profile?.usesMacMedia == true,
+      guard session.usesMacMedia,
         let context = note.userInfo?[AVAudioSession.resumptionContextKey]
           as? AVAudioSession.ResumptionContext
       else { return }
@@ -144,7 +144,7 @@ struct RootView: View {
     ) { _ in session.phoneClipboardChanged() }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) {
       note in
-      guard session.status == .connected, session.profile?.usesMacMedia == true,
+      guard session.status == .connected, session.usesMacMedia,
         let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
         reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
       else { return }
@@ -233,7 +233,7 @@ private struct SessionView: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   @ViewBuilder private var standardModeButton: some View {
-    if var profile = session.profile, profile.usesMacMedia {
+    if session.usesMacMedia, var profile = session.profile {
       Button("Use Standard mode") {
         profile.highPerformance = false
         session.connect(profile)

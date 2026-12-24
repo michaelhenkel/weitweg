@@ -46,10 +46,13 @@ struct VideoPictureQueue {
     }
   }
 
-  /// A change of picture size invalidates waiting pictures and recycled textures.
-  mutating func matchSize(width: Int, height: Int, displayed: (any MTLTexture)?) {
+  /// A change of picture size or range invalidates waiting pictures and recycled textures.
+  mutating func match(
+    width: Int, height: Int, format: MTLPixelFormat = .bgra8Unorm, displayed: (any MTLTexture)?
+  ) {
     let prior = pending.last?.texture ?? displayed
-    guard prior?.width != width || prior?.height != height else { return }
+    guard prior?.width != width || prior?.height != height || prior?.pixelFormat != format
+    else { return }
     pending.removeAll()
     spare.removeAll()
     cadence = VideoDisplayCadence()
@@ -57,11 +60,13 @@ struct VideoPictureQueue {
 
   /// Storage for the next conversion: the oldest waiting picture's texture when
   /// the queue is full, then a recycled texture, then a new allocation.
-  mutating func texture(width: Int, height: Int, device: any MTLDevice) throws -> any MTLTexture {
+  mutating func texture(
+    width: Int, height: Int, format: MTLPixelFormat = .bgra8Unorm, device: any MTLDevice
+  ) throws -> any MTLTexture {
     if pending.count == Self.capacity { return pending.removeFirst().texture }
     if let recycled = spare.popLast() { return recycled }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+      pixelFormat: format, width: width, height: height, mipmapped: false)
     descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
     descriptor.storageMode = .private
     guard let allocated = device.makeTexture(descriptor: descriptor) else {
@@ -101,6 +106,7 @@ struct VideoPictureQueue {
   /// Framebuffer textures lack shader write access and are never recycled here.
   mutating func recycle(_ texture: any MTLTexture, replacedBy next: any MTLTexture) {
     guard texture.width == next.width, texture.height == next.height,
+      texture.pixelFormat == next.pixelFormat,
       texture.usage.contains(.shaderWrite)
     else { return }
     spare.append(texture)

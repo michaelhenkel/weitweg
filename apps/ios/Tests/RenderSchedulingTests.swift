@@ -52,7 +52,7 @@ final class RenderSchedulingTests: XCTestCase {
     XCTAssertFalse(second === first)
     video.enqueue(picture(second, received: 1.01), sourcePeriod: nil, interactiveUntil: 0)
     XCTAssertEqual(video.count, 2)
-    video.matchSize(width: 8, height: 4, displayed: nil)
+    video.match(width: 8, height: 4, displayed: nil)
     XCTAssertEqual(video.count, 2)
     let third = try video.texture(width: 8, height: 4, device: device)
     XCTAssertTrue(third === first)
@@ -105,7 +105,7 @@ final class RenderSchedulingTests: XCTestCase {
     XCTAssertEqual(allocated.width, 8)
 
     video.recycle(old, replacedBy: current)
-    video.matchSize(width: 16, height: 4, displayed: current)
+    video.match(width: 16, height: 4, displayed: current)
     let resized = try video.texture(width: 16, height: 4, device: device)
     XCTAssertFalse(resized === old)
     XCTAssertEqual(resized.width, 16)

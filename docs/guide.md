@@ -49,7 +49,7 @@ The saved profile retains its Mac login and pinned server identity.
 
 Weitweg selects **High Performance audio and video** for a Mac unless its saved profile selects Standard mode. Swipe in from the upper right edge and use the **Mac audio** switch. The preference survives reconnects. The Duo's volume buttons and selected audio output control playback. Disconnecting headphones pauses sound. Standard VNC connections use the framebuffer renderer.
 
-Built-in macOS Screen Sharing negotiates a stereo AAC-ELD stream and an HEVC desktop. The Duo requests one SDR picture at a time. Its native-size and zoom targets stay within HEVC level 5.1's picture-size limit. Both display modes place the Mac’s top row at the top of the Metal texture. The GPU removes encoder padding before display. A single viewport maps drawing and touch to the Mac’s announced desktop size during local zoom and server resolution changes. Apple documents the system and network requirements for High Performance connections. [Apple Screen Sharing modes](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
+Built-in macOS Screen Sharing negotiates a stereo AAC-ELD stream and an HEVC desktop. The Duo requests one picture at a time. Its native-size and zoom targets stay within HEVC level 5.1's picture-size limit. Both display modes place the Mac’s top row at the top of the Metal texture. The GPU removes encoder padding before display. A single viewport maps drawing and touch to the Mac’s announced desktop size during local zoom and server resolution changes. Apple documents the system and network requirements for High Performance connections. [Apple Screen Sharing modes](https://support.apple.com/guide/mac-help/mchl1883115d/mac)
 
 The Mac and Duo must be able to exchange UDP directly over the connected network. When Bonjour resolves both a routed address and a link-local IPv6 address, High Performance prefers the routed address. A link-local-only Mac remains reachable. The media sockets use the Screen Sharing TCP peer's address and the ports offered on the encrypted connection. The physical Mac in testing selected UDP 5900 for audio and 5901 for video. A tailnet policy that allows only TCP 5900 carries Standard sessions. If media cannot start, choose **Use Standard mode** on the connection screen. To save that choice, open **Edit → Advanced** and turn off **High Performance audio and video**.
 
@@ -137,10 +137,34 @@ requests the original mode. If the Mac declines a size, the desktop stays fitted
 images presented in the last second. Local zoom redraws preserve picture identity. The count
 appears below the computer name in the drawer and drops to zero on a still desktop.
 The preference survives relaunch. With **Show FPS** on, **Display → Frame to screen** gives the median time from a decoded frame entering the renderer to its first confirmed presentation in the preceding second. A dash means no new remote image was presented during that second. Repeated draws for zoom or a skipped presentation do not add a latency sample.
+**Display → Mac display** chooses what the Mac shows. **Fit this device** is the
+default, a display that the Mac creates for this session. **Main display** and the
+numbered displays are the Mac's own, listed from left to right. **All displays**
+shows their whole arrangement. Each choice opens a new connection, because the Mac
+takes its own displays offline while it shows a virtual one. It sends High
+Performance video and sound only for a virtual display and the main display. The
+others use Standard mode. The choice is saved for each computer. If the display is
+gone, the main display appears.
+
+**HDR** asks the Mac for a display with high dynamic range. Plain white keeps its
+brightness and highlights exceed it, as far as the phone's screen allows. The Mac
+offers HDR only in its 20–60 Mb/s range. If the connection cannot carry that, or no
+picture arrives within ten seconds, Weitweg returns to standard range for the
+session and says so. HDR starts after the first picture of a session.
+
+**Picture in Picture** keeps the desktop in a small window while you use another
+app. It works in High Performance mode. The connection stays open as long as the
+window does. Its pause button stops the picture and the sound.
+
+When a display is connected to the phone by cable or AirPlay, the desktop moves
+there in that display's size. The phone becomes the trackpad, with the keyboard and
+the menu at their usual edges. In laptop posture the trackpad takes the upper half
+while you type. Unplug the display and the desktop returns to the phone.
+
 On normal disconnect the Mac also gets a native virtual-display release
 exchange over the encrypted stream. The client waits for the server offer
 or a three-second deadline, then closes the socket. The native media session closes its UDP sockets when the control connection ends.
-Apple dynamic resolution uses one SDR virtual display. An existing extended
+Apple dynamic resolution uses one virtual display. An existing extended
 desktop can also be resized over standard RFB when the server supports it.
 
 When you switch apps or lock the phone, Weitweg releases held keys and buttons
@@ -217,7 +241,7 @@ only when it sends it. It stores the counter, not the text.
 | Built-in Mac Screen Sharing | RFB 3.889, security type 33, RSA1 account authentication; requires full-stream encryption support |
 | Computer identity | Explicit first-use approval, SHA-256 RSA public-key pin stored in Keychain; changed identity fails closed |
 | Mac encrypted stream | AES-CBC records with the server's SHA-1 sequence checksum; encrypted key and pointer messages; no plaintext fallback |
-| Native Mac audio and video | Stereo AAC-ELD, SDR HEVC, authenticated SRTP/SRTCP, hardware video decoding, synchronized playback and a session mute control |
+| Native Mac audio and video | Stereo AAC-ELD, HEVC in standard or high dynamic range, authenticated SRTP/SRTCP, hardware video decoding, synchronized playback and a session mute control |
 | Mac scrolling | Precise phase-aware scroll events when advertised; standard wheel events otherwise |
 | Mac keyboard | Command, Option, Control, Shift, navigation keys, Unicode keysyms and shortcut sheet |
 | Generic encrypted VNC | RFB 3.8 over TLS, or VeNCrypt 0.2 with X509None, X509VNC or X509Plain; certificate and hostname validation |
@@ -230,7 +254,7 @@ only when it sends it. It stores the counter, not the text.
 | Fold layout | Local view geometry and UIKit division reserved regions; desktop and a relative trackpad occupy separate regions |
 | Switching apps | Keep the live connection across ordinary switches. Reconnect the saved computer when iOS restores an interrupted window. |
 
-The viewer supports one SDR display. HDR, multiple simultaneous virtual displays, monitor selection, rich clipboard and session rekeying are outside its supported feature set. Native Mac connections require security type 33 and full-stream encryption.
+The viewer shows one video stream. Multiple simultaneous virtual displays, rich clipboard and session rekeying are outside its supported feature set. Native Mac connections require security type 33 and full-stream encryption.
 
 ## Security boundaries
 

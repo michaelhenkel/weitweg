@@ -31,7 +31,8 @@ final class ScriptedMac: DesktopDisplayHost {
   }
 
   func write(_ command: Command) -> Bool {
-    guard case .resize(let width, let height) = command else { return true }
+    guard case .resize(let mode) = command, !mode.retina else { return true }
+    let (width, height) = (mode.logicalSize.width, mode.logicalSize.height)
     let size = CGSize(width: Int(width), height: Int(height))
     requests.append(size)
     reply?.cancel()

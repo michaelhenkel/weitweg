@@ -55,11 +55,12 @@ The Mac sends a record other than pixels only if the viewer lists its encoding.
 | -239 | Cursor image with a mask | Not requested |
 | 1000–1002, 1011 | Apple's pixel formats | Not requested |
 | 1010 `0x3f2` | Negotiation of native audio and video | Used |
-| 1100, 1101, 1106 | Recognized by the Mac. Meaning not confirmed | Not requested |
+| 1100, 1106 | Recognized by the Mac. Meaning not confirmed | Not requested |
+| 1101 `0x44d` | Older display layout. macOS 26.7.3 sends either layout only to a viewer that lists this one, and prefers 1105 | Listed. Its size is used |
 | 1102 `0x44e` | User name and picture | Not requested |
 | 1103 `0x44f` | Key of the encrypted stream | Used |
 | 1104 `0x450` | Cursor image with transparency | Not requested. The picture contains the cursor |
-| 1105 `0x451` | Display layout | Used |
+| 1105 `0x451` | Display layout: ID, place, size and main flag of each display | Used |
 | 1107 `0x453` | Vendor key symbols | Read and ignored |
 | 1109 `0x455` | Keyboard layout | Read and ignored |
 | 1110 `0x456` | Device information | Read and ignored |
@@ -83,7 +84,7 @@ records. This macOS version does not use them.
 | 10 `0x0a` | Shared or absolute control | Used |
 | 11 `0x0b` | Request the pasteboard | Used |
 | 12 `0x0c` | Hide the Mac's screen from people nearby | No |
-| 13 `0x0d` | Choose a display or all displays | No |
+| 13 `0x0d` | Choose a display or all displays | Used, see below |
 | 14 `0x0e` | Request the files of a drag. The Mac also announces them | No |
 | 16 `0x10` | Encrypted key or pointer event | Used |
 | 17 `0x11` | Redirect framebuffer updates | No |
@@ -104,6 +105,28 @@ records. This macOS version does not use them.
 
 The Mac rejects types 1, 15, 19, 20, 24, 27, 30 and 35. Other VNC servers accept
 type 251, which sets the desktop size.
+
+### Displays
+
+A Mac first lists its own displays. After type 29 it replaces them with the
+virtual display and lists that one. When the viewer leaves, its own displays come
+back **with new IDs**, so Weitweg remembers the place and size of a chosen display.
+The rectangle in points has its origin at the main display and can be negative.
+The one in pixels starts at the top left corner of the whole desktop.
+
+After type 13 with an ID, a Standard session shows that display alone, and pointer
+positions belong to it. The Mac confirms with a new layout. A High Performance
+session shows the main display in any case. There the message only moves the origin
+of the pointer, which matters if another display lies to the left or above.
+
+### HDR
+
+Bit 0 of the mode flags in type 29 asks for an HDR display. The next port offer
+then has bit 1 set in the 16 bits at offset 18, behind the video port. The viewer
+adds bit 3 to the HDR modes of its video offer. Only the 20–60 Mb/s range (mode 7)
+gets an answer. The Mac sends ten bits per color in 4:4:4 with PQ and Display P3
+primaries. Plain white measured 100 nits and a patch of four times white 402 nits.
+The flag and the offer follow [rootshell-vnc](https://github.com/kitknox/rootshell-vnc).
 
 ### File copy records
 

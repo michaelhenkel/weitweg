@@ -40,7 +40,7 @@
       let reduced = ProcessInfo.processInfo.environment["REMOTE_VIDEO_COLOR"] == "565"
       let configuration = ConnectionConfig(
         host: profile.host, port: profile.port, security: .apple,
-        pixelFormat: reduced ? .rgb565 : .rgb888,
+        display: .virtual, pixelFormat: reduced ? .rgb565 : .rgb888,
         trustedServerKey: try XCTUnwrap(identity), username: profile.username,
         password: try await store.password(for: profile), caPem: Data(),
         connectTimeoutMs: 10000, messageTimeoutMs: 15000)

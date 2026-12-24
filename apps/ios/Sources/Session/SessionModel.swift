@@ -12,7 +12,12 @@ final class SessionModel: DesktopDisplayHost {
     default: .inactive
     }
   }
-  var usesMacMedia: Bool { profile?.usesMacMedia == true }
+  /// What the Mac shows in this session.
+  private(set) var source = DisplaySource.virtual
+  /// The displays of the current Mac.
+  private(set) var macDisplays: [MacDisplay] = []
+  private(set) var videoIsHDR = false
+  var usesMacMedia: Bool { profile?.usesMacMedia == true && source.hasVideo }
   func requestVideoKeyframe() { media.playback?.requestKeyframe() }
   func reportDisplayNotice(_ message: String) { notice = message }
 
@@ -28,7 +33,11 @@ final class SessionModel: DesktopDisplayHost {
   }
 
   private(set) var status: Status = .disconnected {
-    didSet { if !viewing { bookmark = nil } }
+    didSet {
+      if !viewing { bookmark = nil }
+      externalDisplay.isWanted = viewing
+      updatePictureInPicture()
+    }
   }
   private(set) var bookmark: SessionBookmark? {
     didSet {
@@ -40,14 +49,27 @@ final class SessionModel: DesktopDisplayHost {
   private(set) var viewerVisible = true
   private(set) var profile: ComputerProfile?
   private(set) var videoPixels: CGSize?
-  private(set) var desktopReady = false
+  private(set) var desktopReady = false { didSet { updatePictureInPicture() } }
+  @ObservationIgnored let externalDisplay = ExternalDisplay()
+  @ObservationIgnored let pictureInPicture = PictureInPicture()
+  var usesPictureInPicture: Bool {
+    get { preferences.pictureInPicture }
+    set {
+      preferences.pictureInPicture = newValue
+      updatePictureInPicture()
+    }
+  }
   var audioMuted: Bool { preferences.audioMuted }
   @ObservationIgnored private let media = SessionMedia()
   private var audioInterrupted = false
   var soundEnabled: Bool { !audioMuted && !audioInterrupted }
   /// iOS suspends a hidden app and can then close its sockets. Playing the
   /// Mac's sound keeps the app running and the desktop connected.
-  var playsInBackground: Bool { status == .connected && usesMacMedia && soundEnabled }
+  var playsInBackground: Bool {
+    status == .connected && usesMacMedia && (soundEnabled || pictureInPicture.isActive)
+  }
+  /// Someone sees the desktop, in the app or in a Picture in Picture window.
+  private var streamVisible: Bool { viewerVisible || pictureInPicture.isActive }
   @ObservationIgnored private let backgroundTime = BackgroundTime()
   @ObservationIgnored private var hiddenLimit: Task<Void, Never>?
   @ObservationIgnored private(set) var connectionGeneration: UInt64 = 0
@@ -67,7 +89,7 @@ final class SessionModel: DesktopDisplayHost {
     applyAudioPreference()
   }
   private func applyAudioPreference() {
-    media.setMuted(!soundEnabled)
+    media.setMuted(!soundEnabled || pictureInPicture.isPaused)
   }
   var clipboard: ClipboardOrder {
     didSet {
@@ -123,6 +145,7 @@ final class SessionModel: DesktopDisplayHost {
     files = FileDownloads(ids: ids)
     uploads = FileUploads(ids: ids)
     display.host = self
+    pictureInPicture.changed = { [weak self] in self?.pictureInPictureChanged() }
     uploads.send = { [weak self] command in
       guard let self, status == .connected else { return false }
       return write(command)
@@ -191,6 +214,9 @@ final class SessionModel: DesktopDisplayHost {
     if !restoring { clipboard.forgetPhoneCopy() }
     display.connected(to: profile.id)
     self.profile = profile
+    source = profile.security == .apple ? preferences.displaySource(for: profile.id) : .virtual
+    let source = self.source
+    let usesMacMedia = self.usesMacMedia
     bookmark = restoring ? SessionBookmark(profile) : nil
     audioInterrupted = false
     status = .connecting
@@ -202,16 +228,16 @@ final class SessionModel: DesktopDisplayHost {
         try Task.checkCancellation()
         let access = try await store.connectionAccess(for: profile, restoring: restoring)
         try Task.checkCancellation()
-        let initialMode = profile.usesMacMedia ? self?.display.initialMode : nil
+        let initialMode = usesMacMedia ? self?.display.initialMode : nil
         let config = ConnectionConfig(
           host: profile.host, port: profile.port,
-          security: profile.security.connectionSecurity, highPerformance: profile.usesMacMedia,
+          security: profile.security.connectionSecurity, highPerformance: usesMacMedia,
           initialMode: initialMode.map {
             VirtualDisplayMode(
               logicalSize: DesktopSize(
                 width: UInt16($0.logical.width), height: UInt16($0.logical.height)),
               retina: $0.retina)
-          },
+          }, display: source,
           pixelFormat: profile.pixelFormat,
           trustedServerKey: access.trustedKey,
           username: profile.username,
@@ -251,7 +277,7 @@ final class SessionModel: DesktopDisplayHost {
 
   private func attach(_ connection: Connection, generation: UUID) -> SessionMedia? {
     guard !Task.isCancelled, self.generation == generation else { return nil }
-    connection.setViewerVisible(visible: viewerVisible)
+    connection.setViewerVisible(visible: streamVisible)
     self.connection = connection
     return media
   }
@@ -306,6 +332,28 @@ final class SessionModel: DesktopDisplayHost {
     for command in files.cancel() { write(command) }
   }
 
+  /// Another source needs a new connection. The Mac's own displays return only
+  /// after it has removed the one it created for this session.
+  func show(_ source: DisplaySource) {
+    guard let profile, source != self.source else { return }
+    preferences.setDisplaySource(source, for: profile.id)
+    open(profile, restoring: false)
+  }
+
+  private func updatePictureInPicture() {
+    let enabled =
+      usesPictureInPicture && viewing && usesMacMedia
+      && (desktopReady || pictureInPicture.isActive)
+    if enabled, !pictureInPicture.isEnabled { media.preparePictureInPicture() }
+    pictureInPicture.isEnabled = enabled
+  }
+
+  private func pictureInPictureChanged() {
+    connection?.setViewerVisible(visible: streamVisible)
+    applyAudioPreference()
+    if !viewerVisible { limitHiddenSession() }
+  }
+
   func toggleKeyboard() { canvas?.toggleKeyboard() }
 
   func selectLaptopInput(_ mode: LaptopInputMode) {
@@ -330,7 +378,7 @@ final class SessionModel: DesktopDisplayHost {
       }
       #if REMOTE_MEASUREMENT
         switch command {
-        case .resize, .resizeRetina: renderer?.zoomMeasurement.sentResize()
+        case .resize: renderer?.zoomMeasurement.sentResize()
         default: break
         }
       #endif
@@ -413,13 +461,26 @@ final class SessionModel: DesktopDisplayHost {
     uploads.connectionEnded()
     display.reset()
     desktopReady = false
+    macDisplays = []
+    pictureInPicture.isEnabled = false
     renderer?.clear()
+  }
+
+  /// A forgotten session ends after a while, unless its window shows it.
+  private func limitHiddenSession() {
+    hiddenLimit?.cancel()
+    guard viewing, !pictureInPicture.isActive else { return }
+    hiddenLimit = Task { [weak self] in
+      do { try await Task.sleep(for: BackgroundTime.limit) } catch { return }
+      self?.relinquishHiddenSession()
+    }
   }
   /// Scene visibility affects presentation. The authenticated connection belongs to the session.
   func setViewerVisible(_ visible: Bool) {
     guard viewerVisible != visible else { return }
     viewerVisible = visible
-    connection?.setViewerVisible(visible: visible)
+    if visible { pictureInPicture.stop() }
+    connection?.setViewerVisible(visible: streamVisible)
     renderer?.setViewerVisible(visible)
     media.setViewerVisible(visible)
     canvas?.visibilityChanged()
@@ -428,15 +489,10 @@ final class SessionModel: DesktopDisplayHost {
     if visible {
       backgroundTime.end()
       display.resume()
-      if status == .connected, profile?.usesMacMedia == false { send(.refresh) }
+      if status == .connected, !usesMacMedia { send(.refresh) }
     } else {
-      if viewing {
-        backgroundTime.begin()
-        hiddenLimit = Task { [weak self] in
-          do { try await Task.sleep(for: BackgroundTime.limit) } catch { return }
-          self?.relinquishHiddenSession()
-        }
-      }
+      if viewing { backgroundTime.begin() }
+      limitHiddenSession()
       if status == .disconnecting {
         display.closeViewer()
         return
@@ -464,7 +520,12 @@ final class SessionModel: DesktopDisplayHost {
     case .desktopGeometry(let width, let height, let canResize, let requested):
       display.receivedGeometry(
         width: width, height: height, canResize: canResize, requested: requested)
-    case .mediaStarted(let width, let height, let tiles, let canResize, let playback):
+    case .displays(let displays):
+      // A session with its own display first gets the ones it replaces.
+      if source != .virtual || macDisplays.isEmpty { macDisplays = displays }
+    case .hdrUnsustained: display.stopHDR()
+    case .mediaStarted(let width, let height, let tiles, let canResize, let hdr, let playback):
+      videoIsHDR = hdr
       if status == .waitingForMedia { status = .connected }
       stopMedia()
       display.setSource(size: CGSize(width: Int(width), height: Int(height)), resizable: canResize)
@@ -569,7 +630,11 @@ final class SessionModel: DesktopDisplayHost {
   }
 
   private func displayVideo(_ image: DecodedDesktop, generation: UUID) async {
-    guard viewerVisible, let renderer else { return }
+    pictureInPicture.show(image, desktop: display.remoteSize)
+    guard viewerVisible, let renderer else {
+      if pictureInPicture.isActive { image.playback?.presented() }
+      return
+    }
     do {
       let desktopSize = display.remoteSize
       guard

@@ -7,6 +7,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
   var pointerMoved: (() -> Void)?
   var panned: ((CGPoint) -> Void)?
   var coveredByKeyboard = false
+  /// Distance of the pointer for each point that a finger slides.
+  var pointerGain: CGFloat = 1
   /// The Mac pointer in window coordinates.
   var pointerInWindow: (() -> CGPoint?)?
   /// The part of this surface that is on screen and above the keyboard.
@@ -244,8 +246,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       let destination =
         relative
         ? CGPoint(
-          x: hold.anchor.x + (location.x - hold.start.x) / scale,
-          y: hold.anchor.y + (location.y - hold.start.y) / scale)
+          x: hold.anchor.x + (location.x - hold.start.x) * pointerGain / scale,
+          y: hold.anchor.y + (location.y - hold.start.y) * pointerGain / scale)
         : point(location)
       if hold.beginDrag(at: location) { target?.move(hold.anchor, buttons: .primaryOnly) }
       if hold.dragging {
@@ -354,8 +356,8 @@ final class InputSurface: RemoteKeyResponder, UIGestureRecognizerDelegate {
       let scale = renderer.inputViewport.pointScale
       target?.move(
         CGPoint(
-          x: pointer.x + travel.x / scale,
-          y: pointer.y + travel.y / scale), buttons: .released)
+          x: pointer.x + travel.x * pointerGain / scale,
+          y: pointer.y + travel.y * pointerGain / scale), buttons: .released)
       gesture.setTranslation(.zero, in: self)
       followPointer()
     case .pan:

@@ -72,10 +72,114 @@ pub struct DesktopSize {
     pub height: u16,
 }
 
+impl From<DesktopSize> for model::Size {
+    fn from(size: DesktopSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+        }
+    }
+}
+
+impl From<model::Size> for DesktopSize {
+    fn from(size: model::Size) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+        }
+    }
+}
+
+/// The size is in points. A Retina display has twice as many pixels on both
+/// axes. Servers other than a Mac use only the size.
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 pub struct VirtualDisplayMode {
     pub logical_size: DesktopSize,
     pub retina: bool,
+    #[uniffi(default = false)]
+    pub hdr: bool,
+}
+
+impl From<VirtualDisplayMode> for model::DisplayMode {
+    fn from(mode: VirtualDisplayMode) -> Self {
+        Self {
+            logical_size: mode.logical_size.into(),
+            retina: mode.retina,
+            hdr: mode.hdr,
+        }
+    }
+}
+
+impl From<model::DisplayMode> for VirtualDisplayMode {
+    fn from(mode: model::DisplayMode) -> Self {
+        Self {
+            logical_size: mode.logical_size.into(),
+            retina: mode.retina,
+            hdr: mode.hdr,
+        }
+    }
+}
+
+/// A part of the Mac's desktop in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct DesktopArea {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+/// What a Mac shows to this viewer. Only a new connection can change it.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
+pub enum DisplaySource {
+    /// A display that the Mac creates in the size the viewer asks for.
+    Virtual,
+    /// The Mac's own display that has the menu bar.
+    Main,
+    /// One of the Mac's own displays, or the main one while it is gone. High
+    /// Performance always sends the main display.
+    Display { area: DesktopArea },
+    /// All of the Mac's own displays in their arrangement.
+    All,
+}
+
+impl From<DisplaySource> for model::DisplaySource {
+    fn from(source: DisplaySource) -> Self {
+        match source {
+            DisplaySource::Virtual => Self::Virtual,
+            DisplaySource::Main => Self::Main,
+            DisplaySource::Display { area } => Self::Display(model::Rect {
+                x: area.x,
+                y: area.y,
+                width: area.width,
+                height: area.height,
+            }),
+            DisplaySource::All => Self::All,
+        }
+    }
+}
+
+/// A display that is part of the Mac's desktop.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct MacDisplay {
+    pub area: DesktopArea,
+    pub logical_size: DesktopSize,
+    pub is_main: bool,
+}
+
+impl From<model::MacDisplay> for MacDisplay {
+    fn from(display: model::MacDisplay) -> Self {
+        Self {
+            area: DesktopArea {
+                x: display.bounds.x,
+                y: display.bounds.y,
+                width: display.bounds.width,
+                height: display.bounds.height,
+            },
+            logical_size: display.logical_size.into(),
+            is_main: display.is_main,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -91,6 +195,8 @@ pub struct ConnectionConfig {
     /// A negotiated mode includes logical dimensions and backing density.
     #[uniffi(default = None)]
     pub initial_mode: Option<VirtualDisplayMode>,
+    /// Only a Mac offers more than its default.
+    pub display: DisplaySource,
     pub pixel_format: PixelFormat,
     pub trusted_server_key: Option<String>,
     pub username: String,
@@ -269,6 +375,13 @@ pub enum Event {
         can_resize: bool,
         requested: Option<VirtualDisplayMode>,
     },
+    /// The displays of the Mac that this session can show.
+    Displays {
+        displays: Vec<MacDisplay>,
+    },
+    /// HDR video does not arrive in time over this connection. Ask for the
+    /// same display without HDR.
+    HdrUnsustained,
     MediaClock {
         kind: MediaKind,
         ssrc: u32,
@@ -280,6 +393,8 @@ pub enum Event {
         height: u16,
         tiles: u32,
         can_resize: bool,
+        /// The pictures carry ten bits per color in PQ. The Mac's white is 100 nits.
+        hdr: bool,
         playback: Arc<Playback>,
     },
     MediaPackets {
@@ -386,15 +501,11 @@ pub enum Command {
         text: String,
     },
     Resize {
-        width: u16,
-        height: u16,
+        mode: VirtualDisplayMode,
     },
     Refresh,
     ReleaseInput,
     Finish,
-    ResizeRetina {
-        logical_size: DesktopSize,
-    },
     PointerControl {
         active: bool,
     },
@@ -485,12 +596,14 @@ impl Connection {
             (size, None) => size.map(|logical_size| VirtualDisplayMode {
                 logical_size,
                 retina: false,
+                hdr: false,
             }),
         };
         let tls = config::tls_config(&configuration.ca_pem)?;
         let config = config::Config {
             host: configuration.host,
             high_performance: configuration.high_performance,
+            display: configuration.display.into(),
             pixel_format: match configuration.pixel_format {
                 PixelFormat::Rgb888 => vnc_core::pixel::PixelFormat::Rgb888,
                 PixelFormat::Rgb565 => vnc_core::pixel::PixelFormat::Rgb565,
@@ -515,16 +628,7 @@ impl Connection {
             .map_err(|_| Failure::Worker)?;
         let (session, events) = {
             let _guard = runtime.enter();
-            Session::start_with_mode(
-                config,
-                mode.map(|mode| model::DisplayMode {
-                    logical_size: model::Size {
-                        width: mode.logical_size.width,
-                        height: mode.logical_size.height,
-                    },
-                    retina: mode.retina,
-                }),
-            )?
+            Session::start_with_mode(config, mode.map(Into::into))?
         };
         Ok(Arc::new(Self {
             session: Arc::new(session),
@@ -559,15 +663,7 @@ impl Connection {
             Command::Key { keysym, pressed } => model::Command::Key { keysym, pressed },
             Command::InsertText { text } => model::Command::InsertText(text),
             Command::Clipboard { text } => model::Command::Clipboard(text),
-            Command::Resize { width, height } => {
-                model::Command::Resize(model::Size { width, height })
-            }
-            Command::ResizeRetina { logical_size } => model::Command::ResizeRetina {
-                logical_size: model::Size {
-                    width: logical_size.width,
-                    height: logical_size.height,
-                },
-            },
+            Command::Resize { mode } => model::Command::Resize(mode.into()),
             Command::Refresh => model::Command::Refresh,
             Command::ReleaseInput => model::Command::ReleaseInput,
             Command::Finish => model::Command::Finish,
@@ -621,14 +717,12 @@ impl Connection {
                 width: size.width,
                 height: size.height,
                 can_resize,
-                requested: requested.map(|mode| VirtualDisplayMode {
-                    logical_size: DesktopSize {
-                        width: mode.logical_size.width,
-                        height: mode.logical_size.height,
-                    },
-                    retina: mode.retina,
-                }),
+                requested: requested.map(Into::into),
             },
+            model::Event::Displays(displays) => Event::Displays {
+                displays: displays.into_iter().map(Into::into).collect(),
+            },
+            model::Event::HdrUnsustained => Event::HdrUnsustained,
             model::Event::MediaClock {
                 kind,
                 ssrc,
@@ -644,12 +738,14 @@ impl Connection {
                 size,
                 tiles,
                 can_resize,
+                hdr,
                 playback,
             } => Event::MediaStarted {
                 width: size.width,
                 height: size.height,
                 tiles,
                 can_resize,
+                hdr,
                 playback: Arc::new(Playback { inner: playback }),
             },
             model::Event::MediaPackets { kind, packets } => Event::MediaPackets {
@@ -753,6 +849,7 @@ mod tests {
             high_performance: false,
             initial_desktop: None,
             initial_mode: None,
+            display: DisplaySource::Virtual,
             pixel_format: PixelFormat::Rgb888,
             trusted_server_key: None,
             username: "test".into(),

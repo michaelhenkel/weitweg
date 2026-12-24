@@ -63,7 +63,7 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(display.initialMode, DesktopMode(logical: CGSize(width: 1398, height: 2034)))
     display.receivedGeometry(width: 1398, height: 2034, canResize: true, requested: nil)
     XCTAssertEqual(
-      host.commands, [.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1164))])
+      host.commands, [.resize(width: 800, height: 1164, retina: true)])
     display.receivedGeometry(width: 1600, height: 2328, canResize: true, requested: nil)
     display.sourcePictureChanged(CGSize(width: 1600, height: 2328))
     XCTAssertNil(display.pendingMode)
@@ -343,7 +343,7 @@ final class SessionControlTests: XCTestCase {
     display.connected(to: UUID())
     let pane = try XCTUnwrap(
       DesktopPane(size: CGSize(width: 466, height: 678), nativeScale: 3, singleHEVCPicture: true))
-    let retina = Command.resizeRetina(logicalSize: DesktopSize(width: 800, height: 1164))
+    let retina = Command.resize(width: 800, height: 1164, retina: true)
     let standard = Command.resize(width: 800, height: 1164)
     display.receivedGeometry(width: 1920, height: 1080, canResize: true, requested: nil)
     display.layout(pane)
@@ -692,7 +692,7 @@ final class SessionControlTests: XCTestCase {
     XCTAssertEqual(
       Failure.Limit.notice(for: .resize(width: 4000, height: 2000)), Failure.Limit.message)
     XCTAssertEqual(
-      Failure.Limit.notice(for: .resizeRetina(logicalSize: .init(width: 4000, height: 2000))),
+      Failure.Limit.notice(for: .resize(width: 4000, height: 2000, retina: true)),
       Failure.Limit.message)
     XCTAssertNotEqual(Failure.Limit.notice(for: .clipboard(text: "sample")), Failure.Limit.message)
     XCTAssertNotNil(Failure.Backpressure.notice(for: command))
@@ -727,14 +727,18 @@ final class SessionControlTests: XCTestCase {
 final class DisplayHost: DesktopDisplayHost {
   var displayActivity = DisplayActivity.connected
   let viewerVisible = true
-  let usesMacMedia = false
+  var usesMacMedia = false
+  private(set) var keyframeRequests = 0
   weak var renderer: DesktopRenderer?
   var commands: [Command] = []
   func write(_ command: Command) -> Bool {
     commands.append(command)
     return true
   }
-  func requestVideoKeyframe() { XCTFail("Standard mode requested a video keyframe") }
+  func requestVideoKeyframe() {
+    keyframeRequests += 1
+    if !usesMacMedia { XCTFail("Standard mode requested a video keyframe") }
+  }
   var onNotice: (String) -> Void = { XCTFail($0) }
   func reportDisplayNotice(_ message: String) { onNotice(message) }
 }

@@ -48,6 +48,8 @@ pub(crate) enum AppleCommand {
     ControlMode = 10,
     /// Requests the pasteboard's flavor names or its data.
     FetchPasteboard = 11,
+    /// Chooses one of the Mac's displays or all of them.
+    SelectDisplay = 13,
     /// Carries one AES-128 encrypted key or pointer event.
     EncryptedInput = 16,
     /// Requests stream encryption and later marks the viewer's input encrypted.

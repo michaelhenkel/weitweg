@@ -38,6 +38,7 @@ async fn fixture(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let config = Config {
         high_performance: false,
+        display: vnc_core::model::DisplaySource::Virtual,
         host: "localhost".into(),
         port: listener.local_addr()?.port(),
         security: Security::Tls,
@@ -547,10 +548,12 @@ async fn resize_uses_the_negotiated_screen_and_waits_for_acknowledgement() -> Te
         let initial = next_frame(&mut events).await?;
         assert!(initial.can_resize);
         assert_eq!(initial.size.width, 2);
-        session.send(Command::Resize(vnc_core::model::Size {
-            width: 4,
-            height: 2,
-        }))?;
+        session.send(Command::Resize(vnc_core::model::DisplayMode::standard(
+            vnc_core::model::Size {
+                width: 4,
+                height: 2,
+            },
+        )))?;
         let resized = next_frame(&mut events).await?;
         assert_eq!(
             resized.size,

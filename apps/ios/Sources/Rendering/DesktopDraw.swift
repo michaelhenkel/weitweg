@@ -8,15 +8,12 @@ struct DesktopDraw {
     case reflow(ReflowPicture)
   }
 
-  struct Pipelines {
+  /// Pipelines for one format of the layer.
+  struct Passes {
     let desktop: any MTLRenderPipelineState
     let reflow: any MTLRenderPipelineState
-    let seams: SeamFinder
-    let changes: ChangeFinder
 
-    init(
-      device: any MTLDevice, library: any MTLLibrary, pixelFormat: MTLPixelFormat = .bgra8Unorm
-    ) throws {
+    init(device: any MTLDevice, library: any MTLLibrary, pixelFormat: MTLPixelFormat) throws {
       let descriptor = MTLRenderPipelineDescriptor()
       descriptor.vertexFunction = library.makeFunction(name: "desktopVertex")
       descriptor.colorAttachments[0].pixelFormat = pixelFormat
@@ -26,6 +23,25 @@ struct DesktopDraw {
       }
       desktop = try pipeline("desktopFragment")
       reflow = try pipeline("desktopReflow")
+    }
+  }
+
+  struct Pipelines {
+    private let standard: Passes
+    private let highRange: Passes
+    let seams: SeamFinder
+    let changes: ChangeFinder
+
+    /// The layer can still supply a drawable from before its format changed.
+    func passes(for format: MTLPixelFormat) -> Passes {
+      format == .rgba16Float ? highRange : standard
+    }
+
+    init(
+      device: any MTLDevice, library: any MTLLibrary, pixelFormat: MTLPixelFormat = .bgra8Unorm
+    ) throws {
+      standard = try Passes(device: device, library: library, pixelFormat: pixelFormat)
+      highRange = try Passes(device: device, library: library, pixelFormat: .rgba16Float)
       seams = try SeamFinder(device: device, library: library)
       changes = try ChangeFinder(device: device, library: library)
     }
@@ -41,14 +57,15 @@ struct DesktopDraw {
     pass.colorAttachments[0].loadAction = .dontCare
     pass.colorAttachments[0].storeAction = .store
     guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+    let passes = pipelines.passes(for: target.pixelFormat)
     var rect = SIMD4<Float>(0, 0, 1, 1)
     switch content {
     case .desktop(let texture, let frame):
       rect = frame
-      encoder.setRenderPipelineState(pipelines.desktop)
+      encoder.setRenderPipelineState(passes.desktop)
       encoder.setFragmentTexture(texture, index: 0)
     case .reflow(let picture):
-      encoder.setRenderPipelineState(pipelines.reflow)
+      encoder.setRenderPipelineState(passes.reflow)
       picture.encode(into: encoder)
     }
     encoder.setVertexBytes(&rect, length: MemoryLayout.size(ofValue: rect), index: 0)

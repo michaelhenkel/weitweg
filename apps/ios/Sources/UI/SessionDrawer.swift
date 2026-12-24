@@ -168,6 +168,9 @@ struct SessionDrawer: View {
             }
             .background(
               Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+            if !section.footer.isEmpty {
+              section.footer.font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
           }
         }
       }.padding(12)
@@ -195,15 +198,18 @@ struct SessionDrawer: View {
         SpecialKeyRow(session: session, press: session.sendKeystroke)
         ArrowKeyRow(includesReturn: true, press: session.sendKeystroke)
       }
-      Button(
-        session.desktopTouchMode == .trackpad ? "Use direct touch" : "Use screen as trackpad",
-        systemImage: session.desktopTouchMode == .trackpad
-          ? "hand.point.up.left" : "rectangle.and.hand.point.up.left"
-      ) {
-        session.desktopTouchMode = session.desktopTouchMode == .trackpad ? .direct : .trackpad
-        session.controlsVisible = false
+      // With the desktop on a connected display, the phone is always a trackpad.
+      if session.externalDisplay.surface == nil {
+        Button(
+          session.desktopTouchMode == .trackpad ? "Use direct touch" : "Use screen as trackpad",
+          systemImage: session.desktopTouchMode == .trackpad
+            ? "hand.point.up.left" : "rectangle.and.hand.point.up.left"
+        ) {
+          session.desktopTouchMode = session.desktopTouchMode == .trackpad ? .direct : .trackpad
+          session.controlsVisible = false
+        }
       }
-      if session.profile?.usesMacMedia == true {
+      if session.usesMacMedia {
         Toggle(isOn: Binding(get: { !session.audioMuted }, set: { session.setAudioMuted(!$0) })) {
           Label("Mac audio", systemImage: "speaker.wave.2")
         }.accessibilityIdentifier("mac-sound")
@@ -292,13 +298,45 @@ struct SessionDrawer: View {
   }
 
   @ViewBuilder private var displayControls: some View {
+    if session.profile?.security == .apple {
+      Section {
+        DisplaySourcePicker(session: session)
+      } header: {
+        Text("Mac display")
+      } footer: {
+        if session.macDisplays.count > 1 || !session.source.hasVideo {
+          Text("The Mac sends its other displays in Standard mode, without sound.")
+        }
+      }
+    }
+    if session.source == .virtual {
+      Section {
+        Toggle(
+          "Match screen size",
+          isOn: Binding(
+            get: { session.display.resizeToWindow }, set: session.display.setMatchResolution)
+        )
+        .disabled(!session.display.canResize)
+        if session.usesMacMedia {
+          Toggle(
+            "HDR", isOn: Binding(get: { session.display.hdr }, set: session.display.setHDR)
+          )
+          .disabled(!session.display.canShowHDR)
+        }
+      } footer: {
+        if session.usesMacMedia {
+          Text("HDR shows brighter highlights. It needs a fast connection, at least 20 Mb/s.")
+        }
+      }
+    }
+    if session.usesMacMedia, PictureInPicture.isSupported {
+      Section {
+        Toggle("Picture in Picture", isOn: $session.usesPictureInPicture)
+      } footer: {
+        Text("Shows the Mac in a small window when you leave Weitweg.")
+      }
+    }
     Section {
-      Toggle(
-        "Match screen size",
-        isOn: Binding(
-          get: { session.display.resizeToWindow }, set: session.display.setMatchResolution)
-      )
-      .disabled(!session.display.canResize)
       Toggle("Show FPS", isOn: $session.showFPS).disabled(!FrameRate.isSupported)
     }
     Section {
@@ -309,8 +347,11 @@ struct SessionDrawer: View {
       }
       if let pixels = session.videoPixels {
         LabeledContent("Video pixels") {
-          Text(verbatim: "\(Int(pixels.width)) × \(Int(pixels.height))")
-            .accessibilityIdentifier("desktop-video-pixels")
+          Text(
+            verbatim:
+              "\(Int(pixels.width)) × \(Int(pixels.height))\(session.videoIsHDR ? " HDR" : "")"
+          )
+          .accessibilityIdentifier("desktop-video-pixels")
         }
       }
       if session.showFPS {

@@ -10,14 +10,30 @@ pub struct Size {
     pub height: u16,
 }
 
-/// The logical workspace and backing density of a single Mac virtual display.
+/// The logical workspace, backing density and dynamic range of a single Mac
+/// virtual display. Other servers use only the size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayMode {
     pub logical_size: Size,
     pub retina: bool,
+    pub hdr: bool,
 }
 
 impl DisplayMode {
+    /// Single density and standard dynamic range.
+    pub const fn standard(logical_size: Size) -> Self {
+        Self {
+            logical_size,
+            retina: false,
+            hdr: false,
+        }
+    }
+
+    /// Apple displays need even dimensions.
+    pub(crate) fn validate_for_mac(self) -> Result<(), Error> {
+        self.pixels()?.validate_apple_display()
+    }
+
     pub(crate) fn pixels(self) -> Result<Size, Error> {
         if self.retina {
             self.logical_size.retina_pixels()
@@ -76,6 +92,33 @@ impl Rect {
         }
         Ok(count)
     }
+}
+
+/// What a Mac shows to this viewer. Only a new connection can change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DisplaySource {
+    /// A display that the Mac creates in the size the viewer asks for.
+    #[default]
+    Virtual,
+    /// The Mac's own display that has the menu bar.
+    Main,
+    /// One of the Mac's own displays, or the main one while it is gone. The
+    /// Mac gives its displays new IDs after each session with a virtual one, so
+    /// their place in the desktop identifies them. High Performance always
+    /// sends the main display.
+    Display(Rect),
+    /// All of the Mac's own displays in their arrangement.
+    All,
+}
+
+/// A display that is part of the Mac's desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MacDisplay {
+    pub id: u32,
+    /// Position and size in the pixels of the whole desktop.
+    pub bounds: Rect,
+    pub logical_size: Size,
+    pub is_main: bool,
 }
 
 /// Tightly packed BGRA8 pixels for a dirty rectangle.
@@ -160,6 +203,11 @@ pub enum Event {
         can_resize: bool,
         requested: Option<DisplayMode>,
     },
+    /// The displays of the Mac that this session can show.
+    Displays(Vec<MacDisplay>),
+    /// HDR video does not arrive in time over this connection. Ask for the
+    /// same display without HDR.
+    HdrUnsustained,
     MediaClock {
         kind: MediaKind,
         ssrc: u32,
@@ -170,6 +218,8 @@ pub enum Event {
         size: Size,
         tiles: u32,
         can_resize: bool,
+        /// The pictures carry ten bits per color in PQ. The Mac's white is 100 nits.
+        hdr: bool,
         playback: std::sync::Arc<crate::playback::Playback>,
     },
     MediaPackets {
@@ -278,10 +328,7 @@ pub enum Command {
     },
     Clipboard(String),
     InsertText(String),
-    Resize(Size),
-    ResizeRetina {
-        logical_size: Size,
-    },
+    Resize(DisplayMode),
     Refresh,
     ReleaseInput,
     Finish,

@@ -52,6 +52,17 @@ final class MacAudioOutput: @unchecked Sendable {
     }
   }
 
+  /// Picture in Picture needs the category even while the Mac is muted.
+  func prepare() {
+    lock.withLock {
+      guard players == 0 else { return }
+      do { try setCategory() } catch {
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "Weitweg", category: "Audio")
+          .error("Audio session preparation failed")
+      }
+    }
+  }
+
   private func setCategory() throws {
     try AVAudioSession.sharedInstance().setCategory(
       .playback, mode: .moviePlayback, options: mixesWithOthers ? [.mixWithOthers] : [])

@@ -123,7 +123,7 @@ extension Failure {
       return message
     case .Limit:
       switch command {
-      case .resize, .resizeRetina: return message
+      case .resize: return message
       default: return String(localized: "The input is too large to send.")
       }
     case .Backpressure: return message

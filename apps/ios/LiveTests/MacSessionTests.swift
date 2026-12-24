@@ -41,7 +41,7 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   func testVisibleDesktopOnThreeConsecutiveConnections() async throws {
-    let configuration = try await savedMac()
+    let configuration = try await Self.savedMac()
     for attempt in 1...3 {
       let connection = try await Task.detached { try Connection(configuration: configuration) }
         .value
@@ -81,7 +81,7 @@ final class MacSessionTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
     guard let value = environment["REMOTE_TEST_CLIPBOARD"], let nonce = UUID(uuidString: value)
     else { throw XCTSkip("Start the clipboard fixture on the selected Mac.") }
-    let configuration = try await savedMac()
+    let configuration = try await Self.savedMac()
     let connection = try await Task.detached { try Connection(configuration: configuration) }.value
     defer { connection.disconnect() }
     let deadline = Task {
@@ -117,7 +117,7 @@ final class MacSessionTests: XCTestCase {
   @MainActor
   func testNativeDesktopSurvivesResizeAndReconnect() async throws {
     let store = ProfileStore()
-    let config = try await savedMac()
+    let config = try await Self.savedMac()
     let saved = try await store.load()
     var profile = try XCTUnwrap(saved.first { $0.host == config.host && $0.security == .apple })
     profile.highPerformance = true
@@ -229,7 +229,7 @@ final class MacSessionTests: XCTestCase {
   @MainActor
   private func checkPaneTransitions(zoom: CGFloat, changePaneShape: Bool) async throws {
     let store = ProfileStore()
-    let config = try await savedMac()
+    let config = try await Self.savedMac()
     let profiles = try await store.load()
     var profile = try XCTUnwrap(profiles.first { $0.host == config.host && $0.security == .apple })
     profile.highPerformance = true
@@ -427,7 +427,7 @@ final class MacSessionTests: XCTestCase {
   @MainActor
   func testLaptopInputOnConnectedMac() async throws {
     let store = ProfileStore()
-    let config = try await savedMac()
+    let config = try await Self.savedMac()
     let profiles = try await store.load()
     let profile = try XCTUnwrap(profiles.first { $0.host == config.host && $0.security == .apple })
     let session = SessionModel(store: store)
@@ -510,7 +510,7 @@ final class MacSessionTests: XCTestCase {
   /// The initial request must yield a native video picture without retries.
   @MainActor
   func testHighPerformanceFirstAttempt() async throws {
-    var config = try await savedMac()
+    var config = try await Self.savedMac()
     config.highPerformance = true
     try await firstPicture(config, releasing: nil)
   }
@@ -519,7 +519,7 @@ final class MacSessionTests: XCTestCase {
   /// The waiting viewer must decode after release without another login.
   @MainActor
   func testHighPerformanceReturnsOnSameControlConnection() async throws {
-    var config = try await savedMac()
+    var config = try await Self.savedMac()
     config.highPerformance = true
     let owner = try await Task.detached { [config] in try Connection(configuration: config) }.value
     defer { owner.disconnect() }
@@ -568,7 +568,7 @@ final class MacSessionTests: XCTestCase {
           var waiting = false
           while !Task.isCancelled {
             switch try await connection.nextEvent() {
-            case .mediaStarted(let width, let height, let tiles, _, let feedback):
+            case .mediaStarted(let width, let height, let tiles, _, _, let feedback):
               if owner != nil && !waiting { throw Failure.InvalidMessage }
               await decoder.start(width: width, height: height, tiles: tiles, playback: feedback)
             case .mediaPackets(.video, let batch):
@@ -611,7 +611,7 @@ final class MacSessionTests: XCTestCase {
   /// Discard the initial bootstrap and let the real Mac answer the media recovery offer.
   @MainActor
   func testLostVideoBootstrapRecoversOnOriginalConnection() async throws {
-    var config = try await savedMac()
+    var config = try await Self.savedMac()
     config.highPerformance = true
     let connection = try await Task.detached { [config] in try Connection(configuration: config) }
       .value
@@ -631,7 +631,7 @@ final class MacSessionTests: XCTestCase {
                 throw Failure.Closed
               }
               connected = true
-            case .mediaStarted(let width, let height, let tiles, _, let feedback):
+            case .mediaStarted(let width, let height, let tiles, _, _, let feedback):
               let now = ContinuousClock.now
               if let previousStart, now - previousStart >= .seconds(9) { recovering = true }
               previousStart = now
@@ -682,7 +682,7 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   private func verifyRetinaStream(logical: DesktopSize) async throws {
-    var config = try await savedMac()
+    var config = try await Self.savedMac()
     config.highPerformance = true
     config.initialDesktop = DesktopSize(width: 1920, height: 1080)
     let connection = try await Task.detached { [config] in try Connection(configuration: config) }
@@ -696,7 +696,7 @@ final class MacSessionTests: XCTestCase {
             switch try await connection.nextEvent() {
             case .desktopGeometry(let w, let h, _, _):
               print("DUO_RETINA_LAYOUT \(w)x\(h)")
-            case .mediaStarted(let w, let h, let tiles, _, let feedback):
+            case .mediaStarted(let w, let h, let tiles, _, _, let feedback):
               await playback.start(width: w, height: h, tiles: tiles, playback: feedback)
             case .mediaPackets(let kind, let batch):
               await playback.receive(try batch.datagrams(), kind: kind)
@@ -728,7 +728,7 @@ final class MacSessionTests: XCTestCase {
             }
             if !requested && aperture.width >= 1920 {
               requested = true
-              try connection.send(command: .resizeRetina(logicalSize: logical))
+              try connection.send(command: .resize(mode: .init(logicalSize: logical, retina: true)))
             }
           }
           throw CancellationError()
@@ -752,7 +752,7 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   func testNativeMacAudioAndVideo() async throws {
-    var config = try await savedMac()
+    var config = try await Self.savedMac()
     config.highPerformance = true
     let verifyStereo = ProcessInfo.processInfo.environment["REMOTE_VERIFY_STEREO"] == "1"
     let connection = try await Task.detached { [config] in try Connection(configuration: config) }
@@ -769,7 +769,7 @@ final class MacSessionTests: XCTestCase {
           var stereoConfirmed = !verifyStereo
           while !Task.isCancelled {
             switch try await connection.nextEvent() {
-            case .mediaStarted(let width, let height, let tiles, _, let feedback):
+            case .mediaStarted(let width, let height, let tiles, _, _, let feedback):
               await playback.start(width: width, height: height, tiles: tiles, playback: feedback)
             case .mediaClock(let kind, let source, let rtp, let ntp):
               playback.clock.update(kind: kind, source: source, rtp: rtp, ntp: ntp)
@@ -835,7 +835,7 @@ final class MacSessionTests: XCTestCase {
   }
 
   @MainActor
-  private func savedMac() async throws -> ConnectionConfig {
+  static func savedMac() async throws -> ConnectionConfig {
     let store = ProfileStore()
     let host = ProcessInfo.processInfo.environment["REMOTE_TEST_HOST"]
     let profiles = try await store.load().filter {
@@ -847,7 +847,8 @@ final class MacSessionTests: XCTestCase {
       throw XCTSkip("Select a trusted test Mac with REMOTE_TEST_HOST, or save exactly one Mac.")
     }
     return ConnectionConfig(
-      host: profile.host, port: profile.port, security: .apple, pixelFormat: profile.pixelFormat,
+      host: profile.host, port: profile.port, security: .apple, display: .virtual,
+      pixelFormat: profile.pixelFormat,
       trustedServerKey: identity, username: profile.username,
       password: try await store.password(for: profile),
       caPem: Data(), connectTimeoutMs: 10000, messageTimeoutMs: 15000)
@@ -855,7 +856,7 @@ final class MacSessionTests: XCTestCase {
 
   @MainActor
   func testMacConfirmsTwoVirtualDisplaySizes() async throws {
-    let config = try await savedMac()
+    let config = try await Self.savedMac()
     let connection = try await Task.detached { try Connection(configuration: config) }.value
     defer { connection.disconnect() }
     try await withThrowingTaskGroup(of: Void.self) { tasks in

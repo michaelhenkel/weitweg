@@ -243,12 +243,13 @@ final class DesktopRenderer: NSObject {
     guard width > 0, height > 0, width <= 16_777_216 / height,
       let command = queue.makeCommandBuffer()
     else { throw RenderError.invalidFrame }
-    video.matchSize(width: width, height: height, displayed: texture)
+    let format = image.textureFormat
+    video.match(width: width, height: height, format: format, displayed: texture)
     // Keep the visible texture's transform until its replacement is drawable.
     if texture == nil && viewport.remoteSize != desktopSize {
       viewport.resize(view: viewport.viewSize, remote: desktopSize)
     }
-    let target = try video.texture(width: width, height: height, device: device)
+    let target = try video.texture(width: width, height: height, format: format, device: device)
     let picture = try converter.encode(
       image, pixels: pixels, content: content,
       desktopSize: desktopSize, received: received, target: target, command: command)
@@ -318,6 +319,7 @@ final class DesktopRenderer: NSObject {
       video.recycle(texture, replacedBy: next)
     }
     texture = next
+    view?.showsHighRange = next.pixelFormat == .rgba16Float
   }
 
   /// The first picture of a layout takes over the geometry of its stand-in.

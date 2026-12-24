@@ -82,7 +82,8 @@ not replace the review.
     Keep the authenticated transport and desktop across app switches. Pause
     presentation and display recovery while hidden. Release held input. Use the
     audio background mode only to play the Mac's sound, never silence for its
-    own sake, and bound the time a hidden session stays connected.
+    own sake, and bound the time a hidden session stays connected. A Picture in Picture
+    window counts as visible. iOS draws it, because the app cannot use Metal then.
     Request a fresh picture on return. Retry recoverable transport failures
     with a bounded policy and cancellation. Verify app switches on hardware
     using the original connection identity and a newly presented picture.

@@ -1,5 +1,38 @@
 # Weitweg engineering review
 
+## Choose the Mac's display, HDR, Picture in Picture and external displays
+
+| Files | Rules | Review |
+| --- | --- | --- |
+| `crates/vnc-core/src/apple_display.rs`, `model.rs`, `config.rs`, `apple.rs`, `input.rs` | 1, 4, 6, 13 | Read every display of a layout, up to 32, with negative positions in points. Reject inverted, empty and truncated rectangles. One resize command carries size, density and range. |
+| `protocol.rs`, `protocol/encoding.rs`, `protocol/reader.rs`, `protocol/writer.rs`, `session.rs` | 3, 4, 6 | List both layout encodings, because the Mac sends neither without the older one. Select a display and keep the old geometry until the Mac answers. Never create a virtual display when the Mac's own were asked for. |
+| `media/mod.rs`, `media/offer.rs`, `media/profile.rs` | 6, 14 | Offer HDR only for a stream that the Mac marked as HDR, and only in the full range. Report once if the path cannot carry it or no picture appears. The measurements that decide are the same as for standard range. |
+| `crates/vnc-ffi/src/lib.rs` | 13 | Bridge the source, the displays and the range. A display is named by its place, since its ID changes. |
+| `Rendering/VideoTextureConverter.swift`, `Desktop.metal`, `DesktopDraw.swift`, `DesktopSurface.swift`, `DesktopRenderer.swift`, `VideoPictureQueue.swift` | 1, 7 | Convert PQ to extended sRGB, with the Mac's white at one. The layer follows the format of the picture. Standard pictures use the previous path. |
+| `Session/PictureInPicture.swift` (new), `SessionModel.swift`, `SessionMedia.swift`, `Media/MacMediaPlayback.swift` | 3, 10, 14 | iOS draws the decoded pictures while Metal is not available. The window counts as visible for the stream. Closing it returns to the limits of a hidden session. |
+| `App/ExternalDisplay.swift` (new), `Input/DesktopCanvas.swift`, `Input/InputSurface.swift` | 1, 7, 8 | Offer a scene accessory for the display and move the renderer there. The phone is the trackpad. No state is shared between windows. |
+| `UI/DisplaySourcePicker.swift` (new), `UI/SessionDrawer.swift`, `UI/RootView.swift`, `Session/SessionDisplay.swift`, `SessionPreferences.swift`, `Models/Viewport.swift`, `Localizable.xcstrings` | 8, 9 | Show the choices and what they cost under **Display**. HDR and Picture in Picture are off until chosen. Section footers now appear. |
+| `Tests/HighRangeTests.swift`, `Tests/PictureFeatureTests.swift`, `LiveTests/MacPictureTests.swift` (new), Rust tests | 7, 11 | Check known brightness values on the GPU, the layer's range, the list, the stored choice, HDR and its fallback, the encoder padding and the move to a connected display. |
+
+The workspace check passed formatting, strict Swift lint, Clippy and 114 Rust tests
+with two ignored. The audit retained two existing advisories. All 121 unit tests
+passed in the Duo simulator. One of them needs a second display. It passed with the
+simulator's external display at 1920 × 1080, where the picture also had the right
+orientation and colors.
+
+Live tests in the app on a physical iPhone Duo with iOS 27.3 connected to macOS
+26.7.3 over the local network. The Mac switched to HDR and the phone decoded 2400 ×
+1600 pictures with ten bits in 4:4:4. Plain white measured 100 nits, a patch of four
+times white 402 nits. Two temporary virtual displays then stood in for two monitors,
+the second one left of the main one. The main display, the other display and all
+displays each arrived in their own size, and the pointer reached the requested point
+on each.
+
+Picture in Picture ran in the iPad simulator with generated pictures. The window
+opened when another app came to the front and kept updating. **On hardware, a session
+in Picture in Picture, the HDR picture on the phone's screen, the HDR fallback on a
+slow connection and a real external display have not been tried.**
+
 ## Send files and photos to the Mac
 
 | Files | Rules | Review |

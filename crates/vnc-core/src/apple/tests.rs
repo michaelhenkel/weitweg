@@ -20,6 +20,7 @@ fn message_deadline(duration: Duration) -> crate::protocol::MessageDeadline {
 fn config(port: u16, trusted_server_key: Option<String>) -> Result<Config, Error> {
     Ok(Config {
         high_performance: false,
+        display: crate::model::DisplaySource::Virtual,
         host: "127.0.0.1".into(),
         port,
         security: Security::Apple,
@@ -696,6 +697,7 @@ async fn native_capture_requests_a_snapshot_until_every_pixel_arrives() -> TestR
                 apple: true,
                 media_peer: None,
                 virtual_display: true,
+                display: crate::model::DisplaySource::Virtual,
                 auto_updates: false,
                 pasteboard: false,
                 visibility: tokio::sync::watch::channel(true).1,
@@ -755,6 +757,7 @@ async fn advertised_auto_updates_subscribe_once_after_full_pixels() -> TestResul
                 pixel_format: crate::pixel::PixelFormat::Rgb888,
                 apple: true,
                 media_peer: None,
+                display: crate::model::DisplaySource::Virtual,
                 auto_updates: true,
                 pasteboard: false,
                 virtual_display: false,
@@ -858,6 +861,7 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         apple: true,
         media_peer: None,
         virtual_display: true,
+        display: crate::model::DisplaySource::Virtual,
         auto_updates: false,
         pasteboard: false,
         visibility: tokio::sync::watch::channel(true).1,
@@ -876,7 +880,10 @@ async fn native_display_release_completes_on_an_encrypted_offer() -> TestResult 
         },
     };
     let deadline = Duration::from_secs(1);
-    tx.send(WriteCommand::Input(Command::Resize(size))).await?;
+    tx.send(WriteCommand::Input(Command::Resize(
+        crate::model::DisplayMode::standard(size),
+    )))
+    .await?;
     tx.send(WriteCommand::Input(Command::Finish)).await?;
     let peer = async {
         let mut config = [0; 196];

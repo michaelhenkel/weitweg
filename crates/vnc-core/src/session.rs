@@ -10,7 +10,7 @@ use crate::{
     config::Config,
     error::Error,
     files::FileTransfers,
-    model::{Command, ConnectionState, DisplayMode, Event},
+    model::{Command, ConnectionState, DisplayMode, DisplaySource, Event},
     protocol::{self, WriteCommand},
     transport,
 };
@@ -36,13 +36,7 @@ impl Session {
         config: Config,
         initial: Option<crate::model::Size>,
     ) -> Result<(Self, mpsc::Receiver<Event>), Error> {
-        Self::start_with_mode(
-            config,
-            initial.map(|logical_size| DisplayMode {
-                logical_size,
-                retina: false,
-            }),
-        )
+        Self::start_with_mode(config, initial.map(DisplayMode::standard))
     }
 
     /// Configure logical size and backing density before subscribing to native media.
@@ -134,8 +128,8 @@ impl Session {
             {
                 return Err(Error::InvalidCommand);
             }
-            Command::Resize(size) => {
-                size.pixel_count()?;
+            Command::Resize(mode) => {
+                mode.pixels()?;
             }
             Command::Download { path, folder, .. }
                 if !path.starts_with('/')
@@ -143,9 +137,6 @@ impl Session {
                     || !folder.is_absolute() =>
             {
                 return Err(Error::InvalidCommand);
-            }
-            Command::ResizeRetina { logical_size } => {
-                logical_size.retina_pixels()?;
             }
             Command::BeginFileDrag { items, .. }
                 if items.is_empty()
@@ -244,7 +235,8 @@ async fn run(
             let mut connection = transport::connect(&config).await?;
             let apple = connection.apple.as_ref();
             let apple_capture = apple.is_some();
-            let virtual_display = apple.is_some_and(|viewer| viewer.capabilities.virtual_display);
+            let lists_displays = apple.is_some_and(|viewer| viewer.capabilities.virtual_display);
+            let virtual_display = lists_displays && config.display == DisplaySource::Virtual;
             let media_peer = apple.and_then(|viewer| viewer.capabilities.media_peer);
             let auto_updates = apple.is_some_and(|viewer| viewer.capabilities.auto_updates);
             let pasteboard = apple.is_some_and(|viewer| viewer.capabilities.pasteboard);
@@ -254,7 +246,9 @@ async fn run(
             let requested = initial_desktop.filter(|mode| {
                 virtual_display
                     && media_peer.is_some()
-                    && (mode.retina || Some(mode.logical_size) != connection.initial_size)
+                    && (mode.retina
+                        || mode.hdr
+                        || Some(mode.logical_size) != connection.initial_size)
             });
             let size = timeout(config.message_timeout, async {
                 if media_peer.is_some() {
@@ -264,7 +258,7 @@ async fn run(
                     protocol::initialize(
                         &mut connection.stream,
                         connection.initial_size,
-                        virtual_display,
+                        lists_displays,
                         config.pixel_format,
                     )
                     .await
@@ -304,6 +298,7 @@ async fn run(
                 apple: apple_capture,
                 media_peer,
                 virtual_display,
+                display: config.display,
                 auto_updates,
                 pasteboard,
                 files: files.clone(),
@@ -311,6 +306,7 @@ async fn run(
             };
             if let Some(apple) = &mut connection.apple {
                 apple.files = files;
+                apple.capabilities.virtual_display = virtual_display;
             }
             let connected_at = tokio::time::Instant::now();
             let read = protocol::read_loop(

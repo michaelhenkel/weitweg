@@ -67,6 +67,7 @@ targets:
     platform: iOS
     sources:
       - Tests
+      - TestSupport/ResizeCommand.swift
       - TestSupport/TestWindowScene.swift
     settings:
       configs:
@@ -81,6 +82,7 @@ targets:
     platform: iOS
     sources:
       - LiveTests
+      - TestSupport/ResizeCommand.swift
       - TestSupport/TestWindowScene.swift
     settings:
       base:

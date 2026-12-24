@@ -15,8 +15,8 @@ use crate::{
     files::{self, FileTransfers, Upload},
     input::InputQueue,
     model::{
-        Command, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons, ScrollPhase,
-        Size,
+        Command, DisplayMode, MAX_TEXT_BYTES, POINTS_PER_WHEEL_TICK, PointerButton, PointerButtons,
+        ScrollPhase, Size,
     },
     pasteboard,
 };
@@ -173,6 +173,11 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             WriteCommand::Media(data) => self.writer.write_all(&data).await?,
             WriteCommand::Pasteboard(records) => self.write_records(&records).await?,
             WriteCommand::File(record) => self.writer.write_all(&record).await?,
+            WriteCommand::SelectDisplay(id) => {
+                self.writer
+                    .write_all(&crate::apple_display::select(id))
+                    .await?;
+            }
             WriteCommand::Request {
                 size: updated,
                 incremental,
@@ -216,16 +221,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             }
             Command::InsertText(text) => self.insert_text(&text).await,
             Command::Clipboard(text) => self.clipboard(&text).await,
-            Command::ResizeRetina { logical_size } => {
-                if self.capabilities.virtual_display {
-                    self.virtual_display_created = true;
-                    self.writer
-                        .write_all(&crate::apple_display::retina_configuration(logical_size)?)
-                        .await?;
-                }
-                Ok(())
-            }
-            Command::Resize(size) => self.resize(size).await,
+            Command::Resize(mode) => self.resize(mode).await,
             Command::Refresh => request(&mut self.writer, self.size, false).await,
             Command::Download { id, path, folder } => self.download(id, &path, folder).await,
             Command::CancelDownload { id } => self.cancel_download(id).await,
@@ -468,8 +464,8 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
         }
         Ok(())
     }
-    async fn resize(&mut self, requested: Size) -> Result<(), Error> {
-        requested.pixel_count()?;
+    async fn resize(&mut self, requested: DisplayMode) -> Result<(), Error> {
+        requested.pixels()?;
         if self.capabilities.virtual_display {
             self.virtual_display_created = true;
             self.writer
@@ -479,7 +475,7 @@ impl<'a, W: AsyncWrite + Unpin> ClientWriter<'a, W> {
             self.writer
                 .write_all(
                     &message::DesktopSizeRequest {
-                        size: requested,
+                        size: requested.logical_size,
                         screen_id: id,
                         screen_flags: flags,
                     }

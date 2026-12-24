@@ -75,6 +75,26 @@ fragment float4 desktopFragment(Vertex input [[stage_in]], texture2d<float> desk
     return desktopColor(input.uv, desktop);
 }
 
+// An HDR picture arrives as PQ codes of absolute brightness in Display P3. The
+// Mac sends its white at 100 nits. Store the extended sRGB values that the other
+// shaders and the display expect: one is white and brighter colors exceed it.
+kernel void decodeHighRange(texture2d<float, access::read> source [[texture(0)]],
+                            texture2d<float, access::write> target [[texture(1)]],
+                            uint2 position [[thread_position_in_grid]]) {
+    constexpr float m1 = 2610.0 / 16384.0, m2 = 2523.0 / 32.0;
+    constexpr float c1 = 3424.0 / 4096.0, c2 = 2413.0 / 128.0, c3 = 2392.0 / 128.0;
+    constexpr float white = 100;
+    float3 code = pow(saturate(source.read(position).rgb), 1 / m2);
+    float3 nits = 10000 * pow(max(code - c1, 0) / (c2 - c3 * code), 1 / m1);
+    const float3x3 displayP3 = float3x3(float3(1.2249402, -0.0420570, -0.0196376),
+                                        float3(-0.2249402, 1.0420570, -0.0786360),
+                                        float3(0, 0, 1.0982736));
+    float3 light = displayP3 * nits / white;
+    float3 size = abs(light);
+    float3 encoded = select(1.055 * pow(size, 1 / 2.4) - 0.055, 12.92 * size, size <= 0.0031308);
+    target.write(float4(sign(light) * encoded, 1), position);
+}
+
 // The Mac answers a resize after more than a second. Until then the last
 // desktop stands in for the new layout. macOS keeps windows at their size and
 // distance from the top left corner, status items at the right edge, and the

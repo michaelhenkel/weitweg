@@ -10,8 +10,11 @@ use crate::{
     decode::{Decoder, Encoded},
     error::Error,
     files::{self, Downloads},
-    media::Media,
-    model::{Event, Frame, MAX_COMPRESSED_BYTES, MAX_TEXT_BYTES, Patch, Rect, Size},
+    media::{Media, MediaRequest},
+    model::{
+        DisplaySource, Event, Frame, MAX_COMPRESSED_BYTES, MAX_TEXT_BYTES, MacDisplay, Patch, Rect,
+        Size,
+    },
     pasteboard::{self, Contents, Pasteboard},
     pixel::PixelFormat,
 };
@@ -57,6 +60,8 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
         surface: Some(surface),
         can_resize: viewer.virtual_display,
         subscription: None,
+        displays: Vec::new(),
+        selected: None,
         pasteboard: viewer.pasteboard.then(Pasteboard::default),
         downloads: viewer.files.clone().map(Downloads::new),
     };
@@ -67,7 +72,10 @@ pub(crate) async fn read_loop<R: AsyncRead + Unpin>(
             tokio::select! {
                 kind=reader.read_u8()=>kind?,
                 request=media.next_request()=> {
-                    updates.send(WriteCommand::Media(request?)).await?;
+                    match request? {
+                        MediaRequest::Send(data) => updates.send(WriteCommand::Media(data)).await?,
+                        MediaRequest::StopHdr => updates.publish(Event::HdrUnsustained).await?,
+                    }
                     continue;
                 }
             }
@@ -166,6 +174,18 @@ impl<R: AsyncRead + Unpin> Message<'_, R> {
     async fn apple_record(&mut self) -> Result<Vec<u8>, Error> {
         let len = self.u16().await?;
         self.bytes(len.into()).await
+    }
+    /// The desktop size and one 28-byte record for each display. The rectangle
+    /// repeats the size, and only a Mac without the newer layout sends this.
+    async fn skip_legacy_layout(&mut self) -> Result<(), Error> {
+        const RECORD_BYTES: usize = 28;
+        let header = self.bytes(10).await?;
+        let count = u16::from_be_bytes([header[8], header[9]]);
+        if count > MAX_SCREENS.into() {
+            return Err(Error::Limit);
+        }
+        self.bytes(usize::from(count) * RECORD_BYTES).await?;
+        Ok(())
     }
     // MiscStatus is a server message, not a framebuffer rectangle.
     async fn apple_status(&mut self) -> Result<Status, Error> {
@@ -345,6 +365,9 @@ struct FramebufferUpdates<'a> {
     size: Size,
     can_resize: bool,
     subscription: Option<Size>,
+    displays: Vec<MacDisplay>,
+    /// The display this viewer asked the Mac for.
+    selected: Option<u32>,
     commands: mpsc::Sender<WriteCommand>,
     events: &'a mpsc::Sender<Event>,
     viewer: &'a Viewer,
@@ -450,9 +473,9 @@ impl FramebufferUpdates<'_> {
                 continue;
             }
             match encoding {
-                Encoding::DisplayInfo if self.viewer.virtual_display => {
-                    let record = msg.apple_record().await?;
-                    if let Some(size) = crate::apple_display::single_display(&record)? {
+                Encoding::DisplayInfo if self.viewer.apple => {
+                    let displays = crate::apple_display::displays(&msg.apple_record().await?)?;
+                    if let Some(size) = self.shown_size(displays).await? {
                         if size != self.size {
                             layout_changed |= self.install_layout(size, None, &mut batch).await?;
                         } else if self.media.is_some() {
@@ -461,7 +484,12 @@ impl FramebufferUpdates<'_> {
                         }
                     }
                 }
-                Encoding::DesktopSize | Encoding::ExtendedDesktopSize => {
+                Encoding::DesktopSize
+                | Encoding::ExtendedDesktopSize
+                | Encoding::LegacyDisplayInfo => {
+                    if encoding == Encoding::LegacyDisplayInfo {
+                        msg.skip_legacy_layout().await?;
+                    }
                     let size = Size {
                         width: rect.width,
                         height: rect.height,
@@ -510,6 +538,51 @@ impl FramebufferUpdates<'_> {
             self.send(WriteCommand::Media(response)).await?;
         }
         Ok(true)
+    }
+    /// The size of the desktop that follows this layout, if the layout tells.
+    async fn shown_size(&mut self, displays: Vec<MacDisplay>) -> Result<Option<Size>, Error> {
+        if displays != self.displays {
+            self.displays.clone_from(&displays);
+            self.publish(Event::Displays(displays.clone())).await?;
+        }
+        let wanted = match self.viewer.display {
+            _ if displays.is_empty() => return Ok(None),
+            DisplaySource::All | DisplaySource::Virtual => {
+                return crate::apple_display::extent(&displays).map(Some);
+            }
+            DisplaySource::Main => None,
+            DisplaySource::Display(place) => Some(place).filter(|_| self.media.is_none()),
+        };
+        // Someone may have moved the display since it was chosen.
+        let same_size = |place: Rect, bounds: Rect| {
+            (place.width, place.height) == (bounds.width, bounds.height)
+        };
+        let Some(shown) = displays
+            .iter()
+            .find(|display| Some(display.bounds) == wanted)
+            .or_else(|| {
+                displays.iter().find(|display| {
+                    !display.is_main && wanted.is_some_and(|place| same_size(place, display.bounds))
+                })
+            })
+            .or_else(|| displays.iter().find(|display| display.is_main))
+            .or(displays.first())
+        else {
+            return Ok(None);
+        };
+        let size = Size {
+            width: shown.bounds.width,
+            height: shown.bounds.height,
+        };
+        if displays.len() > 1 && self.selected != Some(shown.id) {
+            self.send(WriteCommand::SelectDisplay(shown.id)).await?;
+            self.selected = Some(shown.id);
+            // High Performance shows the main display in any case and takes only
+            // the pointer from this. Other updates keep the old layout until the
+            // Mac answers with the next one.
+            return Ok(self.media.is_some().then_some(size));
+        }
+        Ok(Some(size))
     }
     async fn geometry(&self) -> Result<(), Error> {
         self.publish(Event::DesktopGeometry {
@@ -663,11 +736,21 @@ mod tests {
         Ok(())
     }
 
-    /// Reads messages from a server and returns the end with the published events.
     async fn read(wire: &[u8], apple: bool) -> (Option<Error>, Vec<Event>) {
+        let (error, events, _) = read_from(wire, apple, DisplaySource::Virtual).await;
+        (error, events)
+    }
+
+    /// Reads messages from a server and returns the end, the published events
+    /// and the displays that this viewer selected.
+    async fn read_from(
+        wire: &[u8],
+        apple: bool,
+        display: DisplaySource,
+    ) -> (Option<Error>, Vec<Event>, Vec<u32>) {
         let (_visible, visibility) = tokio::sync::watch::channel(true);
-        let (commands, _written) = mpsc::channel(8);
-        let (events, mut published) = mpsc::channel(8);
+        let (commands, mut written) = mpsc::channel(32);
+        let (events, mut published) = mpsc::channel(32);
         let size = Size {
             width: 2,
             height: 1,
@@ -678,6 +761,7 @@ mod tests {
             apple,
             media_peer: None,
             virtual_display: false,
+            display,
             auto_updates: true,
             pasteboard: false,
             files: None,
@@ -689,7 +773,87 @@ mod tests {
         while let Ok(event) = published.try_recv() {
             received.push(event);
         }
-        (result.err(), received)
+        let mut selected = Vec::new();
+        while let Ok(command) = written.try_recv() {
+            if let WriteCommand::SelectDisplay(id) = command {
+                selected.push(id);
+            }
+        }
+        (result.err(), received, selected)
+    }
+
+    /// An update with the layout of two displays, the main one on the right.
+    fn two_displays() -> Vec<u8> {
+        let mut wire = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        wire.extend(Encoding::DisplayInfo.id().to_be_bytes());
+        wire.extend(132_u16.to_be_bytes());
+        wire.extend([0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        for (id, [top, left, bottom, right], main) in [(5, [0, 4, 3, 10], 1), (6, [0, 0, 2, 4], 0)]
+        {
+            wire.extend([0; 16]);
+            wire.extend(u32::to_be_bytes(id));
+            for edge in [top, left, bottom, right, top, left, bottom, right] {
+                wire.extend(u16::to_be_bytes(edge));
+            }
+            wire.extend(u32::to_be_bytes(main));
+            wire.extend([0; 16]);
+        }
+        wire
+    }
+
+    #[tokio::test]
+    async fn a_chosen_display_takes_effect_with_the_answer_of_the_mac() {
+        // The Mac lists its displays, then answers the selection.
+        let wire = [two_displays(), two_displays()].concat();
+        let place = |x, y, width, height| {
+            DisplaySource::Display(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        for (source, answered, selection) in [
+            (place(0, 0, 4, 2), (4, 2), vec![6]),
+            // It has moved since, or it is gone.
+            (place(9, 9, 4, 2), (4, 2), vec![6]),
+            (place(0, 0, 8, 8), (6, 3), vec![5]),
+            (DisplaySource::Main, (6, 3), vec![5]),
+        ] {
+            let first = read_from(&wire[..wire.len() / 2], true, source).await;
+            assert!(matches!(&first.1[..], [Event::Displays(list)] if list.len() == 2));
+            let (_, events, selected) = read_from(&wire, true, source).await;
+            assert_eq!(selected, selection);
+            assert!(matches!(
+                &events[..],
+                [Event::Displays(_), Event::Frame(frame)]
+                    if (frame.size.width, frame.size.height) == answered && !frame.can_resize
+            ));
+        }
+        for source in [DisplaySource::All, DisplaySource::Virtual] {
+            let (_, events, selected) = read_from(&two_displays(), true, source).await;
+            assert!(selected.is_empty());
+            assert!(matches!(
+                &events[..],
+                [Event::Displays(_), Event::Frame(frame)]
+                    if (frame.size.width, frame.size.height) == (10, 3)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_layout_changes_the_size_and_keeps_the_stream_aligned() {
+        let mut wire = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 6, 0, 4];
+        wire.extend(Encoding::LegacyDisplayInfo.id().to_be_bytes());
+        wire.extend([0, 6, 0, 4, 0, 6, 0, 4, 0, 2]);
+        wire.extend([0xa5; 56]);
+        wire.push(ServerMessage::Bell as u8);
+        let (_, events) = read(&wire, true).await;
+        assert!(matches!(
+            &events[..],
+            [Event::Frame(frame), Event::Bell]
+                if (frame.size.width, frame.size.height) == (6, 4)
+        ));
     }
 
     #[tokio::test]

@@ -10,14 +10,19 @@ struct DesktopPane: Equatable {
 
   let size: CGSize
   let nativeScale: CGFloat
+  /// The screen of this pane can show colors brighter than white.
+  let showsHDR: Bool
   private let singleHEVCPicture: Bool
-  init?(size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false) {
+  init?(
+    size: CGSize, nativeScale: CGFloat, singleHEVCPicture: Bool = false, showsHDR: Bool = false
+  ) {
     guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
       nativeScale.isFinite, nativeScale > 0
     else { return nil }
     self.singleHEVCPicture = singleHEVCPicture
     self.size = size
     self.nativeScale = nativeScale
+    self.showsHDR = showsHDR
   }
 
   private var maximumDensity: CGFloat {
@@ -67,6 +72,9 @@ struct DesktopPane: Equatable {
 struct DesktopMode: Codable, Equatable {
   let logical: CGSize
   var retina = false
+  /// Never stored. The setting decides for each session.
+  var hdr = false
+  private enum CodingKeys: CodingKey { case logical, retina }
   var backingScale: CGFloat { retina ? 2 : 1 }
   var pixels: CGSize {
     CGSize(width: logical.width * backingScale, height: logical.height * backingScale)
@@ -75,9 +83,9 @@ struct DesktopMode: Codable, Equatable {
     guard let width = UInt16(exactly: logical.width), width > 0,
       let height = UInt16(exactly: logical.height), height > 0
     else { return nil }
-    return retina
-      ? .resizeRetina(logicalSize: DesktopSize(width: width, height: height))
-      : .resize(width: width, height: height)
+    return .resize(
+      mode: VirtualDisplayMode(
+        logicalSize: DesktopSize(width: width, height: height), retina: retina, hdr: hdr))
   }
 }
 

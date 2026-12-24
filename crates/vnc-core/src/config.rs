@@ -33,6 +33,7 @@ pub struct Config {
     pub port: u16,
     pub security: Security,
     pub high_performance: bool,
+    pub display: crate::model::DisplaySource,
     pub pixel_format: crate::pixel::PixelFormat,
     pub trusted_server_key: Option<String>,
     pub credentials: Credentials,
@@ -51,6 +52,8 @@ impl Config {
                 .any(|c| c.is_whitespace() || c.is_control())
             || self.port == 0
             || (self.high_performance && self.security != Security::Apple)
+            || (self.display != crate::model::DisplaySource::Virtual
+                && self.security != Security::Apple)
             || self.connect_timeout.is_zero()
             || self.message_timeout.is_zero()
         {

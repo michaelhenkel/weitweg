@@ -63,6 +63,10 @@ final class SessionMedia {
     }
   }
 
+  func preparePictureInPicture() {
+    Task.detached { [output] in output.prepare() }
+  }
+
   func stop() {
     #if REMOTE_MEASUREMENT
       retiredFrames += player?.decodedFrameCount ?? 0

@@ -11,7 +11,7 @@ pub(crate) use writer::write_loop;
 
 use crate::{
     error::Error,
-    model::{Command, DisplayMode, Size},
+    model::{Command, DisplayMode, DisplaySource, Size},
     pixel::PixelFormat,
 };
 pub(crate) use encoding::Encoding;
@@ -35,6 +35,7 @@ pub(crate) struct Viewer {
     pub apple: bool,
     pub media_peer: Option<std::net::SocketAddr>,
     pub virtual_display: bool,
+    pub display: DisplaySource,
     pub auto_updates: bool,
     pub pasteboard: bool,
     pub files: Option<std::sync::Arc<crate::files::FileTransfers>>,
@@ -49,6 +50,7 @@ pub(crate) enum WriteCommand {
     /// One record of an upload.
     File(Vec<u8>),
     Subscribe(Size),
+    SelectDisplay(u32),
     Request {
         size: Size,
         incremental: bool,
@@ -81,11 +83,8 @@ pub(crate) async fn read_server_init<S: AsyncRead + Unpin>(
 pub(crate) fn media_encodings() -> Result<Vec<u8>, Error> {
     let mut encodings = vec![Encoding::MediaNegotiation];
     encodings.extend(Encoding::PIXELS);
-    encodings.extend([
-        Encoding::DesktopSize,
-        Encoding::LastRect,
-        Encoding::DisplayInfo,
-    ]);
+    encodings.extend([Encoding::DesktopSize, Encoding::LastRect]);
+    encodings.extend(Encoding::LAYOUTS);
     encodings.extend(Encoding::NOTICES);
     set_encodings(&encodings)
 }
@@ -97,12 +96,9 @@ pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
 ) -> Result<Size, Error> {
     stream.write_all(&media_encodings()?).await?;
     if let Some(mode) = requested {
-        let configuration = if mode.retina {
-            crate::apple_display::retina_configuration(mode.logical_size)?
-        } else {
-            crate::apple_display::configuration(mode.logical_size)?
-        };
-        stream.write_all(&configuration).await?;
+        stream
+            .write_all(&crate::apple_display::configuration(mode)?)
+            .await?;
     }
     stream.write_all(&crate::media::ViewerInfo.encode()).await?;
     request(stream, size, false).await?;
@@ -113,7 +109,7 @@ pub(crate) async fn initialize_media<S: AsyncWrite + Unpin>(
 pub(crate) async fn initialize<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     initial_size: Option<Size>,
-    virtual_display: bool,
+    lists_displays: bool,
     pixel_format: PixelFormat,
 ) -> Result<Size, Error> {
     let size = match initial_size {
@@ -127,8 +123,8 @@ pub(crate) async fn initialize<S: AsyncRead + AsyncWrite + Unpin>(
         Encoding::LastRect,
         Encoding::ExtendedDesktopSize,
     ]);
-    if virtual_display {
-        encodings.push(Encoding::DisplayInfo);
+    if lists_displays {
+        encodings.extend(Encoding::LAYOUTS);
     }
     stream.write_all(&set_encodings(&encodings)?).await?;
     request(stream, size, false).await?;
@@ -162,22 +158,14 @@ mod startup_tests {
         };
         for retina in [false, true] {
             let mut wire = Vec::new();
-            initialize_media(
-                &mut wire,
-                size,
-                Some(DisplayMode {
-                    logical_size: desired,
-                    retina,
-                }),
-            )
-            .await?;
+            let mode = DisplayMode {
+                retina,
+                ..DisplayMode::standard(desired)
+            };
+            initialize_media(&mut wire, size, Some(mode)).await?;
             let count = usize::from(u16::from_be_bytes([wire[2], wire[3]]));
             let offset = 4 + 4 * count;
-            let configuration = if retina {
-                crate::apple_display::retina_configuration(desired)?
-            } else {
-                crate::apple_display::configuration(desired)?
-            };
+            let configuration = crate::apple_display::configuration(mode)?;
             assert!(wire[offset..].starts_with(&configuration));
             assert!(
                 wire[offset + configuration.len()..]

@@ -50,6 +50,7 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
       outgoing = previous.outgoing
       span = previous.span
       stageScale = previous.stageScale
+      showsHighRange = previous.showsHighRange
       previous.drawableView = DrawableView()
       previous.outgoing = []
       for view in [drawableView] + outgoing { stage.addSubview(view) }
@@ -70,10 +71,21 @@ final class DesktopSurface: UIView, @MainActor CAMetalDisplayLinkDelegate {
     view.clipsToBounds = true
     let layer = view.metalLayer
     layer.device = device
-    layer.pixelFormat = .bgra8Unorm
+    applyRange(to: layer)
     layer.framebufferOnly = true
     layer.maximumDrawableCount = 2
     layer.presentsWithTransaction = false
+  }
+
+  /// The current picture has colors brighter than white.
+  var showsHighRange = false {
+    didSet { if showsHighRange != oldValue { applyRange(to: metalLayer) } }
+  }
+
+  private func applyRange(to layer: CAMetalLayer) {
+    layer.pixelFormat = showsHighRange ? .rgba16Float : .bgra8Unorm
+    layer.colorspace = showsHighRange ? CGColorSpace(name: CGColorSpace.extendedSRGB) : nil
+    layer.wantsExtendedDynamicRangeContent = showsHighRange
   }
 
   private func removeLayers() {
